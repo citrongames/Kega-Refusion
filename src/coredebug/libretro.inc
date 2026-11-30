@@ -106,6 +106,8 @@ static int kr_debug_target_info(unsigned cpu, kr_debug_target *out)
   else if (cpu == KR_DEBUG_SUB68K) name = "Sub 68000";
   else if (cpu == KR_DEBUG_Z80) name = "Z80";
   else name = "Main 68000";
+  if (cpu == KR_DEBUG_M68K || cpu == KR_DEBUG_SUB68K)
+    out->capabilities |= KR_DEBUG_CAP_EXCEPTION;
   snprintf(out->name, sizeof(out->name), "%s", name);
   return 1;
 }
@@ -152,7 +154,8 @@ RETRO_API bool retro_kegarefusion_debug_connect_v2(kr_debug_callback callback, v
     if (!masks[i]) continue;
     kr_debug_target target;
     if (!kr_debug_target_info(1u << i, &target) ||
-        (masks[i] & ~(events & target.capabilities)))
+        (masks[i] & ~((events & target.capabilities) |
+          ((target.capabilities & KR_DEBUG_CAP_EXCEPTION) ? KR_DEBUG_EXCEPTION : 0))))
       return false;
   }
 

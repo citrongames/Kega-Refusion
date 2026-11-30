@@ -1562,8 +1562,9 @@ void EmulationSession::run() {
     };
     auto processTrace = [&] {
         const bool forbidden=achievementHardcore || networkMode || videoExport;
-        if (forbidden && host.traceActive()) host.traceStop();
-        if (!traceRequested_.load()) return;
+        if (forbidden) { host.traceDisableExceptions(); if (host.traceActive()) host.traceStop(); }
+        const bool exception=host.takeExceptionNotification();
+        if (!traceRequested_.load() && !exception) return;
         std::deque<DebugTraceCommand> commands;
         {
             std::lock_guard<std::mutex> lock(traceMutex_);
@@ -1572,7 +1573,8 @@ void EmulationSession::run() {
         }
         QString error;
         for(const auto& command:commands) {
-            if(forbidden && command.kind==DebugTraceCommand::Start) {
+            if(forbidden && (command.kind==DebugTraceCommand::Start ||
+                (command.kind==DebugTraceCommand::Exceptions && command.exceptionsEnabled))) {
                 error=Localization::text(QStringLiteral(
                     "Трассировка недоступна в Hardcore, сетевой игре и при экспорте видео."));
                 continue;
@@ -1582,7 +1584,7 @@ void EmulationSession::run() {
         }
         auto snapshot=host.traceSnapshot();
         if(forbidden) {
-            snapshot.available=false;snapshot.canNavigate=false;
+            snapshot.available=false;snapshot.canNavigate=false;snapshot.exceptionsAvailable=false;
             if(error.isEmpty())error=Localization::text(QStringLiteral(
                 "Трассировка недоступна в Hardcore, сетевой игре и при экспорте видео."));
         }
@@ -1738,7 +1740,7 @@ void EmulationSession::run() {
         paused=true;emit pausedChanged(true);
         if (!effectivePaused) {effectivePaused=true;emit effectivePauseChanged(true);}
         clearAudio();pacer.reset(nowNs());
-        resetMetrics();publishDebugger();
+        resetMetrics();publishDebugger();processTrace();
     };
     // Lua sees complete canonical states only. Snapshot bytes are owned and
     // budgeted by the runtime; no file I/O or second emulation session is used.

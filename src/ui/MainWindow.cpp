@@ -426,6 +426,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::traceReady, this, [this] {
         DebugTraceSnapshot snapshot;
         if (!session_.takeTraceSnapshot(snapshot)) return;
+        if (snapshot.exceptionId && snapshot.exceptionId!=lastTraceException_ && traceBlockedReason().isEmpty()) {
+            lastTraceException_=snapshot.exceptionId;
+            showTraceDialog();
+        }
         const bool hasRecords = snapshot.total != 0;
         if (hasRecords != traceHasRecords_) {
             traceHasRecords_ = hasRecords;

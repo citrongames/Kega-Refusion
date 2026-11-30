@@ -235,6 +235,7 @@ bool LibretroHost::initialize(QString& error) {
     api_->coverage_sources = reinterpret_cast<decltype(api_->coverage_sources)>(library_.resolve("retro_kegarefusion_coverage_sources_v1"));
     api_->coverage_bind = reinterpret_cast<decltype(api_->coverage_bind)>(library_.resolve("retro_kegarefusion_coverage_bind_v1"));
     api_->trace_bind = reinterpret_cast<decltype(api_->trace_bind)>(library_.resolve("retro_kegarefusion_trace_bind_v1"));
+    api_->trace_recent = reinterpret_cast<decltype(api_->trace_recent)>(library_.resolve("retro_kegarefusion_trace_recent_v1"));
     api_->trace_capabilities = reinterpret_cast<decltype(api_->trace_capabilities)>(library_.resolve("retro_kegarefusion_trace_capabilities_v1"));
     api_->trace_decode = reinterpret_cast<decltype(api_->trace_decode)>(library_.resolve("retro_kegarefusion_trace_decode_v1"));
     api_->debug_connect = reinterpret_cast<decltype(api_->debug_connect)>(library_.resolve("retro_kegarefusion_debug_connect"));

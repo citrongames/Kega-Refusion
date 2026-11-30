@@ -20,7 +20,8 @@ enum kr_debug_cpu_id {
 enum kr_debug_capability {
     KR_DEBUG_CAP_EXEC=1, KR_DEBUG_CAP_READ=2, KR_DEBUG_CAP_WRITE=4,
     KR_DEBUG_CAP_STEP=8, KR_DEBUG_CAP_OVER=16, KR_DEBUG_CAP_OUT=32,
-    KR_DEBUG_CAP_STACK=64, KR_DEBUG_CAP_STACK_ASCENDING=128
+    KR_DEBUG_CAP_STACK=64, KR_DEBUG_CAP_STACK_ASCENDING=128,
+    KR_DEBUG_CAP_EXCEPTION=256
 };
 enum kr_debug_flags_kind { KR_DEBUG_FLAGS_M68K=1, KR_DEBUG_FLAGS_Z80=2,
                            KR_DEBUG_FLAGS_SH2=3, KR_DEBUG_FLAGS_SSP1601=4 };
@@ -32,7 +33,9 @@ typedef struct kr_debug_target {
 enum kr_debug_event {
     KR_DEBUG_EXEC = 1,     /* Before opcode fetch. size, value are zero. */
     KR_DEBUG_READ = 2,     /* After a CPU data read. */
-    KR_DEBUG_WRITE = 4    /* After a CPU data write has reached the bus. */
+    KR_DEBUG_WRITE = 4,   /* After a CPU data write has reached the bus. */
+    KR_DEBUG_EXCEPTION = 8 /* After exception entry, before handler execution.
+                           * address = fault instruction, value = handler, size = vector. */
 };
 
 /* SSP data addresses are byte offsets. The internal RAM bases are debugger

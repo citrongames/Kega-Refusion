@@ -203,6 +203,10 @@ struct LibretroHost::DebugExecution {
         for (const auto& item : breaks)
             if (item.enabled && target(item.cpu))
                 requested[instance(item.cpu)][cpuIndex(nativeCpu(item.cpu))] |= item.events;
+        if (host.traceExceptionsEnabled())
+            for (const auto& chip : targets)
+                if (chip.capabilities & KR_DEBUG_CAP_EXCEPTION)
+                    requested[instance(chip.cpu)][cpuIndex(nativeCpu(chip.cpu))] |= KR_DEBUG_EXCEPTION;
         if (!host.applyDebugHookMasks(requested, host.debugAccessObserver_.get())) return false;
         enabled = requested;
         activeHooks = enabled != DebugHookMasks{};
@@ -386,7 +390,8 @@ bool LibretroHost::applyDebugHookMasks(const DebugHookMasks& debuggerMasks,
 void LibretroHost::debugAccessHook(void* opaque, unsigned cpu, unsigned event, uint32_t address,
                                  uint32_t value, unsigned size) {
     if (!cpu || (cpu & (cpu - 1)) || cpu >= (1u << KR_DEBUG_MAX_CPUS) ||
-        (event != KR_DEBUG_EXEC && event != KR_DEBUG_READ && event != KR_DEBUG_WRITE))
+        (event != KR_DEBUG_EXEC && event != KR_DEBUG_READ && event != KR_DEBUG_WRITE &&
+         event != KR_DEBUG_EXCEPTION))
         return;
     auto& console = *static_cast<LibretroHost*>(opaque);
     const unsigned side = console.linkParent_ ? 1 : 0;
@@ -394,6 +399,14 @@ void LibretroHost::debugAccessHook(void* opaque, unsigned cpu, unsigned event, u
     auto* debugger = host.debugger_.get();
     if (debugger && debugger->suppress) return;
     const unsigned index = cpuIndex(cpu);
+    if (event == KR_DEBUG_EXCEPTION) {
+        if (debugger && debugger->running && !host.rewindPreview_ &&
+            (debugger->enabled[side][index] & KR_DEBUG_EXCEPTION)) {
+            host.traceException(side, cpu, address, value, size);
+            debugger->stop(cpu | (side << instanceShift), event, address, value, size);
+        }
+        return;
+    }
     const auto* observer = host.debugAccessObserver_.get();
     if (observer && (observer->masks[side][index] & event) && !host.rewindPreview_ &&
         !host.dispatchingDebugAccess_) {
@@ -472,6 +485,7 @@ void LibretroHost::suspendDebugHooks() {
 }
 
 void LibretroHost::unloadDebugHooks() {
+    traceDisableExceptions();
     if (debuggerFramePending()) finishDebugFrame();
     suspendDebugHooks();
     debugAccessObserver_.reset();
@@ -530,6 +544,7 @@ void LibretroHost::disconnectPeerDebugHooks() {
 }
 
 void LibretroHost::debuggerDetach() {
+    traceDisableExceptions();
     if (!debugger_) return;
     finishDebugFrame();
     debugger_.reset();

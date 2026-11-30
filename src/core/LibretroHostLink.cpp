@@ -124,6 +124,7 @@ bool LibretroHost::setLinkCableEnabled(bool enabled,QString& error) {
         error=Localization::text(QStringLiteral("Link Cable доступен для Game Gear и картриджей Mega Drive без Sega CD и 32X."));return false;
     }
     debugToolsBoundary(KR_TRACE_TOPOLOGY);
+    traceDisableExceptions();
     traceStop();
     coverageStop();
     if(!enabled) {

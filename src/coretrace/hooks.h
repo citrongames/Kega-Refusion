@@ -5,6 +5,7 @@
 #include "DebugTraceAbi.h"
 
 extern unsigned kr_trace_cpu_mask, kr_trace_filters;
+extern uint32_t kr_trace_instruction_pc[KR_DEBUG_MAX_CPUS];
 
 void kr_trace_exec(unsigned cpu, uint32_t pc, uint32_t opcode, unsigned width,
                    int64_t local_ticks);

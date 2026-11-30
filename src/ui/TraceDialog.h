@@ -38,6 +38,8 @@ private:
     QString chooseNewFile(const QString& title, const QString& initial = {});
     void showFeedback(const QString& text);
 
+    QCheckBox* exceptions_ = nullptr;
+    QLabel* exception_ = nullptr;
     QLabel* status_ = nullptr;
     QLabel* feedback_ = nullptr;
     QComboBox* cpu_ = nullptr;

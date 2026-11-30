@@ -2,6 +2,12 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "Останавливаться при исключении": "Break on exception",
+    "68000: ошибка адреса, недопустимая инструкция и F-line. История: 128 команд.": "68000: address error, illegal instruction and F-line. History: 128 instructions.",
+    "Ошибка адреса": "Address error",
+    "Недопустимая инструкция": "Illegal instruction",
+    "%1 · %2 (вектор %3) · Команда: $%4 · Обработчик: $%5": "%1 · %2 (vector %3) · Instruction: $%4 · Handler: $%5",
+    "Остановка при исключении 68000 недоступна для текущего ядра.": "68000 exception breaks are unavailable in this core.",
     "Lua-скрипты…": "Lua scripts…",
     "Lua-скрипты": "Lua scripts",
     "Скрипты остановлены: игра или оборудование изменились.": "Scripts stopped: game or hardware changed.",

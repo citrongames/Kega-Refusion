@@ -125,6 +125,10 @@ public:
     DebugTraceSnapshot traceSnapshot() const;
     bool traceActive() const;
     void traceStop();
+    bool traceExceptionsEnabled() const;
+    void traceDisableExceptions();
+    bool takeExceptionNotification();
+    void traceException(unsigned side, unsigned cpu, quint32 address, quint32 handler, unsigned vector);
     void traceBoundary(unsigned reason);
     void setDebugMasks(quint32 video, quint64 audio);
     void setDebugBackdrop(quint32 rgb);

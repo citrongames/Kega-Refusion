@@ -67,3 +67,42 @@ provenance, profiling and saved debugger projects remain later Phase 4 work.
 
 See [verification](debugger-phase4-verification.md) for actual tests and
 performance measurements; it does not imply complete game-by-game coverage.
+
+## Stop on a 68000 exception
+
+Enable **Break on exception** in the Trace window. It is off by default and is
+not saved as a startup preference. It watches actual 68000 exception entry for
+address error (vector 3), illegal instruction (4) and F-line (11). VBlank and
+other interrupts, TRAP and A-line are not stop conditions.
+
+Each active main/sub 68000 has a fixed 128-instruction recent ring. Capture uses
+the existing fetched-opcode trace path, writing directly into bounded recent
+storage without a per-instruction host callback. It does not decode text, write
+files or allocate memory per instruction. No exception history is collected while
+the option is off. The feature uses the normal debugger's resumable frame
+pause, after the exception has selected its handler and before the handler's
+first instruction runs. Native exception semantics and cycle charges stay
+unchanged.
+
+On a hit the Trace window opens with the CPU, exception type/vector, faulting
+instruction address and actual handler address above the captured instructions.
+The fault row is highlighted. Captured bytes are decoded for display and cached;
+the frozen result remains available after continuing, disabling the option or
+closing the game. Clear, a new capture, rearming the option or the next exception
+replaces it. The ordinary TSV export button is disabled while showing a frozen
+exception rather than silently exporting a different live capture buffer.
+
+The exception option stays armed when merely hiding the Trace window. Closing
+the game, changing link topology, detaching the CPU debugger or entering a
+restricted mode disarms it. Reset/state changes discard the live instruction
+history so it cannot join two execution timelines. The frozen previous incident
+remains available. History and exception metadata are not hardware save-state or
+input-recording data. The same Hardcore/netplay/video-export restrictions as
+invasive CPU debugging apply.
+
+The recent/frozen instruction storage is about 47 KiB, allocated only when first
+enabled. The existing debugger also uses its 512 KiB cooperative execution stack
+when needed. Disabling detaches the native destinations; the last frozen result
+can remain in this bounded storage. There is no implicit trace file or disk
+write. See [exception-break verification](debugger-exceptions-verification.md)
+for measured throughput and tested limits.

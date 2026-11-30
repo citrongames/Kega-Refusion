@@ -4,6 +4,7 @@
 #include <QAbstractTableModel>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QColor>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -144,6 +145,10 @@ public:
             if (event.flags & KR_TRACE_BYTES_TRUNCATED) detail += QStringLiteral("\n") + text("Часть байтов инструкции отсутствует.");
             return detail;
         }
+        if (record.sequence==faultSequence_ && faultSequence_) {
+            if (role==Qt::BackgroundRole) return QColor(220,70,40,80);
+            if (role==Qt::FontRole) { QFont font; font.setBold(true); return font; }
+        }
         if (role != Qt::DisplayRole) return {};
         const bool instruction = event.kind == KR_TRACE_EXEC;
         const bool boundary = event.kind == KR_TRACE_DISCONTINUITY;
@@ -203,9 +208,10 @@ public:
             labels.insert(target.cpu, {cpuName(target, linked), (int(std::clamp(target.address_bits, 1u, 32u)) + 3) / 4});
         if (capture_ == snapshot.captureId && epoch_ == snapshot.epoch && rows_.size() == count
             && (!count || (first == rows_.first().record.sequence && last == rows_.last().record.sequence))
-            && labels_ == labels && linked_ == linked) return false;
+            && labels_ == labels && linked_ == linked && faultSequence_==snapshot.faultSequence) return false;
 
         beginResetModel();
+        faultSequence_=snapshot.faultSequence;
         rows_ = snapshot.rows.size() <= recentRows ? snapshot.rows : snapshot.rows.mid(snapshot.rows.size() - recentRows);
         labels_ = std::move(labels);
         linked_ = linked;
@@ -223,7 +229,7 @@ private:
     };
     QVector<DebugTraceRow> rows_;
     QHash<quint32, Label> labels_;
-    quint64 capture_ = 0;
+    quint64 capture_ = 0, faultSequence_=0;
     quint32 epoch_ = 0;
     bool linked_ = false;
 };
@@ -236,6 +242,13 @@ TraceDialog::TraceDialog(QWidget* parent)
     resize(940, 505);
 
     auto* outer = new QVBoxLayout(this);
+    exception_ = new QLabel(this);
+    exception_->setObjectName(QStringLiteral("traceException"));
+    exception_->setTextFormat(Qt::PlainText);
+    exception_->setWordWrap(true);
+    exception_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    exception_->hide();
+    outer->addWidget(exception_);
     auto* options = new QGridLayout;
     cpu_ = new QComboBox(this);
     cpu_->setObjectName(QStringLiteral("traceCpu"));
@@ -288,6 +301,15 @@ TraceDialog::TraceDialog(QWidget* parent)
     options->addWidget(captureFile_, 2, 0);
     options->addWidget(file_, 2, 1, 1, 3);
     options->addWidget(filePick_, 2, 4, Qt::AlignLeft);
+    exceptions_ = new QCheckBox(text("Останавливаться при исключении"), this);
+    exceptions_->setObjectName(QStringLiteral("traceExceptions"));
+    exceptions_->setToolTip(text("68000: ошибка адреса, недопустимая инструкция и F-line. История: 128 команд."));
+    options->addWidget(exceptions_,3,0,1,5);
+    connect(exceptions_, &QCheckBox::toggled, this, [this](bool enabled) {
+        DebugTraceCommand command;command.kind=DebugTraceCommand::Exceptions;
+        command.exceptionsEnabled=enabled;commandPending_=true;
+        updateControls();emit commandRequested(command);
+    });
     outer->addLayout(options);
     connect(captureFile_, &QCheckBox::toggled, this, [this] { updateControls(); });
     connect(filePick_, &QPushButton::clicked, this, [this] {
@@ -359,6 +381,21 @@ TraceDialog::TraceDialog(QWidget* parent)
 }
 
 void TraceDialog::updateControls() {
+    {
+        const QSignalBlocker block(exceptions_);
+        exceptions_->setChecked(snapshot_.exceptionsEnabled);
+        exceptions_->setEnabled(!commandPending_ && (snapshot_.exceptionsAvailable || snapshot_.exceptionsEnabled));
+    }
+    exception_->setVisible(snapshot_.exceptionId!=0);
+    if (snapshot_.exceptionId) {
+        const QString kind=snapshot_.exceptionVector==3 ? text("Ошибка адреса") :
+            snapshot_.exceptionVector==4 ? text("Недопустимая инструкция") : QStringLiteral("F-line");
+        QString cpu;
+        for (const auto& target:snapshot_.recordTargets)
+            if (target.cpu==snapshot_.exceptionCpu) cpu=cpuName(target, snapshot_.exceptionCpu>>8);
+        exception_->setText(text("%1 · %2 (вектор %3) · Команда: $%4 · Обработчик: $%5")
+            .arg(cpu,kind).arg(snapshot_.exceptionVector).arg(hex(snapshot_.faultAddress,6),hex(snapshot_.handlerAddress,6)));
+    }
     const bool settings = snapshot_.available && !snapshot_.active && !snapshot_.writing && !commandPending_;
     const auto filters = filterMask_ & snapshot_.filters;
     for (size_t i = 0; i < filters_.size(); ++i) {
@@ -377,7 +414,7 @@ void TraceDialog::updateControls() {
     start_->setEnabled(settings && filters && (!toFile || !file_->text().isEmpty()));
     stop_->setEnabled(snapshot_.active && !commandPending_);
     clear_->setEnabled(hasRecords() && !commandPending_);
-    export_->setEnabled(hasRecords() && !snapshot_.writing && !commandPending_);
+    export_->setEnabled(!snapshot_.exceptionId && hasRecords() && !snapshot_.writing && !commandPending_);
 
     QString activity = snapshot_.active ? text("Трассировка идёт") :
         snapshot_.writing ? text("Завершение записи файла") :
@@ -409,6 +446,13 @@ void TraceDialog::setSnapshot(const DebugTraceSnapshot& snapshot) {
         else if (visibleRow >= 0) table_->scrollTo(model_->index(visibleRow, 0), QAbstractItemView::PositionAtTop);
     }
 
+    if (snapshot.exceptionId && snapshot.exceptionId!=snapshot_.exceptionId) {
+        const int fault=model_->find(snapshot.faultSequence);
+        if (fault>=0) {
+            table_->setCurrentIndex(model_->index(fault,0));
+            table_->scrollTo(model_->index(fault,0));
+        }
+    }
     const auto previousCpu = cpu_->currentData().toUInt();
     const bool linked = std::any_of(snapshot.targets.cbegin(), snapshot.targets.cend(),
                                     [](const kr_debug_target& target) { return target.cpu >> 8; });

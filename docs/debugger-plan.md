@@ -17,6 +17,7 @@ for the delivered interface and explicit scope limitations.
 - [x] Phase 3: coordinated debugging of expansions, special hardware and link peers.
 - [ ] Phase 4: integrated tracing, hardware timeline, code/data coverage and pixel provenance.
   - [x] Instruction/event trace, bounded history, explicit asynchronous file capture.
+  - [x] Optional 68000 exception breaks (vectors 3/4/11) with a frozen 128-instruction history.
   - [x] Physical-bank-aware code/data coverage, bounded maps and explicit asynchronous export.
   - [x] Explicit debug projects and live memory watches.
   - [x] Physical-bank-aware labels, Firecore bitmap inspection and SSP1601 data stops.
@@ -32,6 +33,8 @@ Phase 3 completed on 2026-11-21; see [verification](debugger-phase3-verification
 The first Phase 4 tranche is [instruction/event tracing](debug-tracing.md), alongside
 a measured fix for memory-window update stalls and an interface update audit.
 See [verification](debugger-phase4-verification.md) for its actual scope.
+The optional 68000 exception-stop extension is verified in
+[exception-break verification](debugger-exceptions-verification.md).
 The second tranche adds [physical code/data coverage](debug-coverage.md);
 its [verification](debugger-coverage-verification.md) records bank/prefetch,
 state/rewind, link-console and performance checks.

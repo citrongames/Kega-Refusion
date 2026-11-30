@@ -36,6 +36,7 @@ struct LibretroHost::Api {
     size_t (*coverage_sources)(unsigned,kr_cov_source*,size_t) = nullptr;
     bool (*coverage_bind)(unsigned,uint32_t,uint32_t,kr_cov_callback,void*) = nullptr;
     bool (*trace_bind)(unsigned,uint32_t,uint32_t,kr_trace_callback,void*) = nullptr;
+    bool (*trace_recent)(unsigned,unsigned,kr_trace_recent*,size_t) = nullptr;
     uint32_t (*trace_capabilities)() = nullptr;
     bool (*trace_decode)(unsigned,uint32_t,const uint8_t*,size_t,kr_debug_instruction*,size_t) = nullptr;
     bool (*debug_connect)(kr_debug_callback,void*,unsigned,unsigned) = nullptr;

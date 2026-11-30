@@ -3,6 +3,8 @@
 
 #include <QApplication>
 #include <QComboBox>
+#include <QCheckBox>
+#include <QLabel>
 #include <QPixmap>
 #include <QPushButton>
 #include <QSpinBox>
@@ -140,6 +142,24 @@ int main(int argc, char* argv[]) {
     check(resets == activeResets + 1, "New capture resets reused sequence numbers");
     clear->click();
     check(commands.back().kind == DebugTraceCommand::Clear, "Clear recent trace");
+    snapshot.available=true;snapshot.exceptionsAvailable=true;
+    dialog.setSnapshot(snapshot);
+    auto* exceptions=find<QCheckBox>(dialog,"traceExceptions");
+    check(!exceptions->isChecked(),"Exception history defaults off");
+    exceptions->click();
+    check(commands.back().kind==DebugTraceCommand::Exceptions && commands.back().exceptionsEnabled,
+          "Arm exception capture without ordinary trace");
+    snapshot.exceptionsEnabled=true;snapshot.exceptionId=1;snapshot.exceptionVector=11;
+    snapshot.exceptionCpu=KR_DEBUG_M68K;snapshot.faultAddress=0x331e;snapshot.handlerAddress=0x4572;
+    snapshot.faultSequence=snapshot.rows.last().record.sequence;
+    dialog.setSnapshot(snapshot);
+    const auto banner=find<QLabel>(dialog,"traceException")->text();
+    check(banner.contains("F-line") && banner.contains("11") && banner.contains("00331E") &&
+          banner.contains("004572"),"Exception header");
+    check(model->index(model->rowCount()-1,0).data(Qt::BackgroundRole).isValid(),"Fault row highlight");
+    const int exceptionResets=resets;
+    dialog.setSnapshot(snapshot);
+    check(resets==exceptionResets,"Frozen exception view must not rebuild on polls");
     dialog.close();
     check(commands.back().kind == DebugTraceCommand::Stop && model->rowCount() == 0,
           "Closing stops capture and releases visible rows");

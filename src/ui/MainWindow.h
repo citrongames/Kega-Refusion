@@ -228,6 +228,7 @@ private:
     TraceDialog* traceDialog_ = nullptr;
     QTimer* traceTimer_ = nullptr;
     bool traceHasRecords_ = false;
+    quint64 lastTraceException_ = 0;
     QAction* coverageAction_ = nullptr;
     CoverageDialog* coverageDialog_ = nullptr;
     QTimer* coverageTimer_ = nullptr;

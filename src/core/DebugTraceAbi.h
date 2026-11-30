@@ -31,6 +31,24 @@ typedef struct kr_trace_record {
  uint16_t reserved;
 } kr_trace_record;
 typedef void (*kr_trace_callback)(void *, const kr_trace_record *);
+/* Optional direct recent-instruction destination. The emulation thread owns
+ * this storage throughout attachment. Same opcode capture as the normal trace,
+ * but no host callback/record copy for every instruction. CPU is main/sub 68000.
+ * Host sets frame once per frame and clears next/count at discontinuities. */
+#define KR_TRACE_RECENT_CAPACITY 128u
+typedef struct kr_trace_recent_entry {
+ kr_trace_record native;
+ uint64_t frame;
+} kr_trace_recent_entry;
+typedef struct kr_trace_recent {
+ kr_trace_recent_entry records[KR_TRACE_RECENT_CAPACITY];
+ uint64_t frame;
+ uint32_t next, count;
+} kr_trace_recent;
+/* bool retro_kegarefusion_trace_recent_v1(unsigned version, unsigned cpu,
+ *                                       kr_trace_recent*, size_t size);
+ * Null storage detaches that CPU. Unload detaches all destinations. */
+
 /* bool retro_kegarefusion_trace_bind_v1(unsigned version, uint32_t cpu_mask,
  *     uint32_t filters, kr_trace_callback, void *);
  * uint32_t retro_kegarefusion_trace_capabilities_v1(void);

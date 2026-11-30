@@ -2,8 +2,19 @@
 #include "hooks.h"
 
 unsigned kr_trace_cpu_mask, kr_trace_filters;
+uint32_t kr_trace_instruction_pc[KR_DEBUG_MAX_CPUS];
 static kr_trace_callback kr_trace_sink;
 static void *kr_trace_user;
+static unsigned kr_trace_callback_cpu_mask;
+static kr_trace_recent *kr_trace_recent_68k[2];
+
+static void kr_trace_update_cpu_mask(void)
+{
+  kr_trace_cpu_mask = kr_trace_callback_cpu_mask |
+    (kr_trace_recent_68k[0] ? KR_DEBUG_M68K : 0) |
+    (kr_trace_recent_68k[1] ? KR_DEBUG_SUB68K : 0);
+}
+
 
 #ifdef KEGAREFUSION_32X
 void kr_trace_32x_bind(unsigned instructions, unsigned irq);
@@ -11,7 +22,8 @@ void kr_trace_32x_bind(unsigned instructions, unsigned irq);
 
 static void kr_trace_detach(void)
 {
-  kr_trace_cpu_mask = kr_trace_filters = 0;
+  kr_trace_callback_cpu_mask = kr_trace_cpu_mask = kr_trace_filters = 0;
+  kr_trace_recent_68k[0] = kr_trace_recent_68k[1] = NULL;
 #ifdef KEGAREFUSION_32X
   kr_trace_32x_bind(0, 0);
 #endif
@@ -39,7 +51,13 @@ RETRO_API bool retro_kegarefusion_trace_bind_v1(unsigned version, uint32_t cpu_m
   if (version != KR_TRACE_VERSION) return false;
   if (!sink)
   {
-    kr_trace_detach();
+    kr_trace_callback_cpu_mask = kr_trace_filters = 0;
+    kr_trace_sink = NULL;
+    kr_trace_user = NULL;
+    kr_trace_update_cpu_mask();
+#ifdef KEGAREFUSION_32X
+    kr_trace_32x_bind(0, 0);
+#endif
     return true;
   }
   const unsigned supported = retro_kegarefusion_trace_capabilities_v1();
@@ -49,11 +67,23 @@ RETRO_API bool retro_kegarefusion_trace_bind_v1(unsigned version, uint32_t cpu_m
 
   kr_trace_user = user;
   kr_trace_sink = sink;
-  kr_trace_cpu_mask = filters & KR_TRACE_INSTRUCTION ? cpu_mask : 0;
+  kr_trace_callback_cpu_mask = filters & KR_TRACE_INSTRUCTION ? cpu_mask : 0;
+  kr_trace_update_cpu_mask();
   kr_trace_filters = filters;
 #ifdef KEGAREFUSION_32X
   kr_trace_32x_bind(kr_trace_cpu_mask, filters & KR_TRACE_IRQ);
 #endif
+  return true;
+}
+
+RETRO_API bool retro_kegarefusion_trace_recent_v1(unsigned version, unsigned cpu,
+                                                  kr_trace_recent *recent, size_t size)
+{
+  if (version != KR_TRACE_VERSION || (cpu != KR_DEBUG_M68K && cpu != KR_DEBUG_SUB68K) ||
+      (recent && (size < sizeof(*recent) || !(kr_debug_cpu_set() & cpu))))
+    return false;
+  kr_trace_recent_68k[cpu == KR_DEBUG_SUB68K] = recent;
+  kr_trace_update_cpu_mask();
   return true;
 }
 
@@ -80,22 +110,54 @@ static void kr_trace_opcode(kr_trace_record *record, unsigned width)
 void kr_trace_exec(unsigned cpu, uint32_t pc, uint32_t opcode, unsigned width,
                    int64_t local_ticks)
 {
-  kr_trace_record record = {0};
-  record.cpu = cpu;
-  record.kind = KR_TRACE_EXEC;
-  record.address = pc & kr_debug_address_mask(cpu);
-  record.value = opcode;
-  kr_trace_time(&record, cpu, local_ticks);
+  kr_trace_record temporary;
+  kr_trace_record *record = &temporary;
+  kr_trace_recent *recent = (cpu == KR_DEBUG_M68K || cpu == KR_DEBUG_SUB68K) ?
+    kr_trace_recent_68k[cpu == KR_DEBUG_SUB68K] : NULL;
+  if (recent)
+  {
+    kr_trace_recent_entry *entry = &recent->records[recent->next];
+    recent->next = (recent->next + 1) & (KR_TRACE_RECENT_CAPACITY - 1);
+    if (recent->count < KR_TRACE_RECENT_CAPACITY) ++recent->count;
+    entry->frame = recent->frame;
+    record = &entry->native;
+  }
+  memset(record, 0, sizeof(*record));
+  record->cpu = cpu;
+  record->kind = KR_TRACE_EXEC;
+  record->address = pc & kr_debug_address_mask(cpu);
+  kr_trace_instruction_pc[__builtin_ctz(cpu)] = record->address;
+  record->value = opcode;
+  kr_trace_time(record, cpu, local_ticks);
 
-  const unsigned available = kr_debug_code(cpu, record.address, record.bytes, sizeof(record.bytes));
-  kr_trace_opcode(&record, width);
+  unsigned available;
+  /* The fetched opcode below is authoritative, so the normal debugger's
+   * prefetch lookup is unnecessary here. Most instructions stay in one mapped
+   * 64 KiB page: capture their tail with one lookup, not one per byte. Keep the
+   * safe generic path for map boundaries and other processors. */
+  if ((cpu == KR_DEBUG_M68K || cpu == KR_DEBUG_SUB68K) &&
+      (record->address & 0xffff) <= 0x10000 - sizeof(record->bytes))
+  {
+    const m68ki_cpu_core *core = cpu == KR_DEBUG_SUB68K ? &s68k : &m68k;
+    const uint8_t *base = core->memory_map[record->address >> 16].base;
+    available = base ? sizeof(record->bytes) : 0;
+    if (base)
+    {
+      const unsigned offset = record->address & 0xffff;
+      for (unsigned i = 0; i < sizeof(record->bytes); ++i)
+        record->bytes[i] = READ_BYTE(base, offset + i);
+    }
+  }
+  else
+    available = kr_debug_code(cpu, record->address, record->bytes, sizeof(record->bytes));
+  kr_trace_opcode(record, width);
   if (available > width)
   {
-    record.flags |= KR_TRACE_PEEK_TAIL;
-    record.valid_bytes = (uint8_t)available;
+    record->flags |= KR_TRACE_PEEK_TAIL;
+    record->valid_bytes = (uint8_t)available;
   }
-  if (available < sizeof(record.bytes)) record.flags |= KR_TRACE_BYTES_TRUNCATED;
-  if (kr_trace_sink) kr_trace_sink(kr_trace_user, &record);
+  if (available < sizeof(record->bytes)) record->flags |= KR_TRACE_BYTES_TRUNCATED;
+  if (kr_trace_sink && (kr_trace_callback_cpu_mask & cpu)) kr_trace_sink(kr_trace_user, record);
 }
 
 void kr_trace_hardware(unsigned kind, unsigned device, unsigned cpu, int64_t local_ticks,

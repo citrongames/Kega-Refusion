@@ -1,0 +1,29 @@
+--- a/core/m68k/m68kcpu.h
++++ b/core/m68k/m68kcpu.h
+@@ -1552,6 +1552,8 @@
+ 
+   /* Use up some clock cycles and undo the instruction's cycles */
+   USE_CYCLES(CYC_EXCEPTION[EXCEPTION_1111] - CYC_INSTRUCTION[REG_IR]);
++  if (UNLIKELY(KR_DEBUG_68K_MASK & KR_DEBUG_EXCEPTION))
++    kr_debug_notify(KR_DEBUG_68K_CPU, KR_DEBUG_EXCEPTION, kr_trace_instruction_pc[KR_DEBUG_68K_CPU == KR_DEBUG_M68K ? 0 : 2], REG_PC, EXCEPTION_1111);
+ }
+ 
+ /* Exception for illegal instructions */
+@@ -1568,6 +1570,8 @@
+ 
+   /* Use up some clock cycles and undo the instruction's cycles */
+   USE_CYCLES(CYC_EXCEPTION[EXCEPTION_ILLEGAL_INSTRUCTION] - CYC_INSTRUCTION[REG_IR]);
++  if (UNLIKELY(KR_DEBUG_68K_MASK & KR_DEBUG_EXCEPTION))
++    kr_debug_notify(KR_DEBUG_68K_CPU, KR_DEBUG_EXCEPTION, kr_trace_instruction_pc[KR_DEBUG_68K_CPU == KR_DEBUG_M68K ? 0 : 2], REG_PC, EXCEPTION_ILLEGAL_INSTRUCTION);
+ }
+ 
+ 
+@@ -1596,6 +1600,8 @@
+ 
+   /* Use up some clock cycles and undo the instruction's cycles */
+   USE_CYCLES(CYC_EXCEPTION[EXCEPTION_ADDRESS_ERROR] - CYC_INSTRUCTION[REG_IR]);
++  if (UNLIKELY(KR_DEBUG_68K_MASK & KR_DEBUG_EXCEPTION))
++    kr_debug_notify(KR_DEBUG_68K_CPU, KR_DEBUG_EXCEPTION, kr_trace_instruction_pc[KR_DEBUG_68K_CPU == KR_DEBUG_M68K ? 0 : 2], REG_PC, EXCEPTION_ADDRESS_ERROR);
+ }
+ #endif
+ 

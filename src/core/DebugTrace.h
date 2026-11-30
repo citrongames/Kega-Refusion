@@ -22,7 +22,8 @@ struct DebugTraceConfig {
     QString filePath; // empty = recent ring only
 };
 struct DebugTraceCommand {
-    enum Kind { Refresh, Start, Stop, Clear, Export } kind=Refresh;
+    enum Kind { Refresh, Start, Stop, Clear, Export, Exceptions } kind=Refresh;
+    bool exceptionsEnabled=false;
     DebugTraceConfig config;
     QString path;
 };
@@ -33,6 +34,9 @@ struct DebugTraceRow {
 };
 struct DebugTraceSnapshot {
     bool available=false, active=false, writing=false, canNavigate=false;
+    bool exceptionsAvailable=false, exceptionsEnabled=false;
+    quint64 exceptionId=0, faultSequence=0;
+    quint32 exceptionCpu=0, exceptionVector=0, faultAddress=0, handlerAddress=0;
     quint64 captureId=0;
     quint64 total=0, overwritten=0;
     quint32 capacity=0, epoch=0, filters=0;
