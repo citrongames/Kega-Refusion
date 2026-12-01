@@ -49,6 +49,8 @@ Optional [IPS/BPS auto-patching](docs/rom-patches.md) loads matching patches bes
 
 For experimental MegaLD support, import your Sega LaserActive BIOS in **Emulator settings → BIOS → MegaLD**: PAC-S1 Japan v1.02 (`bios_LD_J.bin`) or PAC-S10 USA v1.04 (`bios_LD_U.bin`), matching the image's Japan/USA region. Kega Refusion supports the Sega PAC. NEC PAC (LD-ROM²) discs are outside the scope of the emulator. Open the original `.mmi` file directly with **Ctrl+O**, drag and drop, or its full command-line filepath; the image is streamed from that location. MMI loading from ZIP/7z, game-file transfer and achievements are unavailable. In *Hi-Roller Battle*, press **C** on the PAC’s **Play** button. In Mission 1, rotate the view right from **Command** to **Heliport** and press **C** to take off. Aim with the D-pad, fire the gun with **A** and missiles with **B**.
 
+Pico packages include per-game touch zones in `pico-zones/`. Supply your own page images as described in the [Pico guide](docs/sega-pico.md). Page images and ROMs are not bundled.
+
 For a two-sided MMI such as *J.B. Harold — Blue Chicago Blues*, choose **File → MegaLD → Disc sides → Side 1** or **Side 2**. Switching sides keeps the running session and original image path. Loading a save state restores its saved side; a power restart retains the selected side.
 
 For Kaiser Wave cartridges such as *Death & Lead* and *The Secret of the Four Winds*, keep the numbered MP3 files (`01.mp3`, `02.mp3`, …) beside the ROM or its archive. Four Winds offers **Enhanced Music** and **FM Music** after language selection. Keep the complete soundtrack for both options. Netplay includes those tracks when transferring the cartridge.
