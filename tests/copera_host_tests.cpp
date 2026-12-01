@@ -50,5 +50,11 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
  }
  QFile a(prefix+".pcm");if(a.open(QIODevice::WriteOnly))a.write(pcm);
  printf("PASS %s frames=%d wall_ms=%lld fps=%.3f profile=%08x state=%lld audio_sha=%s\n",qPrintable(path),frames,(long long)elapsed,h.fps(),h.picoProfile(),(long long)saved.size(),QCryptographicHash::hash(pcm,QCryptographicHash::Sha256).toHex().constData());
+ if(!real){
+  QFile resetRom(tmp.filePath("reset.pco"));require(resetRom.open(QIODevice::WriteOnly),"reset fixture");resetRom.write(coperaResetFixture());resetRom.close();
+  require(h.load(resetRom.fileName(),error),error);profile(0x80001000);h.reset();h.runFrame();
+  QByteArray ram;quint32 base;bool big;require(h.cheatMemory(ram,base,big,error),error);
+  require(quint8(ram[0x30])==0 && quint8(ram[0x31])==0xab && quint8(ram[0x32])==0 && qFromBigEndian<quint16>(ram.constData()+0x34)==0x600d,"CPU sees immediate YMZ reset with independent FIFOs");
+ }
  h.unload();profile(0);return 0;
  }catch(const std::exception& e){fprintf(stderr,"FAIL %s\n",e.what());return 1;}}

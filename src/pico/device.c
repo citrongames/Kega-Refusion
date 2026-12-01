@@ -118,7 +118,9 @@ static void decode_clock(void) {
  * rounding can change the emulated FIFO/IRQ stream or savestate. */
 static const int32_t coeff[4][3] = {
     {0,0,0}, /* bypass */
-    /* generated below */
+    /* PicoDrive approximation: 3 / 4.5 / 7.5 kHz (-3 dB). The published
+       Sega-driver labels 6 / 12 / 16 kHz do not establish an analog response;
+       see docs/pico-copera-accuracy.md before changing these coefficients. */
     {13968,32157582,-15436236},
     {30802,31460503,-14806494},
     {82259,30071241,-13623062},

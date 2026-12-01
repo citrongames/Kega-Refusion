@@ -53,8 +53,9 @@ emulated. Two YM7128B delay/effect chips are not modeled: output is dry audio.
 Explicit changes to the derived YMZ source:
 
 - Base-counter STBC reload updates timer3, preserving timer0.
-- Channel0 reset checks its own register and only playback-control writes,
-  clears its own nibble state and FIFO status, independently of channel1.
+- Both channel resets act on an asserted ADPRST bit, clearing that channel's
+  FIFO, predictor and FIFO status immediately (Toolkit 7-42). Releasing reset
+  no longer performs a delayed clear. Channels remain independent.
 - Timer1 wraps at its documented four-bit width; Timer2 has live latched reads.
 - Nibble-counted FIFO capacity distinguishes full/empty and safely preserves
   partial ADPCM bytes; guest register and empty MIDI FIFO reads are bounded.
@@ -96,3 +97,7 @@ page/input recording and rewind. `pico_netplay_tests` accepts
 `KEGA_PICO_TEST_ROM` for the two-process lobby check. No commercial ROM is stored
 in this repository. See `docs/copera-validation.md` for the finite game coverage,
 performance measurements and remaining hardware uncertainties.
+
+The December 2026 four-part accuracy audit, source limitations, CPU-visible
+reset regression test and observed CPU-vs-DMA transfers are recorded in
+[the accuracy report](../../../docs/pico-copera-accuracy.md).

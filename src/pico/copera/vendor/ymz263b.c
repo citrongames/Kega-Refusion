@@ -403,23 +403,28 @@ void ymz263b_address_write(ymz263b *ymz, uint8_t value)
 	ymz->address = value;
 }
 
+/* YMZ263B register $09 ADPRST resets the channel when asserted.
+ * AdLib Gold Toolkit 7-42 explicitly includes its FIFO and FIFO status.
+ * Do not leave old data visible until software releases the reset bit. */
+static void pcm_reset(ymz263b *ymz, unsigned channel)
+{
+    ymz263b_pcm *pcm = &ymz->pcm[channel];
+    pcm->counter = 1;
+    pcm->fifo_read = FIFO_EMPTY;
+    pcm->fifo_count = pcm->read_nibble = pcm->write_nibble = 0;
+    pcm->nibble = pcm->nibble_write = 0;
+    pcm->output = 0;
+    pcm->adpcm_step = 127;
+    ymz->status &= ~(channel ? STATUS_FIF2 : STATUS_FIF1);
+}
+
 void ymz263b_data_write(ymz263b *ymz, uint32_t channel, uint8_t value)
 {
     if (ymz->address > YMZ_MIDI_DATA) return;
 	if (channel) {
 		if (ymz->address >= YMZ_PCM_PLAY_CTRL && ymz->address < YMZ_MIDI_CTRL) {
-			if (ymz->address == YMZ_PCM_PLAY_CTRL) {
-				if (((value ^ ymz->pcm[1].regs[0]) & ymz->pcm[1].regs[0]) & BIT_ADP_RST) {
-					//Perform reset on falling edge of reset bit
-					ymz->pcm[1].counter = 1;
-					ymz->pcm[1].fifo_read = FIFO_EMPTY;
-    ymz->pcm[1].fifo_count = ymz->pcm[1].read_nibble = ymz->pcm[1].write_nibble = 0;
-					ymz->pcm[1].nibble = ymz->pcm[1].nibble_write = 0;
-					ymz->pcm[1].output = 0;
-					ymz->pcm[1].adpcm_step = 127;
-                ymz->status &= ~STATUS_FIF2;
-				}
-			}
+            if (ymz->address == YMZ_PCM_PLAY_CTRL && (value & BIT_ADP_RST))
+                pcm_reset(ymz, 1);
 			ymz->pcm[1].regs[ymz->address - YMZ_PCM_PLAY_CTRL] = value;
 			if (ymz->address == YMZ_PCM_DATA) {
 				if (pcm_fifo_write(&ymz->pcm[1], 2, value)) { ymz->status |= STATUS_OV; ymz->pcm_overflow = 1; }
@@ -444,16 +449,8 @@ void ymz263b_data_write(ymz263b *ymz, uint32_t channel, uint8_t value)
 			}
 			ymz->base_regs[ymz->address] = value;
 		} else if (ymz->address < YMZ_MIDI_CTRL) {
-			if (ymz->address == YMZ_PCM_PLAY_CTRL && (((value ^ ymz->pcm[0].regs[0]) & ymz->pcm[0].regs[0]) & BIT_ADP_RST)) {
-				//Perform reset on falling edge of reset bit
-				ymz->pcm[0].counter = 1;
-				ymz->pcm[0].fifo_read = FIFO_EMPTY;
-    ymz->pcm[0].fifo_count = ymz->pcm[0].read_nibble = ymz->pcm[0].write_nibble = 0;
-				ymz->pcm[0].nibble = ymz->pcm[0].nibble_write = 0;
-				ymz->pcm[0].output = 0;
-				ymz->pcm[0].adpcm_step = 127;
-                ymz->status &= ~STATUS_FIF1;
-			}
+            if (ymz->address == YMZ_PCM_PLAY_CTRL && (value & BIT_ADP_RST))
+                pcm_reset(ymz, 0);
 			ymz->pcm[0].regs[ymz->address - YMZ_PCM_PLAY_CTRL] = value;
 			if (ymz->address == YMZ_PCM_DATA) {
 				if (pcm_fifo_write(&ymz->pcm[0], 2, value)) { ymz->status |= STATUS_OV; ymz->pcm_overflow = 1; }

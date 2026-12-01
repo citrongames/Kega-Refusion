@@ -16,3 +16,16 @@ inline QByteArray coperaFixture(){
  rom.replace(0x1010,18,QByteArray::fromHex("52b900ff002013f900bff80100ff00244e73"));
  return rom;
 }
+
+// CPU-visible reset: stale FIFO bytes must disappear at assertion, not release.
+inline QByteArray coperaResetFixture() {
+ auto rom=picoFixture();QByteArray code=QByteArray::fromHex("46fc2700");
+ auto byte=[&](quint32 a,unsigned v){code+=QByteArray::fromHex("13fc");code.append(char(0));code.append(char(v));for(int i=3;i>=0;--i)code.append(char(a>>(8*i)));};
+ auto ymz=[&](unsigned ch,unsigned r,unsigned v){byte(0xbff805,r);byte(ch?0xbff807:0xbff803,v);};
+ for(unsigned ch=0;ch<2;++ch){ymz(ch,9,0x80);ymz(ch,9,0);ymz(ch,11,0xab);ymz(ch,11,0xcd);}
+ ymz(0,9,0x80);byte(0xbff805,11);
+ code+=QByteArray::fromHex("13f900bff80300ff003013f900bff80700ff0031");
+ ymz(1,9,0x80);byte(0xbff805,11);
+ code+=QByteArray::fromHex("13f900bff80700ff003233fc600d00ff003460fe");
+ rom.replace(0x200,code.size(),code);return rom;
+}
