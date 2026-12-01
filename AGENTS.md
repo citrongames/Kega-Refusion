@@ -55,3 +55,10 @@
 
 - Follow [the preserved Lua scripting plan](docs/lua-scripting-plan.md) for scripting work; update its phase checklist and verification evidence as implementation progresses.
 - The plan describes future features. Saving it does not authorize implementation; start when requested by the user.
+
+## Sega Pico roadmap
+
+- Follow [the preserved Sega Pico integration plan](docs/sega-pico-plan.md) when Pico work is authorized; update the phase checklist and evidence as implementation progresses.
+- Integrate devices into the existing core, not a second PicoDrive session. Keep one standalone zone file per game; never commit page images or ROMs.
+- Reuse existing mouse capture and input/tool infrastructure. The keyboard interaction proposal is recorded in the plan and remains a UI design proposal.
+- Preserving this plan does not authorize implementation; begin phases when requested by the user.
