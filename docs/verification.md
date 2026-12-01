@@ -1290,3 +1290,37 @@ compact evidence remain under ignored `build/release-0.40.0/`.
   Local evidence: build/release-0.40.1/{lua-archive-content.json,
   updater-check/offline-*.json,windows-version-verification.json,
   public-verification.json}.
+
+## 2026-12-01 — 0.50.0: Pico/Copera release and packaged touch zones
+
+- Published stable v0.50.0 from 4723472dc830529ffb55aaa57bc473c70685fb91.
+  Windows and Linux are Release builds. Windows application version was checked
+  in the packaged executable without launching Windows programs; the isolated
+  Linux launcher reported 0.50.0. Linux was built on Debian 12, GCC 12 and Qt
+  6.4.2; packaging confirmed the glibc 2.36 ceiling.
+- Both archives include all 424 per-game Pico zone JSON files, byte-identical
+  to the release checkout, and the English/Russian Pico guides. No page images,
+  ROMs, BIOS dumps, settings or personal saves were bundled. Package manifests
+  and every archive member were checked: 523 Windows and 626 Linux entries.
+- Native update_installer_tests passed. Isolated real-archive checks exercised
+  the 0.50.0 archive engine and detached apply mechanism in both installation
+  layouts, with ownership snapshots matching UpdateInstaller's staging logic.
+  All 15 personal-data sentinels per platform survived. Reapplying the archive
+  preserved a locally edited bundled Pico zone. Windows programs were not run.
+- The installed 0.40.1 updater rejects the new pico-zones directory: reproduced
+  with its original archive engine for both archives. Release notes explicitly
+  require a manual upgrade from 0.40.1. The 0.50.0 updater accepts the directory;
+  the verification above does not claim that 0.40.1 can install this release.
+- The corresponding source archive contains the exact project, reconstructed
+  prepared core (830 files / 101 managed patches), refreshed Pico-capable GGPO
+  sources and dependency source packages. Both prepared core trees matched;
+  packaged binaries matched their build products. Verified 2,587 source-file
+  checksums and retained the dependency/runtime provenance.
+- All five GitHub assets and their SHA-256 digests verified. Public Windows and
+  Linux downloads, latest-release redirect, update.json and tag commit verified.
+  The initial latest redirect briefly retained GitHub's previous-release cache;
+  a subsequent public check returned v0.50.0 and passed.
+- Evidence: build/release-0.50.0/{pico-archive-content.json,
+  windows-version-verification.json,source-verification.json,
+  updater-check/offline-*.json,public-verification.json}. Release archives and
+  useful build caches retained; the disposable Windows packaging tree removed.
