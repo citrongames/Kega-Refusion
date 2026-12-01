@@ -2,6 +2,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
+#include <QDirIterator>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -23,13 +24,16 @@ bool iniBounds(QSettings& ini,const QString& group,QRectF& out) {
     }return bounds(a,out);
 }
 }
-Book load(const QString& zoneRoot,const QString& imageRoot,const QByteArray& sha256) {
+Book load(const QString& zoneRoot,const QString& imageRoot,const QByteArray& sha256, const std::function<bool()>& canceled) {
     Book result;for(int i=0;i<7;++i)result.pages[i].hardware=unsigned(i);
     if(sha256.size()!=32)return result;
     const QString hex=QString::fromLatin1(sha256.toHex());QJsonObject zones;
-    const auto files=QDir(zoneRoot).entryInfoList({"*.pico-zones.json"},QDir::Files,QDir::Name);
-    if(files.size()>4096){result.error=QStringLiteral("Too many Pico zone files");return result;}
-    for(const auto& info:files) {
+    QDirIterator files(zoneRoot,{"*.pico-zones.json"},QDir::Files);
+    unsigned fileCount=0;
+    while(files.hasNext()) {
+        if(canceled && canceled())return {};
+        if(++fileCount>4096){result.error=QStringLiteral("Too many Pico zone files");return result;}
+        files.next();const auto info=files.fileInfo();
         QFile f(info.absoluteFilePath());if(info.size()>MaxMap || !f.open(QIODevice::ReadOnly))continue;
         auto bytes=f.read(MaxMap+1);if(bytes.size()>MaxMap)continue;
         const auto doc=QJsonDocument::fromJson(bytes);if(!doc.isObject())continue;

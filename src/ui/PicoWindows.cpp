@@ -106,7 +106,7 @@ const Key keys[]={
 template<typename T,typename Work>QFuture<T> background(Work work) {
     auto promise=std::make_shared<QPromise<T>>();promise->start();auto future=promise->future();
     QThreadPool::globalInstance()->start(QRunnable::create([promise,work=std::move(work)]() mutable {
-        if(!promise->isCanceled())promise->addResult(work());
+        if(!promise->isCanceled())promise->addResult(work(*promise));
         promise->finish();
     }));return future;
 }
@@ -131,15 +131,12 @@ struct PicoWindows::Impl {
             if(pendingBook)loadBook();
         });
         QObject::connect(&imageJob,&QFutureWatcher<QImage>::finished,o,[this]{
-            if(!imageJob.isCanceled()&&loadingImage==wantedImage&&bookSurface){bookSurface->image=imageJob.result();bookSurface->loading=false;bookSurface->update();}
+            if(!imageJob.isCanceled()&&loadingImage==wantedImage&&bookVisible()){bookSurface->image=imageJob.result();bookSurface->loading=false;bookSurface->update();}
             imageJob.setFuture(QFuture<QImage>());
-            if(wantedImage!=loadingImage)loadImage();
+            if(bookVisible() && (wantedImage!=loadingImage || bookSurface->loading))loadImage();
         });
-        pageTimer.setInterval(100);QObject::connect(&pageTimer,&QTimer::timeout,o,[this]{
-            if(!profile || !bookReady)return;
-            unsigned hw=session.picoPage();
-            if(page>=0 && page<=data.lastPage && data.pages[page].hardware==hw)return;
-            for(int i=0;i<=data.lastPage;++i)if(data.pages[i].hardware==hw){page=i;refreshPage();break;}
+        pageTimer.setObjectName(QStringLiteral("picoPageTimer"));pageTimer.setInterval(100);QObject::connect(&pageTimer,&QTimer::timeout,o,[this]{
+            syncPage();
         });
     }
     void send(){if(profile){input[0]=1;session.setPicoInput(input);input[1]=char(255);input[19]=0;}}
@@ -176,7 +173,7 @@ struct PicoWindows::Impl {
         QObject::connect(nextPage,&QPushButton::clicked,owner,[turnPage]{turnPage(1);});
         QObject::connect(tabletButton,&QPushButton::clicked,owner,[this]{if(tablet->isVisible())tablet->close();else owner->showTablet();});
         QObject::connect(devicesButton,&QPushButton::clicked,owner,[this]{if(devices->isVisible())devices->close();else owner->showDevices();});
-        tablet=window(trp("Планшет Pico"));auto* tl=new QVBoxLayout(tablet);padSurface=new Surface(tablet);padSurface->pad=true;padSurface->tabletArt.load(QStringLiteral(":/controllers/pico-tablet.png"));padSurface->setObjectName(QStringLiteral("picoTabletSurface"));padSurface->page.bounds={60,508,353,251};tl->addWidget(padSurface);tablet->resize(500,370);
+        tablet=window(trp("Планшет Pico"));auto* tl=new QVBoxLayout(tablet);padSurface=new Surface(tablet);padSurface->pad=true;padSurface->setObjectName(QStringLiteral("picoTabletSurface"));padSurface->page.bounds={60,508,353,251};tl->addWidget(padSurface);tablet->resize(500,370);
         padSurface->input=[this](QPointF p,bool n,bool d,bool r){pen(padSurface,p,n,d,r);};
         devices=window(trp("Устройства Pico"));auto* dl=new QVBoxLayout(devices);auto* buttons=new QHBoxLayout;
         buttons->setSpacing(10);buttons->addStretch();auto* directions=new QGridLayout;
@@ -238,27 +235,54 @@ struct PicoWindows::Impl {
         voiceBox=new QWidget(devices);auto* words=new QHBoxLayout(voiceBox);words->setContentsMargins(0,0,0,0);for(int i=0;i<10;++i){auto* b=new QPushButton(trp("Слово %1").arg(i+1),devices);words->addWidget(b);QObject::connect(b,&QPushButton::clicked,owner,[this,i]{input[19]=char(i+1);send();});}dl->addWidget(voiceBox);
         auto* hint=deviceHint=new QLabel(trp("Мышь Pico: нажмите на игровой экран для захвата. Голосовые кнопки передают события, а не распознают речь."),devices);hint->setWordWrap(true);dl->addWidget(hint);
         devices->adjustSize();
-        for(auto* w:{book,tablet,devices})w->installEventFilter(owner);
+        // The application event filter already covers these windows.
     }
     void refreshPager(){if(!pageLabel)return;
         pageLabel->setText(page?QStringLiteral("%1 / %2").arg(page).arg(data.lastPage):trp("Обложка"));
         previousPage->setEnabled(bookReady&&page>0);nextPage->setEnabled(bookReady&&page<data.lastPage);
     }
-    void loadBook(){bookReady=false;refreshPager();if(bookJob.isRunning()){pendingBook=true;return;}pendingBook=false;loadingHash=hash;if(hash.isEmpty())return;
+    void loadBook(){bookReady=false;refreshPager();if(bookJob.isRunning()){pendingBook=true;bookJob.cancel();return;}pendingBook=false;loadingHash=hash;if(hash.isEmpty())return;
         auto zones=DataFolders::path(root,"pico-zones"),images=DataFolders::path(root,"pico-pages");auto id=hash;
-        bookJob.setFuture(background<PicoBook::Book>([zones,images,id]{return PicoBook::load(zones,images,id);}));}
-    void loadImage(){bookSurface->loading=!wantedImage.isEmpty();bookSurface->update();if(imageJob.isRunning())return;loadingImage=wantedImage;if(wantedImage.isEmpty()){bookSurface->image={};bookSurface->update();return;}
-        auto path=wantedImage;imageJob.setFuture(background<QImage>([path]{QImageReader reader(path);QSize size=reader.size();if(!size.isValid()||qint64(size.width())*size.height()>32000000)return QImage{};
+        bookJob.setFuture(background<PicoBook::Book>([zones,images,id](const QPromise<PicoBook::Book>& promise){return PicoBook::load(zones,images,id,[&promise]{return promise.isCanceled();});}));}
+    bool bookVisible() const { return profile && book && book->isVisible() && !book->isMinimized(); }
+    void syncPage() {
+        if(!bookVisible() || !bookReady)return;
+        const unsigned hw=session.picoPage();
+        if(page>=0 && page<=data.lastPage && data.pages[page].hardware==hw)return;
+        for(int i=0;i<=data.lastPage;++i)if(data.pages[i].hardware==hw){page=i;refreshPage();break;}
+    }
+    void bookVisibilityChanged() {
+        if(!bookVisible()) {
+            pageTimer.stop();imageJob.cancel();
+            bookSurface->image={};bookSurface->loading=false;
+            return;
+        }
+        syncPage();
+        if(bookReady && bookSurface->image.isNull())loadImage();
+        pageTimer.start();
+    }
+    void loadImage() {
+        if(!bookVisible())return;
+        bookSurface->loading=!wantedImage.isEmpty();bookSurface->update();
+        if(imageJob.isRunning())return;
+        loadingImage=wantedImage;
+        if(wantedImage.isEmpty()){bookSurface->image={};return;}
+        auto path=wantedImage;
+        imageJob.setFuture(background<QImage>([path](const QPromise<QImage>& promise){
+            QImageReader reader(path);QSize size=reader.size();
+            if(!size.isValid()||qint64(size.width())*size.height()>32000000||promise.isCanceled())return QImage{};
             if(size.width()>2048||size.height()>2048)reader.setScaledSize(size.scaled(2048,2048,Qt::KeepAspectRatio));
-            return reader.read();}));}
+            return reader.read();
+        }));
+    }
     void refreshPage(){refreshPager();if(!bookSurface||page<0||page>6)return;bookSurface->release();bookSurface->page=data.pages[page];bookSurface->pan={};bookSurface->zoom=1;
         wantedImage=data.pages[page].image;bookSurface->image={};bookSurface->update();loadImage();}
 };
 PicoWindows::PicoWindows(EmulationSession& s,QString root,QWidget* parent):QObject(parent),d(std::make_unique<Impl>(this,s,std::move(root),parent)){qApp->installEventFilter(this);}
 PicoWindows::~PicoWindows(){qApp->removeEventFilter(this);d->bookJob.cancel();d->imageJob.cancel();delete d->book;delete d->tablet;delete d->devices;}
 void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();d->hash=hash;d->profile=profile;d->input.fill(0);d->input[1]=char(255);d->wantedImage.clear();d->physicalEnabled=false;
-    if(!profile){d->pageTimer.stop();if(d->book){d->book->hide();d->tablet->hide();d->devices->hide();d->bookSurface->image={};d->bookSurface->page={};d->padSurface->tabletArt={};d->data={};}return;}
-    d->create();if(d->padSurface->tabletArt.isNull())d->padSurface->tabletArt.load(QStringLiteral(":/controllers/pico-tablet.png"));{QSignalBlocker block(d->physical);d->physical->setChecked(false);}d->accessoryBox->setVisible((profile&255)!=0);
+    if(!profile){d->pageTimer.stop();d->bookJob.cancel();d->imageJob.cancel();d->pendingBook=false;d->bookReady=false;if(d->book){d->book->hide();d->tablet->hide();d->devices->hide();d->bookSurface->image={};d->bookSurface->page={};d->padSurface->tabletArt={};d->data={};}return;}
+    d->create();{QSignalBlocker block(d->physical);d->physical->setChecked(false);}d->accessoryBox->setVisible((profile&255)!=0);
     unsigned mask=spe_accessory_port_button_mask(SPEAccessoryTransport(profile&255));
     for(unsigned i=0;i<24;++i)d->accessoryButtons[i]->setVisible(mask&(1u<<i));
     bool keyboard=(profile&(1u<<8)) || ((profile>>9)&3)==2;
@@ -277,7 +301,7 @@ void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();
     }
 }
 void PicoWindows::reloadPacks(){if(d->profile){d->release();d->loadBook();}}
-void PicoWindows::showBook(){if(!d->profile)return;d->create();d->book->show();d->book->raise();d->pageTimer.start();}
+void PicoWindows::showBook(){if(!d->profile)return;d->create();d->book->show();d->book->raise();}
 void PicoWindows::showTablet(){if(!d->profile)return;d->create();d->tablet->show();d->tablet->raise();}
 void PicoWindows::showDevices(){if(!d->profile)return;d->create();d->devices->show();d->devices->raise();}
 bool PicoWindows::ownsWindow(QWidget* w)const{return w&&(w==d->book||w==d->tablet||w==d->devices);}
@@ -286,6 +310,15 @@ bool PicoWindows::hasMouse()const{return ((d->profile>>9)&3)!=0;}
 bool PicoWindows::keyboardInput()const{return d->physicalEnabled;}
 bool PicoWindows::eventFilter(QObject* object,QEvent* event){
     if(!d->profile)return false;
+    if((event->type()==QEvent::Show || event->type()==QEvent::Hide || event->type()==QEvent::WindowStateChange) &&
+       ownsWindow(qobject_cast<QWidget*>(object))) {
+        if(object==d->book)d->bookVisibilityChanged();
+        if(object==d->tablet) {
+            if(d->tablet->isVisible() && !d->tablet->isMinimized()) {
+                if(d->padSurface->tabletArt.isNull())d->padSurface->tabletArt.load(QStringLiteral(":/controllers/pico-tablet.png"));
+            } else d->padSurface->tabletArt={};
+        }
+    }
     if(event->type()==QEvent::ApplicationDeactivate){d->release();if(d->physical)d->physical->setChecked(false);}
     if(event->type()==QEvent::Close && ownsWindow(qobject_cast<QWidget*>(object))){d->release();if(object==d->book)d->pageTimer.stop();if(object==d->devices)d->physical->setChecked(false);}
     if(!d->physicalEnabled)return false;

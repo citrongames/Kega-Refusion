@@ -13,6 +13,11 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QTimer>
+#include <QFutureWatcher>
+#include <QThread>
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
 #include <QMouseEvent>
 #include "ui/ControllerDiagram.h"
 #include "ui/InputDisplayPainter.h"
@@ -28,6 +33,61 @@
 static void require(bool ok,const char* s){if(!ok)throw std::runtime_error(s);}
 static void write(const QString& path,const QByteArray& data){QFile f(path);require(f.open(QIODevice::WriteOnly),"open fixture");require(f.write(data)==data.size(),"write fixture");}
 static void pump(){QApplication::processEvents(QEventLoop::AllEvents,20);}
+static void settle(int milliseconds=60) {
+ QElapsedTimer clock;clock.start();while(clock.elapsed()<milliseconds){pump();QThread::msleep(1);}
+}
+static void finishJobs(PicoWindows& windows) {
+ QElapsedTimer clock;clock.start();
+ while(clock.elapsed()<5000) {
+  pump();bool busy=false;
+  for(auto* job:windows.findChildren<QFutureWatcherBase*>())busy|=job->isRunning();
+  if(!busy){settle();return;}
+  QThread::msleep(1);
+ }
+ throw std::runtime_error("Pico background work did not settle");
+}
+static qint64 liveHeap() {
+#ifdef __GLIBC__
+ const auto info=mallinfo2();return qint64(info.uordblks)+qint64(info.hblkhd);
+#else
+ return 0;
+#endif
+}
+class PaintCounter:public QObject {
+public:int paints=0;
+ bool eventFilter(QObject*,QEvent* event)override{if(event->type()==QEvent::Paint)++paints;return false;}
+};
+static void resources(PicoWindows& windows,QWidget& main,QDialog* book,QDialog* tablet,QDialog* devices,const QByteArray& hash) {
+ windows.setGame(hash,0x80000100);windows.showDevices();finishJobs(windows);
+ auto* timer=windows.findChild<QTimer*>("picoPageTimer");require(timer&&timer->isActive(),"visible book must follow restored page");
+ PaintCounter counter;book->installEventFilter(&counter);tablet->installEventFilter(&counter);devices->installEventFilter(&counter);
+ settle();counter.paints=0;settle(350);require(counter.paints==0,"idle Pico windows repaint without changes");
+ book->showMinimized();settle();require(!timer->isActive(),"minimized book keeps polling");
+ book->showNormal();finishJobs(windows);require(timer->isActive(),"restored book lost page polling");
+ book->hide();tablet->hide();devices->hide();finishJobs(windows);
+ require(!timer->isActive(),"hidden book keeps polling");
+ const auto closedHeap=liveHeap();
+ const int widgets=main.findChildren<QWidget*>().size();
+ qint64 warmHeap=0,finalHeap=0,openHeap=0;
+ for(int cycle=0;cycle<30;++cycle) {
+  windows.setGame(hash,0x80000100);windows.showDevices();finishJobs(windows);
+  if(cycle==9)openHeap=liveHeap();
+  book->close();tablet->close();devices->close();finishJobs(windows);
+  require(!timer->isActive(),"closed book keeps polling");
+  if(cycle==9)warmHeap=liveHeap();
+  windows.setGame({},0);finishJobs(windows);
+  require(main.findChildren<QWidget*>().size()==widgets,"Pico windows/widgets accumulate");
+ }
+ finalHeap=liveHeap();
+ require(finalHeap-warmHeap<1024*1024,"live allocations grew across repeated Pico loads");
+ std::printf("Pico resource audit: idle paints=0; hidden/minimized timer=off; widgets=%d unchanged; live heap open=%lld closed=%lld warm=%lld final=%lld bytes\n",widgets,(long long)openHeap,(long long)closedHeap,(long long)warmHeap,(long long)finalHeap);
+ // Cancel an in-flight load, then immediately reopen the same game.
+ for(int i=0;i<20;++i){windows.setGame(hash,0x80000100);windows.setGame({},0);}
+ finishJobs(windows);windows.setGame(hash,0x80000100);finishJobs(windows);
+ require(book->findChild<QPushButton*>("picoNextPage")->isEnabled(),"cancellation lost latest book result");
+ windows.setGame({},0);finishJobs(windows);
+ book->removeEventFilter(&counter);tablet->removeEventFilter(&counter);devices->removeEventFilter(&counter);
+}
 int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);try{
  require(argc>=2,"core required");QTemporaryDir dir;auto rom=picoFixture();auto hash=QCryptographicHash::hash(rom,QCryptographicHash::Sha256);
  QString zones=dir.path()+"/pico-zones",images=dir.path()+"/data/pico-pages";QDir().mkpath(zones);QDir().mkpath(images+"/"+hash.toHex());
@@ -38,7 +98,7 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
  auto bad=map;auto book=bad["book"].toObject();book["last_page"]=9;bad["book"]=book;
  write(zones+"/fixture.pico-zones.json",QJsonDocument(bad).toJson());require(!PicoBook::load(zones,images,hash).error.isEmpty(),"reject bad last_page");
  write(zones+"/fixture.pico-zones.json",QJsonDocument(map).toJson());
- QImage image(353,251,QImage::Format_RGB32);image.fill(QColor(220,240,240));{QPainter painter(&image);painter.fillRect(176,0,177,251,QColor(35,45,65));}require(image.save(images+"/"+hash.toHex()+"/page.png"),"image fixture");
+ QImage image(app.arguments().contains("--resources")?QSize(2048,1456):QSize(353,251),QImage::Format_RGB32);image.fill(QColor(220,240,240));{QPainter painter(&image);painter.fillRect(176,0,177,251,QColor(35,45,65));}require(image.save(images+"/"+hash.toHex()+"/page.png"),"image fixture");
  write(images+"/"+hash.toHex()+"/pack.ini",QByteArray("[pack]\nversion=2\nrom_sha256=")+hash.toHex()+"\n[page.0]\nimage=page.png\n");
  parsed=PicoBook::load(zones,images,hash);require(parsed.images&&!parsed.pages[0].image.isEmpty(),"separate SPE image manifest");
  QString error;require(DataFolders::save(dir.path(),{{"pico-zones",zones},{"pico-pages",images}},error),qPrintable(error));
@@ -75,5 +135,5 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
  auto* physical=devices->findChild<QCheckBox*>();physical->setChecked(true);require(windows.keyboardInput(),"explicit physical keyboard");toggleDevices->click();pump();require(!devices->isVisible()&&!windows.keyboardInput(),"closing devices with book toggle releases physical keyboard");
  windows.setGame({},0);pump();require(!windows.active()&&!pageWindow->isVisible(),"unload releases/hides Pico UI");
  for(int i=0;i<5;++i){windows.setGame(hash,0x80000000);windows.setGame({},0);pump();} // discard asynchronous results after unload
- windows.setGame(hash,0x80000000);windows.showDevices();pump();devices->grab().save("build/pico-ui-revision/buttons-ui.png");windows.setGame({},0);session.shutdown();std::puts("PASS Pico UI: independent packs, async loading, keyboard release and teardown");return 0;
+ windows.setGame(hash,0x80000000);windows.showDevices();pump();devices->grab().save("build/pico-ui-revision/buttons-ui.png");windows.setGame({},0);if(app.arguments().contains("--resources"))resources(windows,main,pageWindow,tablet,devices,hash);session.shutdown();std::puts("PASS Pico UI: independent packs, async loading, keyboard release and teardown");return 0;
  }catch(const std::exception& e){std::fprintf(stderr,"FAIL %s\n",e.what());return 1;}}
