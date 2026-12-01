@@ -66,7 +66,12 @@ protected:
         } else p.fillRect(a,QColor(230,230,224));
         if(!image.isNull())p.drawImage(a,image);
         if(zones&&!pad){p.save();p.setClipRect(a);p.translate(a.topLeft());p.scale(a.width()/page.bounds.width(),a.height()/page.bounds.height());p.translate(-page.bounds.topLeft());
-            QPen pen(QColor(0,125,170,170));pen.setCosmetic(true);p.setPen(pen);p.setBrush(QColor(0,180,210,25));
+            // Cosmetic double outline stays readable over both bright and dark page art.
+            QPen outline(QColor(20,35,45,230));outline.setCosmetic(true);outline.setWidthF(4);
+            p.setPen(outline);p.setBrush(QColor(0,210,235,38));
+            for(const auto& z:page.zones)p.drawRect(z.bounds);
+            QPen highlight(QColor(100,245,255));highlight.setCosmetic(true);highlight.setWidthF(2);
+            p.setPen(highlight);p.setBrush(Qt::NoBrush);
             for(const auto& z:page.zones)p.drawRect(z.bounds);
             p.restore();}
         if(!pad){p.setPen(QColor(110,110,110));p.drawRect(a);}
@@ -155,13 +160,15 @@ struct PicoWindows::Impl {
         bar->addWidget(previousPage);bar->addWidget(pageLabel);bar->addWidget(nextPage);
         auto* zones=new QCheckBox(trp("Зоны нажатий"),book);zones->setChecked(true);bar->addWidget(zones);
         auto* tabletButton=new QPushButton(trp("Планшет"),book);auto* devicesButton=new QPushButton(trp("Устройства"),book);bar->addWidget(tabletButton);bar->addWidget(devicesButton);layout->addLayout(bar);
+        tabletButton->setObjectName(QStringLiteral("picoToggleTablet"));devicesButton->setObjectName(QStringLiteral("picoToggleDevices"));
         bookSurface=new Surface(book);layout->addWidget(bookSurface,1);message=new QLabel(book);message->setWordWrap(true);layout->addWidget(message);book->resize(580,450);
         bookSurface->input=[this](QPointF p,bool n,bool d,bool r){pen(bookSurface,p,n,d,r);};
         QObject::connect(zones,&QCheckBox::toggled,owner,[this](bool on){bookSurface->zones=on;bookSurface->update();});
         auto turnPage=[this](int step){int i=page+step;if(!bookReady||i<0||i>data.lastPage)return;page=i;input[1]=char(data.pages[i].hardware);input[2]=0;send();refreshPage();};
         QObject::connect(previousPage,&QPushButton::clicked,owner,[turnPage]{turnPage(-1);});
         QObject::connect(nextPage,&QPushButton::clicked,owner,[turnPage]{turnPage(1);});
-        QObject::connect(tabletButton,&QPushButton::clicked,owner,&PicoWindows::showTablet);QObject::connect(devicesButton,&QPushButton::clicked,owner,&PicoWindows::showDevices);
+        QObject::connect(tabletButton,&QPushButton::clicked,owner,[this]{if(tablet->isVisible())tablet->close();else owner->showTablet();});
+        QObject::connect(devicesButton,&QPushButton::clicked,owner,[this]{if(devices->isVisible())devices->close();else owner->showDevices();});
         tablet=window(trp("Планшет Pico"));auto* tl=new QVBoxLayout(tablet);padSurface=new Surface(tablet);padSurface->pad=true;padSurface->tabletArt.load(QStringLiteral(":/controllers/pico-tablet.png"));padSurface->setObjectName(QStringLiteral("picoTabletSurface"));padSurface->page.bounds={60,508,353,251};tl->addWidget(padSurface);tablet->resize(500,370);
         padSurface->input=[this](QPointF p,bool n,bool d,bool r){pen(padSurface,p,n,d,r);};
         devices=window(trp("Устройства Pico"));auto* dl=new QVBoxLayout(devices);auto* buttons=new QHBoxLayout;

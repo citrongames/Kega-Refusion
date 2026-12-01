@@ -150,3 +150,10 @@ UI fixtures check automatic windows and both page boundaries. The supplied
 stylized art has a matching blue-surface pen rectangle; the bezel is inactive.
 The tablet raster is released on Pico unload. The OSD remains native vector
 art with the existing controller colors and pressed-state palette.
+
+### Pico window polish (2026-12-01)
+
+- Book touch zones use a bright cyan 2 px outline over a dark 4 px outline and a translucent fill; cosmetic widths remain stable when zooming. Geometry and pen input mapping are unchanged.
+- Book tablet/device buttons now toggle the corresponding window. Closing uses the existing release path, including physical-keyboard capture.
+- Settings pen selection follows the illustrated barrel and red tip rather than an offset straight capsule.
+- Focused offscreen UI fixture checks automatic opening, both toggle directions, keyboard release, page boundaries and unload. Selected-pen and light/dark zone captures inspected. No core, frame loop, disk writes or retained image caches added.

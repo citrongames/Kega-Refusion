@@ -285,9 +285,13 @@ void ControllerDiagram::rebuildTargets() {
         addCircle(Left,QPointF(218,447),49);
         addCircle(Right,QPointF(407,447),49);
         addCircle(0,QPointF(311,742),98);
-        { QPainterPath pen;pen.moveTo(1291,795);pen.lineTo(1405,351);
-          QPainterPathStroker stroke;stroke.setWidth(51);stroke.setCapStyle(Qt::RoundCap);
-          addArea(8,stroke.createStroke(pen)); }
+        { // Follow the illustrated barrel and narrower red tip, excluding the cord.
+          QPainterPath pen;pen.moveTo(1399,389);
+          pen.lineTo(1409,361);pen.cubicTo(1416,343,1443,347,1441,368);
+          pen.lineTo(1438,397);pen.lineTo(1337,798);
+          pen.cubicTo(1334,812,1329,817,1317,814);
+          pen.lineTo(1301,810);pen.cubicTo(1290,808,1288,799,1293,783);
+          pen.lineTo(1399,389);pen.closeSubpath();addArea(8,pen); }
         break;
     case ConsoleProfile::SG1000: {
         const QPointF center(394, 523);
