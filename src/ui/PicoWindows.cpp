@@ -14,6 +14,7 @@
 #include <QCloseEvent>
 #include <QLabel>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QPushButton>
 #include <QVBoxLayout>
 #include <QHBoxLayout>
@@ -33,7 +34,7 @@ namespace {
 QString trp(const char* text){return Localization::text(QString::fromUtf8(text));}
 class Surface final:public QWidget {
 public:
-    PicoBook::Page page;QImage image,tabletArt;bool zones=true,pad=false;
+    PicoBook::Page page;QImage image,tabletArt;bool zones=true,pad=false;bool loading=false;
     double zoom=1;QPointF pan,lastPan;bool dragging=false;
     std::function<void(QPointF,bool,bool,bool)> input;
     explicit Surface(QWidget* parent=nullptr):QWidget(parent){setMinimumSize(240,170);setMouseTracking(true);setFocusPolicy(Qt::StrongFocus);}
@@ -50,7 +51,7 @@ public:
             return QRectF(frame.x()+frame.width()*150/1536,frame.y()+frame.height()*104/1024,
                           frame.width()*1238/1536,frame.height()*820/1024);
         }
-        double aspect=page.bounds.width()/page.bounds.height();
+        double aspect=page.bounds.height()>0?page.bounds.width()/page.bounds.height():353.0/251.0;
         if(!image.isNull())aspect=double(image.width())/image.height();
         QSizeF size(width()-12,height()-12);
         if(size.width()/size.height()>aspect)size.setWidth(size.height()*aspect);else size.setHeight(size.width()/aspect);
@@ -74,7 +75,13 @@ protected:
             p.setPen(highlight);p.setBrush(Qt::NoBrush);
             for(const auto& z:page.zones)p.drawRect(z.bounds);
             p.restore();}
-        if(!pad){p.setPen(QColor(110,110,110));p.drawRect(a);}
+        if(!pad){p.setPen(QColor(110,110,110));p.drawRect(a);
+            if(image.isNull()) {
+                const QString text=loading?trp("Загрузка изображения…"):trp("Изображение страницы отсутствует");
+                const QRectF label=QRectF(rect()).adjusted(16,16,-16,-16);
+                p.setPen(QColor(55,55,55));p.drawText(label,Qt::AlignCenter|Qt::TextWordWrap,text);
+            }
+        }
     }
     void pointer(QMouseEvent* e){const QRectF a=area();bool inside=a.contains(e->position())&&rect().contains(e->position().toPoint());
         QPointF raw(page.bounds.x()+(e->position().x()-a.x())*page.bounds.width()/a.width(),page.bounds.y()+(e->position().y()-a.y())*page.bounds.height()/a.height());
@@ -124,7 +131,7 @@ struct PicoWindows::Impl {
             if(pendingBook)loadBook();
         });
         QObject::connect(&imageJob,&QFutureWatcher<QImage>::finished,o,[this]{
-            if(!imageJob.isCanceled()&&loadingImage==wantedImage&&bookSurface){bookSurface->image=imageJob.result();bookSurface->update();}
+            if(!imageJob.isCanceled()&&loadingImage==wantedImage&&bookSurface){bookSurface->image=imageJob.result();bookSurface->loading=false;bookSurface->update();}
             imageJob.setFuture(QFuture<QImage>());
             if(wantedImage!=loadingImage)loadImage();
         });
@@ -186,11 +193,40 @@ struct PicoWindows::Impl {
         }buttons->addStretch();dl->addLayout(buttons);
         physical=new QCheckBox(trp("Ввод с клавиатуры ПК · Esc — освободить"),devices);dl->addWidget(physical);
         QObject::connect(physical,&QCheckBox::toggled,owner,[this](bool on){physicalEnabled=on;input[20]=on?1:0;release();});
-        keyboardBox=new QWidget(devices);auto* keyboard=new QGridLayout(keyboardBox);keyboard->setContentsMargins(0,0,0,0);int index=0;
-        for(const auto& k:keys) {auto* b=new QPushButton(QString::fromLatin1(k.label),devices);b->setFixedSize(54,28);keyboard->setSpacing(3);keyboard->addWidget(b,index/10,index%10);++index;
-            QObject::connect(b,&QPushButton::pressed,owner,[this,scan=k.scan]{input[20]=1;key(scan,true);});QObject::connect(b,&QPushButton::released,owner,[this,scan=k.scan]{key(scan,false);});}
-        auto* shift=shiftButton=new QPushButton("Shift",devices);shift->setCheckable(true);keyboard->addWidget(shift,(index+9)/10,0,1,2);
-        QObject::connect(shift,&QPushButton::toggled,owner,[this](bool on){input[20]=1;key(0x12,on);});dl->addWidget(keyboardBox);
+        keyboardBox=new QWidget(devices);auto* keyboardOuter=new QVBoxLayout(keyboardBox);keyboardOuter->setContentsMargins(0,0,0,0);
+        auto* legends=new QComboBox(keyboardBox);legends->setObjectName("picoKeyboardLegends");legends->addItems({QStringLiteral("ABC / かな"),QStringLiteral("ABC"),QStringLiteral("かな")});
+        legends->setToolTip(trp("Подписи клавиш. Режим ввода игры меняется клавишами самой клавиатуры."));
+        keyboardOuter->addWidget(legends,0,Qt::AlignRight);
+        auto* keyboard=new QGridLayout;keyboard->setHorizontalSpacing(2);keyboard->setVerticalSpacing(4);keyboardOuter->addLayout(keyboard);
+        for(int col=0;col<32;++col)keyboard->setColumnMinimumWidth(col,16);
+        struct Placement {unsigned scan;int row,col,width,height;const char* kana;};
+        // Keyboard Pico physical JIS positions, including its large conversion keys.
+        const Placement keyPositions[]={
+            {0x76,0,0,3,1,""},
+            {0x16,1,3,2,1,"ぬ"},{0x1e,1,5,2,1,"ふ"},{0x26,1,7,2,1,"あ"},{0x25,1,9,2,1,"う"},{0x2e,1,11,2,1,"え"},{0x36,1,13,2,1,"お"},{0x3d,1,15,2,1,"や"},{0x3e,1,17,2,1,"ゆ"},{0x46,1,19,2,1,"よ"},{0x45,1,21,2,1,"わ"},{0x4e,1,23,2,1,"ほ"},{0x55,1,25,2,1,"へ"},{0x6a,1,27,2,1,"ー"},{0x66,1,29,3,1,""},
+            {0x15,2,4,2,1,"た"},{0x1d,2,6,2,1,"て"},{0x24,2,8,2,1,"い"},{0x2d,2,10,2,1,"す"},{0x2c,2,12,2,1,"か"},{0x35,2,14,2,1,"ん"},{0x3c,2,16,2,1,"な"},{0x43,2,18,2,1,"に"},{0x44,2,20,2,1,"ら"},{0x4d,2,22,2,1,"せ"},{0x54,2,24,2,1,"゛"},{0x5b,2,26,2,1,"゜"},{0x81,2,29,3,1,""},
+            {0x58,3,0,4,1,""},{0x1c,3,5,2,1,"ち"},{0x1b,3,7,2,1,"と"},{0x23,3,9,2,1,"し"},{0x2b,3,11,2,1,"は"},{0x34,3,13,2,1,"き"},{0x33,3,15,2,1,"く"},{0x3b,3,17,2,1,"ま"},{0x42,3,19,2,1,"の"},{0x4b,3,21,2,1,"り"},{0x4c,3,23,2,1,"れ"},{0x52,3,25,2,1,"け"},{0x5d,3,27,2,1,"む"},{0x85,3,29,3,1,""},
+            {0x12,4,0,5,1,""},{0x1a,4,6,2,1,"つ"},{0x22,4,8,2,1,"さ"},{0x21,4,10,2,1,"そ"},{0x2a,4,12,2,1,"ひ"},{0x32,4,14,2,1,"こ"},{0x31,4,16,2,1,"み"},{0x3a,4,18,2,1,"も"},{0x41,4,20,2,1,"ね"},{0x49,4,22,2,1,"る"},{0x4a,4,24,2,1,"め"},{0x51,4,26,2,1,"ろ"},{0x5a,4,29,3,2,""},
+            {0x67,5,0,6,1,"無変換"},{0x29,5,8,6,1,"スペース"},{0x64,5,17,4,1,"変換"},{0x13,5,22,3,1,"かな"},{0x17,5,26,3,1,"ローマ字"},
+            {0x14,6,0,3,1,""},{0x11,6,3,3,1,""},{0x6b,6,24,2,1,"←"},{0x75,6,26,2,1,"↑"},{0x72,6,28,2,1,"↓"},{0x74,6,30,2,1,"→"}
+        };
+        for(const auto& item:keyPositions) {
+            QString latin;for(const auto& k:keys)if(k.scan==item.scan){latin=QString::fromLatin1(k.label);break;}
+            if(item.scan==0x12)latin=QStringLiteral("Shift");
+            if(item.scan==0x67)latin=QStringLiteral("Muhenkan");
+            if(item.scan==0x64)latin=QStringLiteral("Henkan");
+            if(item.scan==0x6a)latin=QStringLiteral("¥");
+            if(item.row==6 && item.col>=24)latin=QString::fromUtf8(item.kana);
+            auto* b=new QPushButton(latin,keyboardBox);b->setObjectName(QStringLiteral("picoKey%1").arg(item.scan,2,16,QChar('0')));
+            b->setMinimumSize(0,40);b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
+            const QString kana=QString::fromUtf8(item.kana);b->setToolTip(kana.isEmpty()?latin:latin+QStringLiteral(" / ")+kana);
+            if(!kana.isEmpty()&&kana!=latin)b->setText(latin+"\n"+kana);
+            keyboard->addWidget(b,item.row,item.col,item.height,item.width);
+            QObject::connect(legends,qOverload<int>(&QComboBox::currentIndexChanged),b,[b,latin,kana](int index){b->setText(index==2&&!kana.isEmpty()?kana:index==0&&!kana.isEmpty()&&kana!=latin?latin+"\n"+kana:latin);});
+            if(item.scan==0x12){shiftButton=b;b->setCheckable(true);QObject::connect(b,&QPushButton::toggled,owner,[this](bool on){input[20]=1;key(0x12,on);});}
+            else {QObject::connect(b,&QPushButton::pressed,owner,[this,scan=item.scan]{input[20]=1;key(scan,true);});QObject::connect(b,&QPushButton::released,owner,[this,scan=item.scan]{key(scan,false);});}
+        }
+        dl->addWidget(keyboardBox);
         accessoryBox=new QWidget(devices);auto* grid=new QGridLayout(accessoryBox);grid->setContentsMargins(0,0,0,0);
         for(unsigned i=0;i<24;++i){auto* b=accessoryButtons[i]=new QPushButton(trp("Кнопка %1").arg(i+1),accessoryBox);b->setFixedSize(82,30);grid->setSpacing(3);grid->addWidget(b,i/6,i%6);
             auto change=[this,i](bool on){unsigned bits=qFromLittleEndian<quint32>(input.constData()+8);bits=on?bits|(1u<<i):bits&~(1u<<i);qToLittleEndian<quint32>(bits,input.data()+8);send();};
@@ -211,7 +247,7 @@ struct PicoWindows::Impl {
     void loadBook(){bookReady=false;refreshPager();if(bookJob.isRunning()){pendingBook=true;return;}pendingBook=false;loadingHash=hash;if(hash.isEmpty())return;
         auto zones=DataFolders::path(root,"pico-zones"),images=DataFolders::path(root,"pico-pages");auto id=hash;
         bookJob.setFuture(background<PicoBook::Book>([zones,images,id]{return PicoBook::load(zones,images,id);}));}
-    void loadImage(){if(imageJob.isRunning())return;loadingImage=wantedImage;if(wantedImage.isEmpty()){bookSurface->image={};bookSurface->update();return;}
+    void loadImage(){bookSurface->loading=!wantedImage.isEmpty();bookSurface->update();if(imageJob.isRunning())return;loadingImage=wantedImage;if(wantedImage.isEmpty()){bookSurface->image={};bookSurface->update();return;}
         auto path=wantedImage;imageJob.setFuture(background<QImage>([path]{QImageReader reader(path);QSize size=reader.size();if(!size.isValid()||qint64(size.width())*size.height()>32000000)return QImage{};
             if(size.width()>2048||size.height()>2048)reader.setScaledSize(size.scaled(2048,2048,Qt::KeepAspectRatio));
             return reader.read();}));}
@@ -230,7 +266,7 @@ void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();
     d->microphone->setVisible((profile&((1u<<11)|(1u<<12))) || (profile&255)==SPE_ACCESSORY_PHONE_KEYPAD13);
     d->voiceBox->setVisible(profile&(1u<<11));
     d->deviceHint->setVisible(((profile>>9)&3) || (profile&(1u<<11)));
-    d->data={};d->bookSurface->image={};d->bookSurface->page={};d->bookSurface->update();d->page=0;d->bookReady=false;d->refreshPager();d->message->setText(trp("Загрузка страниц Pico…"));d->loadBook();d->devices->adjustSize();showBook();showTablet();
+    d->data={};d->bookSurface->image={};d->bookSurface->page={};d->bookSurface->loading=true;d->bookSurface->update();d->page=0;d->bookReady=false;d->refreshPager();d->message->setText(trp("Загрузка страниц Pico…"));d->loadBook();d->devices->adjustSize();showBook();showTablet();
     if(!d->windowsPlaced) {
         const QRect available=d->main->screen()->availableGeometry();
         const int combined=d->book->frameGeometry().width()+d->tablet->frameGeometry().width()+8;

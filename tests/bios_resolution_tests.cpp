@@ -133,6 +133,42 @@ void cdResolution() {
     require(!QFile::exists(QDir(importedBios).filePath("bios_CD_U.bin")),
             "CD import created a redundant canonical image");
 }
+void cdRevisions() {
+    QTemporaryDir source, data, moved;
+    require(source.isValid() && data.isValid() && moved.isValid(), "revision fixture directories");
+    require(QDir().mkpath(source.filePath("models")), "nested BIOS folder");
+    auto model1=cdImage(), cdx=model1, xeye=model1;
+    std::memcpy(cdx.data()+0x120,"CDX BOOT ROM    ",16);
+    std::memcpy(cdx.data()+0x150,"CDX BOOT ROM    ",16);
+    std::memcpy(cdx.data()+0x180,"BR TEST-01    ",14);
+    std::memcpy(xeye.data()+0x120,"WONDERMEGA2 BOOT",16);
+    std::memcpy(xeye.data()+0x150,"X EYE       BOOT",16);
+    write(source.filePath("model1.bin"),model1);
+    write(source.filePath("models/cdx.bin"),cdx);
+    write(source.filePath("models/xeye.bin"),xeye);
+    write(source.filePath("duplicate.bin"),model1);
+    auto damaged=cdx;damaged[0x200]=1;write(source.filePath("bad.bin"),damaged);
+    QString error;
+    require(SegaCdBios::images(source.path()).size()==4,"recognize CD/CDX/X'Eye; reject damaged checksum");
+    require(SegaCdBios::importDirectory(source.path(),data.path(),error).size()==3,"import unique revisions recursively");
+    require(SegaCdBios::importDirectory(source.path(),data.path(),error).isEmpty(),"second import duplicated revisions");
+    const auto list=SegaCdBios::images(data.filePath("bios"));
+    require(list.size()==3,"import lost a BIOS revision");
+    QString selected;
+    for(const auto& item:list)if(QFileInfo(item.path).fileName()!="bios_CD_U.bin")selected=QDir(data.filePath("bios")).relativeFilePath(item.path);
+    require(!selected.isEmpty() && SegaCdBios::select(data.path(),2,selected,error),"select alternate revision");
+    require(SegaCdBios::resolve(data.path(),2,error)==data.filePath("bios/"+selected),"explicit selection lost to canonical");
+    require(!SegaCdBios::select(data.path(),1,selected,error),"accepted USA image for Japan");
+    require(SegaCdBios::selection(data.path(),2)==selected,"failed region selection changed USA");
+    require(QDir().mkpath(moved.filePath("bios")),"moved BIOS folder");
+    require(QFile::copy(data.filePath("settings.ini"),moved.filePath("settings.ini")),"move portable selection");
+    require(QFile::copy(data.filePath("bios/"+selected),moved.filePath("bios/"+selected)),"move selected BIOS");
+    require(SegaCdBios::resolve(moved.path(),2,error)==moved.filePath("bios/"+selected),"selection is not portable");
+    require(QFile::remove(data.filePath("bios/"+selected)),"remove selected BIOS");
+    require(SegaCdBios::resolve(data.path(),2,error).isEmpty(),"missing selection silently fell back");
+    require(SegaCdBios::select(data.path(),2,{},error),"restore automatic selection");
+    require(SegaCdBios::resolve(data.path(),2,error)==data.filePath("bios/bios_CD_U.bin"),"automatic canonical selection lost");
+}
 void configuredCdDirectory() {
     QTemporaryDir temp;
     require(temp.isValid(),"cannot create configured BIOS test directory");
@@ -204,6 +240,7 @@ int main(int argc,char** argv) {
     try {
         portableFolders();
         cdResolution();
+        cdRevisions();
         configuredCdDirectory();
         if (argc>1) x32Resolution(QString::fromLocal8Bit(argv[1]));
         std::puts("BIOS resolution tests passed");

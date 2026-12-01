@@ -10,6 +10,7 @@
 #include <QJsonObject>
 #include <QLibrary>
 #include <QTemporaryDir>
+#include <QCryptographicHash>
 
 #include <array>
 #include <cstdio>
@@ -83,7 +84,7 @@ bool hasBiosSet(const QString& path) {
 }
 
 QString findBiosSource(int argc, char** argv) {
-    if (argc == 3) return QString::fromLocal8Bit(argv[2]);
+    if (argc >= 3) return QString::fromLocal8Bit(argv[2]);
     const QStringList localSources{
         QStringLiteral("/mnt/d/emulation/Sega Mega Drive/emu/KegaRefusion/testbuild/data/bios"),
         QStringLiteral("D:/emulation/Sega Mega Drive/emu/KegaRefusion/testbuild/data/bios"),
@@ -343,12 +344,55 @@ void verifyConfiguredBios(const QString& corePath, const QString& source, const 
     require(host.hardReset(error) && host.restoreMovieState(original32x,error),qPrintable(error));
 }
 
+void verifyCdChoices(const QString& corePath, const QString& collection, const QString& discPath) {
+    QTemporaryDir temp;
+    QString error;
+    require(temp.isValid(), "CD choice test directory");
+    require(DataFolders::save(temp.path(),{{"bios",collection}},error),qPrintable(error));
+    const auto images=SegaCdBios::images(collection);
+    require(!images.isEmpty(),"no recognized images in collection");
+    int checked=0;
+    for (const auto& image:images) {
+        require(SegaCdBios::select(temp.path(),image.region,QDir(collection).relativeFilePath(image.path),error),qPrintable(error));
+        LibretroHost host(corePath,temp.path());
+        require(host.setRegion(image.region,error),qPrintable(error));
+        require(host.load(discPath,error),qPrintable(error));
+        for(int frame=0;frame<180;++frame)requireFrame(host);
+        QFile file(image.path);require(file.open(QIODevice::ReadOnly),"read selected BIOS fingerprint");
+        const auto expected=QString::fromLatin1(QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256).toHex());
+        const QString role=QStringLiteral("bios_CD_%1.bin").arg(image.region==1?'J':image.region==2?'U':'E');
+        require(snapshot(host).bios.value(role).toString()==expected,"loaded BIOS differs from choice");
+        std::printf("CD BIOS boot smoke: region=%d %s\n",image.region,qPrintable(image.label));
+        ++checked;
+    }
+    QVector<SegaCdBios::Image> usa;
+    for(const auto& image:images)if(image.region==2)usa.push_back(image);
+    require(usa.size()>1,"need two US revisions for pending selection");
+    auto choose=[&](int i){return SegaCdBios::select(temp.path(),2,QDir(collection).relativeFilePath(usa[i].path),error);};
+    require(choose(0),qPrintable(error));
+    LibretroHost host(corePath,temp.path());
+    require(host.load(discPath,error),qPrintable(error));requireFrame(host);
+    const auto before=snapshot(host);
+    int alternate=1;
+    for(;alternate<usa.size();++alternate) {
+        QFile file(usa[alternate].path);require(file.open(QIODevice::ReadOnly),"read alternate BIOS");
+        if(QString::fromLatin1(QCryptographicHash::hash(file.readAll(),QCryptographicHash::Sha256).toHex())!=before.bios.value("bios_CD_U.bin").toString())break;
+    }
+    require(alternate<usa.size()&&choose(alternate),"different BIOS revision unavailable");
+    sameIdentity(snapshot(host),before);
+    require(host.hardReset(error,false),qPrintable(error));requireFrame(host);
+    sameIdentity(snapshot(host),before); // synchronized/recorded reset preserves active choice
+    require(host.hardReset(error),qPrintable(error));requireFrame(host);
+    require(snapshot(host).bios!=before.bios,"power reset did not apply pending BIOS choice");
+    std::printf("PASS %d CD BIOS boot smokes; deferred choice and power/reset identity\n",checked);
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
-    if (argc != 2 && argc != 3) {
-        std::fprintf(stderr, "usage: bios_host_tests CORE [BIOS_DIRECTORY]\n");
+    if (argc < 2 || argc > 4) {
+        std::fprintf(stderr, "usage: bios_host_tests CORE [BIOS_DIRECTORY] [CD_COLLECTION]\n");
         return 2;
     }
     try {
@@ -374,6 +418,7 @@ int main(int argc, char** argv) {
         requireOnlyRenamedBios(biosPath);
         verifyMixedBiosGuards(corePath, dataPath, cartridgePath, biosPath, source);
         verifyConfiguredBios(corePath, source, discPath, cartridgePath);
+        if(argc==4)verifyCdChoices(corePath,QString::fromLocal8Bit(argv[3]),discPath);
         std::puts("Real-core CD and 32X BIOS loads, hard resets, quick-state compatibility, identities and no-copy rename passed");
         return 0;
     } catch (const std::exception& error) {

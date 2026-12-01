@@ -12,6 +12,9 @@
 #include <QMutex>
 #include <QMutexLocker>
 #include <QSaveFile>
+#include <QSettings>
+#include <QDirIterator>
+#include <QSet>
 #include <QtEndian>
 #include <algorithm>
 #include <array>
@@ -78,12 +81,15 @@ const Region* identify(const QByteArray& bytes, QString& reason) {
     const QByteArray title = bytes.mid(0x120, 16).trimmed();
     const QByteArray secondTitle = bytes.mid(0x150, 16).trimmed();
     const bool cdBootRom = title == "MEGA-CD BOOT ROM" || title == "SEGA-CD BOOT ROM" ||
-                           title == "CD2 BOOT ROM";
+                           title == "CD2 BOOT ROM" || title == "CDX BOOT ROM" ||
+                           title == "WONDER-MEGA BOOT" || title == "WONDERMEGA2 BOOT";
+    const bool titleMatches = title == secondTitle ||
+        (title == "WONDERMEGA2 BOOT" && secondTitle == "X EYE       BOOT");
     const quint32 stack = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(bytes.constData()));
     const quint32 reset = qFromBigEndian<quint32>(reinterpret_cast<const uchar*>(bytes.constData() + 4));
     const Region* region = findRegion(bytes.at(0x1f0));
     if (bytes.mid(0x100, 16) != "SEGA MEGA DRIVE " ||
-        bytes.mid(0x110, 7) != "(C)SEGA" || !cdBootRom || title != secondTitle ||
+        bytes.mid(0x110, 7) != "(C)SEGA" || !cdBootRom || !titleMatches ||
         bytes.mid(0x180, 3) != "BR " || stack != 0xfffffd00u ||
         reset < 0x200u || reset >= static_cast<quint32>(biosSize) || (reset & 1u) ||
         !region) {
@@ -134,6 +140,7 @@ struct Recognition {
     QDateTime created;
     const Region* region;
     QString reason;
+    QString revision;
 };
 
 // These checks run during user actions and loading, outside frame-time paths.
@@ -142,7 +149,7 @@ QMutex recognitionMutex;
 QHash<QString, Recognition> recognitionCache;
 constexpr int recognitionCacheLimit = 256;
 
-const Region* recognizeFile(const QFileInfo& info, QString& reason) {
+const Region* recognizeFile(const QFileInfo& info, QString& reason, QString* revision = nullptr) {
     if (!info.isFile() || !info.isReadable() || info.size() != biosSize) {
         reason = Localization::text(QStringLiteral("ожидается доступный образ BIOS размером 131072 байта"));
         return nullptr;
@@ -156,31 +163,41 @@ const Region* recognizeFile(const QFileInfo& info, QString& reason) {
             cached->metadataChanged == info.metadataChangeTime() &&
             cached->created == info.birthTime()) {
             reason = cached->reason;
+            if(revision)*revision=cached->revision;
             return cached->region;
         }
     }
     QByteArray bytes;
     if (!readImage(path, bytes, reason)) return nullptr;
     const Region* region = identify(bytes, reason);
+    const QString label=QString::fromLatin1(bytes.mid(0x180,14)).trimmed();
+    if(revision)*revision=label;
     {
         QMutexLocker lock(&recognitionMutex);
         if (recognitionCache.size() >= recognitionCacheLimit) recognitionCache.clear();
         recognitionCache.insert(path, {info.size(), info.lastModified(), info.metadataChangeTime(),
-                                       info.birthTime(), region, reason});
+                                       info.birthTime(), region, reason, label});
     }
     return region;
 }
 } // namespace
 
 QString SegaCdBios::resolve(const QString& dataPath, int region, QString& error) {
-    return resolveInDirectory(DataFolders::path(dataPath, QStringLiteral("bios")), region, error);
+    return resolveInDirectory(DataFolders::path(dataPath, QStringLiteral("bios")), region, error, selection(dataPath,region));
 }
 
-QString SegaCdBios::resolveInDirectory(const QString& biosDirectory, int region, QString& error) {
+QString SegaCdBios::resolveInDirectory(const QString& biosDirectory, int region, QString& error, const QString& selected) {
     error.clear();
     const Region* expected = findRegion(region);
     if (!expected) {
         error = Localization::text(QStringLiteral("Неизвестный регион Sega CD: %1.")).arg(region);
+        return {};
+    }
+    if (!selected.isEmpty()) {
+        const QFileInfo info(QDir(biosDirectory).filePath(selected));
+        QString reason;
+        if (recognizeFile(info,reason)==expected) return info.absoluteFilePath();
+        error=Localization::text(QStringLiteral("Выбранный BIOS недоступен или не соответствует региону: %1")).arg(info.absoluteFilePath());
         return {};
     }
     const QString canonical = biosPath(biosDirectory, *expected);
@@ -198,16 +215,8 @@ QString SegaCdBios::resolveInDirectory(const QString& biosDirectory, int region,
                      Localization::text(QString::fromUtf8(expected->label)));
         }
     }
-    QDir directory(biosDirectory);
-    auto entries = directory.entryInfoList(QDir::Files | QDir::Readable | QDir::NoDotAndDotDot, QDir::NoSort);
-    std::sort(entries.begin(), entries.end(), [](const QFileInfo& a, const QFileInfo& b) {
-        return a.fileName() < b.fileName();
-    });
-    for (const QFileInfo& info : std::as_const(entries)) {
-        if (info.absoluteFilePath() == canonical || info.size() != biosSize) continue;
-        QString reason;
-        if (recognizeFile(info, reason) == expected) return info.absoluteFilePath();
-    }
+    for (const auto& image : images(biosDirectory))
+        if (image.region==region) return image.path;
     error = canonicalError.isEmpty()
         ? Localization::text(QStringLiteral("Для региона «%1» не найден BIOS: %2."))
               .arg(Localization::text(QString::fromUtf8(expected->label)), canonical)
@@ -220,7 +229,9 @@ bool SegaCdBios::validate(const QString& dataPath, int region, QString& error) {
 }
 
 QString SegaCdBios::status(const QString& dataPath, int region) {
-    return statusInDirectory(DataFolders::path(dataPath, QStringLiteral("bios")), region);
+    QString error;const QString path=resolve(dataPath,region,error);
+    return path.isEmpty()?error:Localization::text(QStringLiteral("BIOS Sega CD для региона «%1» установлен: %2"))
+        .arg(Localization::text(QString::fromUtf8(findRegion(region)->label)),path);
 }
 
 QString SegaCdBios::statusInDirectory(const QString& biosDirectory, int region) {
@@ -243,50 +254,56 @@ QStringList SegaCdBios::importDirectory(const QString& sourceDirectory, const QS
     }
 
     const QString biosDirectory = DataFolders::path(dataPath, QStringLiteral("bios"));
-    struct Candidate { QString path; QByteArray bytes; };
-    std::array<Candidate, 3> candidates;
-    for (const QFileInfo& info : source.entryInfoList(QDir::Files | QDir::Readable | QDir::NoDotAndDotDot,
-                                                      QDir::Name)) {
-        if (info.size() != biosSize) continue;
-        QByteArray bytes;
-        QString readError;
-        if (!readImage(info.absoluteFilePath(), bytes, readError)) continue;
-        QString reason;
-        const Region* region = identify(bytes, reason);
-        if (!region) continue;
-        Candidate& candidate = candidates.at(static_cast<size_t>(region->id - 1));
-        if (candidate.path.isEmpty()) candidate = {info.absoluteFilePath(), std::move(bytes)};
+    QSet<QByteArray> installed;QSet<int> installedRegions;
+    for (const auto& image:images(biosDirectory)) {
+        installedRegions.insert(image.region);
+        QFile file(image.path);if(file.open(QIODevice::ReadOnly))installed.insert(QCryptographicHash::hash(file.read(biosSize),QCryptographicHash::Sha256));
     }
-
-    bool found = false;
-    for (const auto& region : regions) {
-        const Candidate& candidate = candidates.at(static_cast<size_t>(region.id - 1));
-        if (candidate.path.isEmpty()) continue;
-        found = true;
-        const QString destination = biosPath(biosDirectory, region);
-        QString validationError;
-        if (!resolveInDirectory(biosDirectory, region.id, validationError).isEmpty()) continue;
-        const QFileInfo existing(destination);
-        if (existing.exists() || existing.isSymLink()) {
-            appendError(error, Localization::text(QStringLiteral("Существующий файл сохранён без замены. %1"))
-                               .arg(validationError));
-            continue;
+    const auto candidates=images(sourceDirectory);
+    for (const auto& image:candidates) {
+        QByteArray bytes;QString detail;
+        if(!readImage(image.path,bytes,detail)){appendError(error,detail);continue;}
+        const auto hash=QCryptographicHash::hash(bytes,QCryptographicHash::Sha256);
+        if(installed.contains(hash))continue;
+        const Region* region=findRegion(image.region);
+        QString destination=biosPath(biosDirectory,*region);
+        // Preserve the familiar canonical filename for the first image only.
+        const bool haveRegion=installedRegions.contains(image.region);
+        if(haveRegion || QFileInfo::exists(destination)) {
+            destination=QDir(biosDirectory).filePath(QFileInfo(image.path).fileName());
+            if(QFileInfo::exists(destination))destination=QDir(biosDirectory).filePath(QFileInfo(image.path).completeBaseName()+"-"+QString::fromLatin1(hash.toHex().left(12))+".bin");
         }
-        if (!QDir().mkpath(QFileInfo(destination).absolutePath())) {
-            appendError(error, Localization::text(QStringLiteral("Не удалось создать каталог BIOS для %1."))
-                               .arg(destination));
-            continue;
-        }
-        QSaveFile output(destination);
-        if (!output.open(QIODevice::WriteOnly) ||
-            output.write(candidate.bytes) != candidate.bytes.size() || !output.commit()) {
-            appendError(error, Localization::text(QStringLiteral("Не удалось импортировать %1: %2"))
-                               .arg(candidate.path, output.errorString()));
-            continue;
-        }
-        imported << Localization::text(QString::fromUtf8(region.label));
+        if(QFileInfo::exists(destination)||QFileInfo(destination).isSymLink()) {appendError(error,Localization::text(QStringLiteral("Существующий файл сохранён без замены. %1")).arg(destination));continue;}
+        if(!QDir().mkpath(biosDirectory)){appendError(error,Localization::text(QStringLiteral("Не удалось создать каталог BIOS для %1.")).arg(destination));continue;}
+        QSaveFile out(destination);
+        if(!out.open(QIODevice::WriteOnly)||out.write(bytes)!=bytes.size()||!out.commit()){appendError(error,Localization::text(QStringLiteral("Не удалось импортировать %1: %2")).arg(image.path,out.errorString()));continue;}
+        installed.insert(hash);installedRegions.insert(image.region);imported<<image.label;
     }
-    if (!found) appendError(error, Localization::text(QStringLiteral("В каталоге %1 не найдено подходящих образов BIOS Sega CD размером 131072 байта."))
-                                       .arg(source.absolutePath()));
+    if(candidates.isEmpty())appendError(error,Localization::text(QStringLiteral("В каталоге %1 не найдено подходящих образов BIOS Sega CD размером 131072 байта.")).arg(sourceDirectory));
     return imported;
+}
+
+QVector<SegaCdBios::Image> SegaCdBios::images(const QString& biosDirectory) {
+    QVector<Image> result;
+    QDirIterator entries(biosDirectory,QDir::Files|QDir::Readable|QDir::NoDotAndDotDot,QDirIterator::Subdirectories);
+    while(entries.hasNext()) {
+        entries.next();const auto info=entries.fileInfo();if(info.size()!=biosSize)continue;
+        QString reason,revision;const auto* region=recognizeFile(info,reason,&revision);if(!region)continue;
+        result.push_back({info.absoluteFilePath(),info.fileName()+QStringLiteral(" · ")+revision,region->id});
+    }
+    std::sort(result.begin(),result.end(),[](const Image& a,const Image& b){return a.path<b.path;});
+    return result;
+}
+QString SegaCdBios::selection(const QString& dataPath,int region) {
+    QSettings settings(QDir(dataPath).filePath("settings.ini"),QSettings::IniFormat);
+    return settings.value(QStringLiteral("bios/segaCd%1").arg(region)).toString();
+}
+bool SegaCdBios::select(const QString& dataPath,int region,const QString& relativePath,QString& error) {
+    if(!findRegion(region))return false;
+    if(!relativePath.isEmpty()&&resolveInDirectory(DataFolders::path(dataPath,"bios"),region,error,relativePath).isEmpty())return false;
+    QSettings settings(QDir(dataPath).filePath("settings.ini"),QSettings::IniFormat);
+    const QString key=QStringLiteral("bios/segaCd%1").arg(region);
+    if(relativePath.isEmpty())settings.remove(key);else settings.setValue(key,relativePath);
+    settings.sync();if(settings.status()!=QSettings::NoError){error=Localization::text(QStringLiteral("Не удалось сохранить выбор BIOS."));return false;}
+    error.clear();return true;
 }

@@ -2902,24 +2902,45 @@ void MainWindow::editSettings(int initialPage) {
         auto* cdForm = new QFormLayout;
         cdLayout->addLayout(cdForm);
         std::array<QLabel*, 3> cdStatusLabels{};
+        std::array<QComboBox*,3> cdChoices{};
         const QStringList cdRegions{Localization::text(QStringLiteral("Япония")), Localization::text(QStringLiteral("США")),
                                     Localization::text(QStringLiteral("Европа"))};
         for (int region = 1; region <= 3; ++region) {
             auto* status = new QLabel(cdGroup);
             status->setObjectName(QStringLiteral("biosCdStatus%1").arg(region - 1));
             cdStatusLabels[region - 1] = status;
-            cdForm->addRow(cdRegions[region - 1] + QLatin1Char(':'), status);
+            auto* choices=cdChoices[region-1]=new QComboBox(cdGroup);
+            choices->setObjectName(QStringLiteral("biosCdChoice%1").arg(region-1));
+            choices->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);choices->setMinimumContentsLength(25);
+            auto* row=new QHBoxLayout;row->addWidget(choices,1);row->addWidget(status);
+            cdForm->addRow(cdRegions[region - 1] + QLatin1Char(':'), row);
         }
-        const auto refreshCdBios = [this, cdStatusLabels] {
+        const auto refreshCdBios = [this, cdStatusLabels, cdChoices] {
+            const QString directory=DataFolders::path(dataPath_,QStringLiteral("bios"));
+            const auto images=SegaCdBios::images(directory);
             for (int region = 1; region <= 3; ++region) {
                 QString error;
                 const QString path = SegaCdBios::resolve(dataPath_, region, error);
                 const bool installed = !path.isEmpty();
+                auto* choices=cdChoices[region-1];QSignalBlocker blocker(choices);choices->clear();
+                choices->addItem(Localization::text(QStringLiteral("Автоматически")),QString());
+                for(const auto& image:images)if(image.region==region){
+                    choices->addItem(image.label,QDir(directory).relativeFilePath(image.path));
+                    choices->setItemData(choices->count()-1,QDir::toNativeSeparators(image.path),Qt::ToolTipRole);
+                }
+                const QString selected=SegaCdBios::selection(dataPath_,region);int index=choices->findData(selected);
+                if(index<0){choices->addItem(Localization::text(QStringLiteral("Недоступен: %1")).arg(selected),selected);index=choices->count()-1;}
+                choices->setCurrentIndex(index);
                 cdStatusLabels[region - 1]->setText(installed ? Localization::text(QStringLiteral("Установлен"))
                                                             : Localization::text(QStringLiteral("Не готов")));
                 cdStatusLabels[region - 1]->setToolTip(installed ? QDir::toNativeSeparators(path) : error);
             }
         };
+        for(int i=0;i<3;++i)connect(cdChoices[i],qOverload<int>(&QComboBox::activated),&dialog,[this,&dialog,choice=cdChoices[i],region=i+1,refreshCdBios]{
+            QString error;if(!SegaCdBios::select(dataPath_,region,choice->currentData().toString(),error))QMessageBox::warning(&dialog,QStringLiteral("BIOS Sega CD"),error);
+            refreshCdBios();
+        });
+        auto* cdHint=new QLabel(Localization::text(QStringLiteral("Выбор применяется при следующей загрузке игры или включении питания.")),cdGroup);cdHint->setWordWrap(true);cdLayout->addWidget(cdHint);
         auto* cdActions = new QHBoxLayout;
         auto* checkCd = new QPushButton(Localization::text(QStringLiteral("Проверить")), cdGroup);
         checkCd->setObjectName(QStringLiteral("checkCdBios"));

@@ -41,10 +41,10 @@ namespace {
 std::atomic<LibretroHost*> coreOwner{nullptr};
 constexpr const char* biosRoleNames[]{"bios_CD_J.bin", "bios_CD_U.bin", "bios_CD_E.bin",
     "32X_G_BIOS.BIN", "32X_M_BIOS.BIN", "32X_S_BIOS.BIN", "bios_LD_J.bin", "bios_LD_U.bin"};
-QString resolvedBiosPath(const QString& biosDirectory, const QString& role) {
+QString resolvedBiosPath(const QString& biosDirectory, const QString& role, const std::array<QString,3>& selected = {}) {
     QString error;
     for (int i=0; i<3; ++i)
-        if (role == QLatin1String(biosRoleNames[i])) return SegaCdBios::resolveInDirectory(biosDirectory,i+1,error);
+        if (role == QLatin1String(biosRoleNames[i])) return SegaCdBios::resolveInDirectory(biosDirectory,i+1,error,selected[i]);
     constexpr Sega32xBios::Piece pieces[]{Sega32xBios::Piece::M68k,
         Sega32xBios::Piece::MasterSh2,Sega32xBios::Piece::SlaveSh2};
     for (int i=0; i<3; ++i)
@@ -55,7 +55,7 @@ QString resolvedBiosPath(const QString& biosDirectory, const QString& role) {
 }
 // The fallback is part of 32X execution. Bump a role's version if its
 // built-in boot program or deterministic boot behavior changes.
-QString biosFingerprint(const QString& biosDirectory, const QString& role, bool cartridge) {
+QString biosFingerprint(const QString& biosDirectory, const QString& role, bool cartridge, const std::array<QString,3>& selected = {}) {
     int index = 0;
     while (index < 8 && role != QLatin1String(biosRoleNames[index])) ++index;
     if (index == 8) return {};
@@ -64,7 +64,7 @@ QString biosFingerprint(const QString& biosDirectory, const QString& role, bool 
         QStringLiteral("missing"),QStringLiteral("builtin-32x-g-v1"),
         QStringLiteral("builtin-32x-m-v1"),QStringLiteral("builtin-32x-s-v1"),
         QStringLiteral("missing"),QStringLiteral("missing")};
-    QFile file(resolvedBiosPath(biosDirectory,role));
+    QFile file(resolvedBiosPath(biosDirectory,role,selected));
     if (file.fileName().isEmpty() || !file.open(QIODevice::ReadOnly))
         return index == 4 && cartridge ? QStringLiteral("builtin-32x-m-v2") : fallback[index];
     if (file.size() != sizes[index]) return QStringLiteral("invalid");
@@ -185,6 +185,7 @@ bool LibretroHost::selectDataFolders(QString& error) {
         }
     }
     dataFolders_ = folders;
+    for(int i=0;i<3;++i)cdBiosSelection_[i]=linkParent_?linkParent_->cdBiosSelection_[i]:SegaCdBios::selection(dataPath_,i+1);
     // The native core requests these pointers at each load. Keep their backing
     // storage unchanged until the previous content has finished unloading.
     systemPath_ = QDir::toNativeSeparators(dataFolder(QStringLiteral("bios"))).toUtf8();
@@ -346,7 +347,7 @@ QStringList LibretroHost::discPaths() const {
 bool LibretroHost::discEjected() const {
     return isCd() && disk_.get_eject_state && disk_.get_eject_state();
 }
-bool LibretroHost::checkDiscBios(const DiscImage& image, QString& error, const QString& biosDirectory) const {
+bool LibretroHost::checkDiscBios(const DiscImage& image, QString& error, const QString& biosDirectory, const std::array<QString,3>* selections) const {
     const QString directory = biosDirectory.isEmpty() ? dataFolder(QStringLiteral("bios")) : biosDirectory;
     int region = image.region;
     const auto found = optionOverrides_.find("genesis_plus_gx_region_detect");
@@ -355,10 +356,14 @@ bool LibretroHost::checkDiscBios(const DiscImage& image, QString& error, const Q
         else if (found->second == "ntsc-u") region = 2;
         else if (found->second == "pal") region = 3;
     }
-    if (region) return !SegaCdBios::resolveInDirectory(directory,region,error).isEmpty();
+    const auto selected = [&](int id) {
+        return selections ? (*selections)[id-1] : biosDirectory.isEmpty()
+            ? cdBiosSelection_[id-1] : SegaCdBios::selection(dataPath_,id);
+    };
+    if (region) return !SegaCdBios::resolveInDirectory(directory,region,error,selected(region)).isEmpty();
     // CHD's compressed header is decoded by the core. At least one installed
     // BIOS is needed; a failed core load reports the available region statuses.
-    for (int candidate : {1,2,3}) if (!SegaCdBios::resolveInDirectory(directory,candidate,error).isEmpty()) { error.clear(); return true; }
+    for (int candidate : {1,2,3}) if (!SegaCdBios::resolveInDirectory(directory,candidate,error,selected(candidate)).isEmpty()) { error.clear(); return true; }
     error = Localization::text(QStringLiteral("Не найден BIOS Sega CD. Импортируйте BIOS через Настройки → Настройки эмулятора… → BIOS → Sega CD."));
     return false;
 }
@@ -383,7 +388,7 @@ void LibretroHost::setDiscIdentity() {
     identity += region == optionOverrides_.end() ? QByteArray("auto") : region->second;
     identity += '\0';
     for (int i=0; i<3; ++i) {
-        QFile bios(resolvedBiosPath(dataFolder(QStringLiteral("bios")),QString::fromLatin1(biosRoleNames[i])));
+        QFile bios(resolvedBiosPath(dataFolder(QStringLiteral("bios")),QString::fromLatin1(biosRoleNames[i]),cdBiosSelection_));
         identity += !bios.fileName().isEmpty() && bios.open(QIODevice::ReadOnly) && bios.size() == 131072
             ? digest(bios.read(131073)) : QByteArray(32,'\0');
     }
@@ -925,9 +930,9 @@ bool LibretroHost::applyPowerOnOptions(QString& error, bool applyPending) {
         const QString role = QString::fromLatin1(name);
         const QString virtualPath = QDir(dataFolder(QStringLiteral("bios"))).filePath(role);
         CoreFileSystem::removeVirtualFile(virtualPath);
-        const QString actual = resolvedBiosPath(dataFolder(QStringLiteral("bios")),role);
+        const QString actual = resolvedBiosPath(dataFolder(QStringLiteral("bios")),role,cdBiosSelection_);
         if (!actual.isEmpty()) CoreFileSystem::addAlias(virtualPath,actual);
-        else if (role.startsWith(QLatin1String("32X_")))
+        else if (role.startsWith(QLatin1String("32X_")) || role.startsWith(QLatin1String("bios_CD_")))
             CoreFileSystem::hideFile(virtualPath);
     }
     // The next cartridge has not been detected yet. Never carry GG output
@@ -1119,6 +1124,9 @@ bool LibretroHost::hardReset(QString& error, bool applyPending) {
     if (!loaded_) { error = Localization::text(QStringLiteral("Нет загруженной игры.")); return false; }
     if (applyPending && !movieConfigurationActive_ && isCd() &&
         !checkSelectedCd32xRamCart(error)) return false;
+    auto nextCdBios = cdBiosSelection_;
+    if (applyPending && !movieConfigurationActive_ && !linkParent_)
+        for (int i=0; i<3; ++i) nextCdBios[i] = SegaCdBios::selection(dataPath_,i+1);
     const int selectedMegaLdSide = isMegaLd() ? discIndex() : 0;
     std::array<QByteArray,2> peerBattery;
     if (linkPeer_) for (unsigned i=0;i<2;++i) {
@@ -1130,7 +1138,7 @@ bool LibretroHost::hardReset(QString& error, bool applyPending) {
     achievementHashCache_.clear();
     achievementConsoleCache_ = 0;
     if (megaLd_ && SegaLdBios::resolveInDirectory(dataFolder(QStringLiteral("bios")),megaLdRegion_,error).isEmpty()) return false;
-    if (isCd() && !checkDiscBios(discs_[discIndex_],error)) return false;
+    if (isCd() && !checkDiscBios(discs_[discIndex_],error,{},&nextCdBios)) return false;
     // The active attachment also covers CHD, whose 32X header is core-detected.
     // Recheck the required Sega CD BIOS before unloading for a power cycle.
     const bool mdHardware = api_->system_hw ? ((api_->system_hw() & 0x80u) != 0)
@@ -1146,11 +1154,12 @@ bool LibretroHost::hardReset(QString& error, bool applyPending) {
             error = Localization::text(QStringLiteral("Подключение Sega CD для этого картриджа не поддерживается: размер ROM больше 8 МиБ."));
             return false;
         }
-        if (!checkDiscBios(DiscImage{}, error)) return false;
+        if (!checkDiscBios(DiscImage{}, error,{},&nextCdBios)) return false;
     }
     // Reuse the selected content already in memory: archives need no second
     // selection and moved/deleted ROM files do not affect a power cycle.
     if (!flushSaveRam(error)) return false;
+    cdBiosSelection_ = nextCdBios;
     resetAchievementMemory();
     achievementDescriptorCount_ = 0;
     suspendDebugHooks();
@@ -1395,7 +1404,7 @@ bool LibretroHost::setRegion(int region, QString& error, bool* changed) {
     if (changed) *changed = false;
     if (isCd()) {
         const int needed = region ? region : discs_[discIndex_].region;
-        if (needed && SegaCdBios::resolveInDirectory(dataFolder(QStringLiteral("bios")),needed,error).isEmpty()) return false;
+        if (needed>=1 && needed<=3 && SegaCdBios::resolveInDirectory(dataFolder(QStringLiteral("bios")),needed,error,cdBiosSelection_[needed-1]).isEmpty()) return false;
     }
     static const std::array<QByteArray,4> values{"auto", "ntsc-j", "ntsc-u", "pal"};
     if (region < 0 || region >= int(values.size())) {
@@ -2445,11 +2454,11 @@ QJsonObject LibretroHost::movieBiosFingerprints() const {
     QJsonObject result;
     if (megaLd_) {
         const auto name = QLatin1String(biosRoleNames[megaLdRegion_+5]);
-        result.insert(name,biosFingerprint(dataFolder(QStringLiteral("bios")),name,false));
+        result.insert(name,biosFingerprint(dataFolder(QStringLiteral("bios")),name,false,cdBiosSelection_));
     }
     if (hasCdHardware() && !megaLd_) for (int i = 0; i < 3; ++i) {
         const auto name = QLatin1String(biosRoleNames[i]);
-        result.insert(name,biosFingerprint(dataFolder(QStringLiteral("bios")),name,false));
+        result.insert(name,biosFingerprint(dataFolder(QStringLiteral("bios")),name,false,cdBiosSelection_));
     }
     for (auto it = active32xBiosFingerprints_.begin(); it != active32xBiosFingerprints_.end(); ++it)
         result.insert(it.key(),it.value());
@@ -2605,7 +2614,7 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
     const auto recordedBios = configuration.value(QStringLiteral("bios")).toObject();
     QJsonObject installedBios;
     for (auto it = recordedBios.begin(); it != recordedBios.end(); ++it) {
-        const auto value = biosFingerprint(dataFolder(QStringLiteral("bios")),it.key(),!isCd());
+        const auto value = biosFingerprint(dataFolder(QStringLiteral("bios")),it.key(),!isCd(),cdBiosSelection_);
         if (!value.isEmpty()) installedBios.insert(it.key(),value);
     }
     if (recordedBios != installedBios) {

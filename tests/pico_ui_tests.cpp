@@ -11,6 +11,7 @@
 #include <QLabel>
 #include <QPushButton>
 #include <QCheckBox>
+#include <QComboBox>
 #include <QTimer>
 #include <QMouseEvent>
 #include "ui/ControllerDiagram.h"
@@ -47,6 +48,18 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
  require(pageWindow&&devices&&tablet&&pageWindow->isVisible()&&tablet->isVisible(),"book and tablet open automatically");auto* next=pageWindow->findChild<QPushButton*>(QStringLiteral("picoNextPage"));auto* previous=pageWindow->findChild<QPushButton*>(QStringLiteral("picoPreviousPage"));auto* pageLabel=pageWindow->findChild<QLabel*>(QStringLiteral("picoPageLabel"));
  while(clock.elapsed()<5000&&!next->isEnabled())pump();require(next->isEnabled()&&!previous->isEnabled(),"asynchronous book and cover boundary");
  next->click();next->click();require(!next->isEnabled()&&previous->isEnabled()&&pageLabel->text()==QStringLiteral("2 / 2"),"next stops at cartridge last_page");
+ pump();QDir().mkpath("build/pico-ui-bios");pageWindow->grab().save("build/pico-ui-bios/missing-page.png");
+ auto* legends=devices->findChild<QComboBox*>("picoKeyboardLegends");
+ auto* keyQ=devices->findChild<QPushButton*>("picoKey15");
+ auto* keyA=devices->findChild<QPushButton*>("picoKey1c");
+ auto* space=devices->findChild<QPushButton*>("picoKey29");
+ require(legends&&keyQ&&keyA&&space,"keyboard layout controls");
+ require(keyQ->text()==QString::fromUtf8("Q\nた"),"default Latin/kana legend");
+ legends->setCurrentIndex(1);require(keyQ->text()=="Q","Latin legend");
+ legends->setCurrentIndex(2);require(keyQ->text()==QString::fromUtf8("た"),"kana legend");
+ legends->setCurrentIndex(0);pump();
+ require(keyQ->y()<keyA->y() && keyQ->x()<keyA->x() && space->width()>2*keyQ->width(),"staggered keyboard rows and wide space");
+ devices->grab().save("build/pico-ui-bios/keyboard.png");
  previous->click();previous->click();require(!previous->isEnabled()&&next->isEnabled(),"previous stops at cover");
  auto* toggleTablet=pageWindow->findChild<QPushButton*>(QStringLiteral("picoToggleTablet"));
  auto* toggleDevices=pageWindow->findChild<QPushButton*>(QStringLiteral("picoToggleDevices"));

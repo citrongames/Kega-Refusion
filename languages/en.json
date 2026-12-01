@@ -1757,6 +1757,13 @@
     "Зоны разобраны частично": "Zones are partially mapped",
     "Поддержка: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K, CUE, ISO, CHD, M3U, MegaLD (MMI), Firecore (ATF, BIN), Pico (PCO, BIN, MD)": "Supported: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K, CUE, ISO, CHD, M3U, MegaLD (MMI), Firecore (ATF, BIN), Pico (PCO, BIN, MD)",
     "<b>Kega Refusion</b><br>Компактный эмулятор на базе Genesis Plus GX (Libretro).<br><br>Игры: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K.<br>Sega CD: CUE, ISO, CHD, M3U.<br>MegaLD: MMI.<br>AtGames Firecore: ATF, BIN.<br>Sega Pico: PCO, BIN, MD.<br>Поддерживаются архивы ZIP и 7z.": "<b>Kega Refusion</b><br>A compact emulator based on Genesis Plus GX (Libretro).<br><br>Games: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K.<br>Sega CD: CUE, ISO, CHD, M3U.<br>MegaLD: MMI.<br>AtGames Firecore: ATF, BIN.<br>Sega Pico: PCO, BIN, MD.<br>ZIP and 7z archives are supported.",
-    "В записи используется другой набор устройств Pico.": "The recording uses a different Pico device configuration."
+    "В записи используется другой набор устройств Pico.": "The recording uses a different Pico device configuration.",
+    "Загрузка изображения…": "Loading image…",
+    "Изображение страницы отсутствует": "Page image is unavailable",
+    "Подписи клавиш. Режим ввода игры меняется клавишами самой клавиатуры.": "Key labels. Use the keyboard’s keys to change the game’s input mode.",
+    "Выбранный BIOS недоступен или не соответствует региону: %1": "The selected BIOS is unavailable or does not match the region: %1",
+    "Не удалось сохранить выбор BIOS.": "Could not save the BIOS selection.",
+    "Недоступен: %1": "Unavailable: %1",
+    "Выбор применяется при следующей загрузке игры или включении питания.": "The selection applies when loading a game or cycling power."
   }
 }

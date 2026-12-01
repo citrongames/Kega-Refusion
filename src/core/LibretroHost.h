@@ -338,7 +338,8 @@ private:
     bool loadMegaLd(const QString& path, QString& error);
     unsigned megaLdSideCount() const;
     void setMegaLdIdentity();
-    bool checkDiscBios(const DiscImage& image, QString& error, const QString& biosDirectory = {}) const;
+    bool checkDiscBios(const DiscImage& image, QString& error, const QString& biosDirectory = {},
+                       const std::array<QString,3>* selections = nullptr) const;
     bool registerDiscs(QString& error);
     bool refreshDiscFiles(QString& error);
     void setDiscIdentity();
@@ -371,6 +372,7 @@ private:
     std::unique_ptr<Api> api_;
     QString dataPath_, gamePath_, gameKey_, legacyGameKey_, contentName_;
     QMap<QString,QString> dataFolders_;
+    std::array<QString,3> cdBiosSelection_{};
     QString movieCompatibilityWarning_;
     void refreshRecordingIdentity();
     QByteArray systemPath_, savePath_, content_, coreContent_, encodedGamePath_, romHash_, coreHash_, exactCoreHash_, recordingAbi_, recordingCoreHash_;

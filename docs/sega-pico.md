@@ -25,6 +25,10 @@ games reuse the existing game-window capture preference; Esc releases the mouse.
 Keyboard games offer on-screen keys and **PC keyboard input**, off by default.
 That mode takes input only inside this application; Esc releases it. It does not
 install an operating-system keyboard hook. The on-screen Esc key remains available.
+The on-screen keyboard follows Keyboard Pico's staggered JIS layout. Keys show
+Latin and kana labels together by default; the label selector can show either alone.
+This changes the labels only: Kana, Romaji and conversion keys still send the original
+key codes to the game.
 Voice buttons send explicit activity/recognized-word events. They are **not speech
 recognition**, and do not record a real microphone. Motor feedback and sounds made
 inside external toys are not reproduced.
@@ -35,7 +39,8 @@ Under **Settings → Folders**, configure **Pico pages** and **Pico zones**.
 Portable defaults are `data/pico-pages` and `pico-zones` beside the executable.
 Pages retain the SPE v2 layout: `<full-ROM-SHA256>/pack.ini` and its images.
 Images are optional and are not distributed with Kega Refusion. Without them the
-book remains a usable pen surface with page controls and any available zones.
+book shows a centered missing-image message and remains a usable pen surface with
+page controls and any available zones.
 Only the active page image is retained, decoded asynchronously at a bounded size.
 
 Each game has **one** editable `.pico-zones.json` file. See [zone format](pico-zones.md).

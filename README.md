@@ -25,7 +25,7 @@ Emulation is based on a modified **Genesis Plus GX** core, with integrated 32X s
 | Paprium | Experimental cartridge support, external MP3 soundtrack and CPU MATE integration |
 | MegaLD / LaserActive Sega PAC | Experimental MMI support; tested in Hi-Roller Battle (Japan/USA), Road Prosecutor and J.B. Harold: Blue Chicago Blues |
 
-Supply your own games and Sega CD BIOS files. The 32X uses each recognized original G/M/S BIOS when available and a built-in fallback for each missing piece. CD32X still requires the Sega CD BIOS for the selected region. An optional [4/8/16 MiB CD32X program RAM cartridge](docs/cd32x-ram-cartridge.md) supports loaders such as Road Rash Rapido; it is disabled by default.
+Supply your own games and Sega CD BIOS files. **Emulator settings → BIOS** lists recognized Sega CD revisions for each region, with an Automatic choice. Selection takes effect on the next game load or Power cycle. The 32X uses each recognized original G/M/S BIOS when available and a built-in fallback for each missing piece. CD32X still requires the Sega CD BIOS for the selected region. An optional [4/8/16 MiB CD32X program RAM cartridge](docs/cd32x-ram-cartridge.md) supports loaders such as Road Rash Rapido; it is disabled by default.
 
 ## Features
 
