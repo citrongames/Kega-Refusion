@@ -43,9 +43,9 @@ book shows a centered missing-image message and remains a usable pen surface wit
 page controls and any available zones.
 Only the active page image is retained, decoded asynchronously at a bounded size.
 
-Each game has **one** editable `.pico-zones.json` file. See [zone format](pico-zones.md).
-Zone files can list multiple explicitly verified ROM hashes. Renaming a ROM does
-not break its pack association. A translation with changed geometry requires its
+Each ROM has **one** editable `<full-ROM-SHA256>.pico-zones.json` file. See [zone format](pico-zones.md).
+Each verified ROM revision needs a file named with its own full hash. Renaming a ROM
+does not break its pack association. A translation with changed geometry requires its
 own verified mapping. Packs never execute scripts or change emulated memory.
 
 ## Saves, recordings, network and tools

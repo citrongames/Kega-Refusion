@@ -1,0 +1,38 @@
+{
+  "version": 1,
+  "title": "Race ni Deyou yo! - Ken-chan to Pepe - Boku no Kuruma de Daibouken",
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "no-fixed-zones",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 4
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": []
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": []
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    }
+  ]
+}

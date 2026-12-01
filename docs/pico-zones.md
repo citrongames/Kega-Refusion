@@ -1,14 +1,17 @@
 # Pico zone files, version 1
 
-One UTF-8 `<title>.pico-zones.json` per game, in the configured Pico zones folder.
-The filename is descriptive; `rom_sha256` identifies the full, patched ROM bytes.
-Replace the zero hash in this synthetic example with the verified game hash:
+One UTF-8 `<full-ROM-SHA256>.pico-zones.json` per ROM, in the configured Pico zones
+folder. Use all 64 lowercase hexadecimal characters. The loader opens that exact
+file; its name is the SHA-256 of the full ROM after applying patches. It does not
+scan other maps or build an index. The human-readable name stays in `title`.
+Rename older descriptive filenames to this format, without changing their contents.
+For another verified ROM revision, place its map under that revision's full hash.
+The hash is not duplicated inside the JSON. Example map contents:
 
 ```json
 {
   "version": 1,
   "title": "My Storyware",
-  "rom_sha256": ["0000000000000000000000000000000000000000000000000000000000000000"],
   "coordinate_space": "raw-pen-10bit",
   "coverage": "partial",
   "source": "Manual verification",
@@ -26,8 +29,7 @@ A page may override `bounds`; an omitted page has the book bounds and its own in
 as hardware page. `last_page` is 0–6. Coverage is `unknown`, `partial`, `complete` or
 `no-fixed-zones`; it describes evidence, not emulator compatibility.
 
-Two matching files are an error, not a random winner. Limits: 4096 files, 2 MiB per
-file, 16384 rectangles in one active map. Invalid geometry is not used.
+Limits: 2 MiB per file, 16384 rectangles in one active map. Invalid geometry is not used. Other filenames are ignored.
 Image pack metadata has priority for bounds. Explicit zone-map page wiring and
 last-page values have priority over image metadata. Zones also work without images.
 

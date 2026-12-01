@@ -89,15 +89,30 @@ static void resources(PicoWindows& windows,QWidget& main,QDialog* book,QDialog* 
  book->removeEventFilter(&counter);tablet->removeEventFilter(&counter);devices->removeEventFilter(&counter);
 }
 int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);try{
+ if(app.arguments().value(1)=="--lookup") {
+  require(argc==5,"--lookup ZONES IMAGES SHA256");
+  for(int pass=0;pass<2;++pass) {
+   QElapsedTimer clock;clock.start();auto book=PicoBook::load(argv[2],argv[3],QByteArray::fromHex(argv[4]));
+   require(book.error.isEmpty()&&book.zones,"real zone lookup failed");
+   std::printf("Book lookup %d %.3f ms images=%d\n",pass,clock.nsecsElapsed()/1e6,book.images);
+  }
+  return 0;
+ }
  require(argc>=2,"core required");QTemporaryDir dir;auto rom=picoFixture();auto hash=QCryptographicHash::hash(rom,QCryptographicHash::Sha256);
  QString zones=dir.path()+"/pico-zones",images=dir.path()+"/data/pico-pages";QDir().mkpath(zones);QDir().mkpath(images+"/"+hash.toHex());
  QJsonObject map=QJsonDocument::fromJson(R"({"version":1,"title":"Original Pico UI fixture","coordinate_space":"raw-pen-10bit","coverage":"partial","book":{"bounds":[60,760,413,1011],"last_page":2},"pages":[{"page":0,"rectangles":[{"id":1,"bounds":[85,785,200,880]},{"id":2,"bounds":[230,900,390,985]}]},{"page":1,"hardware_page":2,"rectangles":[{"id":7,"bounds":[60,760,1024,1024]}]}]})").object();
- map["rom_sha256"]=QJsonArray{QString(hash.toHex())};
- write(zones+"/fixture.pico-zones.json",QJsonDocument(map).toJson());
+ write(zones+"/"+hash.toHex()+".pico-zones.json",QJsonDocument(map).toJson());
  auto parsed=PicoBook::load(zones,images,hash);require(parsed.error.isEmpty()&&parsed.zones&&parsed.lastPage==2&&parsed.pages[1].hardware==2&&parsed.pages[1].zones.size()==1,"zone parser / page mapping");
+ // Arbitrary files are ignored, even if they mention the same ROM.
+ write(zones+"/legacy-name.pico-zones.json",QJsonDocument(map).toJson());
+ require(PicoBook::load(zones,images,hash).error.isEmpty(),"lookup enumerated unrelated files");
+ require(QFile::remove(zones+"/"+hash.toHex()+".pico-zones.json"),"remove canonical zone fixture");
+ require(!PicoBook::load(zones,images,hash).zones,"missing hash file fell back to folder scan");
+ write(zones+"/"+hash.toHex()+".pico-zones.json",QByteArray("{broken"));
+ auto invalid=PicoBook::load(zones,images,hash);require(!invalid.zones&&!invalid.error.isEmpty(),"invalid JSON accepted");
  auto bad=map;auto book=bad["book"].toObject();book["last_page"]=9;bad["book"]=book;
- write(zones+"/fixture.pico-zones.json",QJsonDocument(bad).toJson());require(!PicoBook::load(zones,images,hash).error.isEmpty(),"reject bad last_page");
- write(zones+"/fixture.pico-zones.json",QJsonDocument(map).toJson());
+ write(zones+"/"+hash.toHex()+".pico-zones.json",QJsonDocument(bad).toJson());require(!PicoBook::load(zones,images,hash).error.isEmpty(),"reject bad last_page");
+ write(zones+"/"+hash.toHex()+".pico-zones.json",QJsonDocument(map).toJson());
  QImage image(app.arguments().contains("--resources")?QSize(2048,1456):QSize(353,251),QImage::Format_RGB32);image.fill(QColor(220,240,240));{QPainter painter(&image);painter.fillRect(176,0,177,251,QColor(35,45,65));}require(image.save(images+"/"+hash.toHex()+"/page.png"),"image fixture");
  write(images+"/"+hash.toHex()+"/pack.ini",QByteArray("[pack]\nversion=2\nrom_sha256=")+hash.toHex()+"\n[page.0]\nimage=page.png\n");
  parsed=PicoBook::load(zones,images,hash);require(parsed.images&&!parsed.pages[0].image.isEmpty(),"separate SPE image manifest");

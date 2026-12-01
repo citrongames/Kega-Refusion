@@ -2,7 +2,6 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QDir>
-#include <QDirIterator>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -28,20 +27,18 @@ Book load(const QString& zoneRoot,const QString& imageRoot,const QByteArray& sha
     Book result;for(int i=0;i<7;++i)result.pages[i].hardware=unsigned(i);
     if(sha256.size()!=32)return result;
     const QString hex=QString::fromLatin1(sha256.toHex());QJsonObject zones;
-    QDirIterator files(zoneRoot,{"*.pico-zones.json"},QDir::Files);
-    unsigned fileCount=0;
-    while(files.hasNext()) {
-        if(canceled && canceled())return {};
-        if(++fileCount>4096){result.error=QStringLiteral("Too many Pico zone files");return result;}
-        files.next();const auto info=files.fileInfo();
-        QFile f(info.absoluteFilePath());if(info.size()>MaxMap || !f.open(QIODevice::ReadOnly))continue;
-        auto bytes=f.read(MaxMap+1);if(bytes.size()>MaxMap)continue;
-        const auto doc=QJsonDocument::fromJson(bytes);if(!doc.isObject())continue;
-        auto obj=doc.object();bool match=false;
-        for(auto id:obj.value("rom_sha256").toArray())if(id.toString().compare(hex,Qt::CaseInsensitive)==0)match=true;
-        if(!match)continue;
-        if(!zones.isEmpty()){result.error=QStringLiteral("Multiple Pico zone files match this ROM");return result;}
-        zones=obj;
+    if(canceled && canceled())return {};
+    // One direct lookup. Never enumerate other games' maps or maintain an index.
+    QFile file(QDir(zoneRoot).filePath(hex+QStringLiteral(".pico-zones.json")));
+    if(file.exists()) {
+        if(!file.open(QIODevice::ReadOnly) || file.size()>MaxMap) {
+            result.error=QStringLiteral("Invalid Pico zone file");
+        } else {
+            const auto bytes=file.read(MaxMap+1);
+            const auto doc=bytes.size()<=MaxMap?QJsonDocument::fromJson(bytes):QJsonDocument{};
+            if(doc.isObject() && !doc.object().isEmpty())zones=doc.object();
+            else result.error=QStringLiteral("Invalid Pico zone file");
+        }
     }
     if(!zones.isEmpty()) {
         if(zones.value("version").toInt()!=1 || zones.value("coordinate_space").toString()!=QLatin1String("raw-pen-10bit")) {

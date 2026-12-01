@@ -1,0 +1,88 @@
+{
+  "version": 1,
+  "title": "Unou Kaihatsu Series 10 - Nontan to Issho - Wai Wai Nippon",
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": []
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": []
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    },
+    {
+      "page": 5,
+      "rectangles": [
+        {
+          "id": 44688,
+          "bounds": [
+            82,
+            824,
+            121,
+            919
+          ]
+        },
+        {
+          "id": 44680,
+          "bounds": [
+            124,
+            896,
+            161,
+            965
+          ]
+        },
+        {
+          "id": 44656,
+          "bounds": [
+            162,
+            800,
+            205,
+            895
+          ]
+        },
+        {
+          "id": 44672,
+          "bounds": [
+            220,
+            872,
+            301,
+            965
+          ]
+        },
+        {
+          "id": 44664,
+          "bounds": [
+            324,
+            760,
+            359,
+            865
+          ]
+        }
+      ]
+    }
+  ]
+}

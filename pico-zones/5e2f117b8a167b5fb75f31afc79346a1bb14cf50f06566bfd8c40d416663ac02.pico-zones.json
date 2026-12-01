@@ -1,0 +1,79 @@
+{
+  "version": 1,
+  "title": "Paddington no Sekai Ryokou",
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": []
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": []
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    },
+    {
+      "page": 5,
+      "rectangles": [
+        {
+          "id": 1,
+          "bounds": [
+            83,
+            822,
+            164,
+            927
+          ]
+        },
+        {
+          "id": 4,
+          "bounds": [
+            229,
+            760,
+            363,
+            843
+          ]
+        },
+        {
+          "id": 2,
+          "bounds": [
+            231,
+            868,
+            279,
+            964
+          ]
+        },
+        {
+          "id": 3,
+          "bounds": [
+            291,
+            868,
+            365,
+            964
+          ]
+        }
+      ]
+    }
+  ]
+}

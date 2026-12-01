@@ -177,7 +177,7 @@ def main() -> None:
         if source.is_file():
             shutil.copy2(source, notices / name)
 
-    # Retire only unchanged examples and retired game notes owned by the previous package. Personal
+    # Retire only unchanged examples, zone maps and retired game notes owned by the previous package. Personal
     # edits and files absent from the ownership manifest are left alone.
     manifest = destination / "kega-package.json"
     try:
@@ -187,7 +187,7 @@ def main() -> None:
     if isinstance(previous, dict):
         for name, digest in previous.items():
             relative = Path(name)
-            if (not relative.parts or (relative.parts[0] != "scripts" and relative.parts[:2] != ("docs", "games")) or
+            if (not relative.parts or (relative.parts[0] not in ("scripts", "pico-zones") and relative.parts[:2] != ("docs", "games")) or
                     relative.is_absolute() or ".." in relative.parts or
                     (stage / relative).exists()):
                 continue

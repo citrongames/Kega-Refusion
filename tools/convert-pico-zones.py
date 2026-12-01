@@ -14,7 +14,7 @@ def convert(src):
     if not re.fullmatch('[a-f0-9]{64}',sha):raise ValueError('Invalid ROM hash')
     if pack.get('version')!='2' or pack.get('kind')!='zones':raise ValueError('Not a v2 zones pack')
     def bounds(section):return [number(section[k]) for k in ('raw_x_min','raw_y_min','raw_x_max','raw_y_max')]
-    result={'version':1,'title':pack.get('title',sha),'rom_sha256':[sha],
+    result={'version':1,'title':pack.get('title',sha),
       'coordinate_space':'raw-pen-10bit','coverage':{'empty_proven':'no-fixed-zones'}.get(pack.get('coverage'),pack.get('coverage','unknown')),
       'source':'SegaPicoEmu saved v2 page maps (2026-11-10)',
       'book':{'bounds':bounds(ini['book'])},'pages':[]}
@@ -41,15 +41,15 @@ def convert(src):
         elif parts[0]=='end':current=None
         else:raise ValueError('Unsupported zone line')
     result['pages']=[pages[k] for k in sorted(pages)]
-    return result
+    return sha,result
 
 def main():
     ap=argparse.ArgumentParser(description=__doc__);ap.add_argument('source',type=Path);ap.add_argument('destination',type=Path)
     args=ap.parse_args();args.destination.mkdir(parents=True,exist_ok=True)
     files=rectangles=0
     for src in sorted(args.source.glob('*/pack.ini')):
-        obj=convert(src);title=re.sub(r'[<>:"/\\|?*\x00-\x1f]','_',obj['title']).rstrip(' .')[:130]
-        name=title+' - '+obj['rom_sha256'][0][:12]+'.pico-zones.json'
+        sha,obj=convert(src)
+        name=sha+'.pico-zones.json'
         data=json.dumps(obj,ensure_ascii=False,indent=2)+'\n';out=args.destination/name
         if not out.exists() or out.read_text(encoding='utf-8')!=data:out.write_text(data,encoding='utf-8')
         files+=1;rectangles+=sum(len(p['rectangles']) for p in obj['pages'])

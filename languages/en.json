@@ -1746,8 +1746,6 @@
     "Активность микрофона": "Microphone activity",
     "Слово %1": "Word %1",
     "Мышь Pico: нажмите на игровой экран для захвата. Голосовые кнопки передают события, а не распознают речь.": "Pico mouse: click the game screen to capture. Voice buttons send events; they do not recognize speech.",
-    "Too many Pico zone files": "Too many Pico zone files",
-    "Multiple Pico zone files match this ROM": "Multiple Pico zone files match this ROM",
     "Unsupported Pico zone format": "Unsupported Pico zone format",
     "Invalid Pico book bounds": "Invalid Pico book bounds",
     "Invalid Pico zone geometry": "Invalid Pico zone geometry",
@@ -1764,6 +1762,7 @@
     "Выбранный BIOS недоступен или не соответствует региону: %1": "The selected BIOS is unavailable or does not match the region: %1",
     "Не удалось сохранить выбор BIOS.": "Could not save the BIOS selection.",
     "Недоступен: %1": "Unavailable: %1",
-    "Выбор применяется при следующей загрузке игры или включении питания.": "The selection applies when loading a game or cycling power."
+    "Выбор применяется при следующей загрузке игры или включении питания.": "The selection applies when loading a game or cycling power.",
+    "Invalid Pico zone file": "Invalid Pico zone file"
   }
 }

@@ -1,0 +1,68 @@
+{
+  "version": 1,
+  "title": "Soreike! Anpanman Eigo to Nakayoshi Youchien de ABC",
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 1,
+      "rectangles": [
+        {
+          "id": 971320,
+          "bounds": [
+            362,
+            772,
+            373,
+            788
+          ]
+        },
+        {
+          "id": 971328,
+          "bounds": [
+            362,
+            807,
+            373,
+            833
+          ]
+        },
+        {
+          "id": 971336,
+          "bounds": [
+            362,
+            852,
+            373,
+            883
+          ]
+        },
+        {
+          "id": 971344,
+          "bounds": [
+            362,
+            907,
+            373,
+            933
+          ]
+        },
+        {
+          "id": 971352,
+          "bounds": [
+            362,
+            952,
+            373,
+            973
+          ]
+        }
+      ]
+    }
+  ]
+}

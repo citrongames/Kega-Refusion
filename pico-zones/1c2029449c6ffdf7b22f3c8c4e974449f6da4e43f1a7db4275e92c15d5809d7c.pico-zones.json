@@ -1,0 +1,86 @@
+{
+  "version": 1,
+  "title": "Ultraman Kids - Tobidase! Space Picnic",
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 1,
+      "rectangles": [
+        {
+          "id": 64144,
+          "bounds": [
+            61,
+            771,
+            125,
+            818
+          ]
+        },
+        {
+          "id": 64120,
+          "bounds": [
+            98,
+            876,
+            130,
+            969
+          ]
+        },
+        {
+          "id": 64128,
+          "bounds": [
+            137,
+            769,
+            256,
+            835
+          ]
+        },
+        {
+          "id": 64104,
+          "bounds": [
+            154,
+            875,
+            178,
+            963
+          ]
+        },
+        {
+          "id": 64112,
+          "bounds": [
+            236,
+            887,
+            255,
+            964
+          ]
+        },
+        {
+          "id": 64096,
+          "bounds": [
+            294,
+            892,
+            331,
+            967
+          ]
+        },
+        {
+          "id": 64136,
+          "bounds": [
+            305,
+            775,
+            355,
+            839
+          ]
+        }
+      ]
+    }
+  ]
+}
