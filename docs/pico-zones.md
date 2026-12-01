@@ -35,3 +35,41 @@ last-page values have priority over image metadata. Zones also work without imag
 
 `tools/convert-pico-zones.py SOURCE DESTINATION` converts existing SPE v2 zone packs
 without modifying them. Images and ROMs are neither read nor copied by that tool.
+
+## Creating a map manually
+
+1. Calculate the full ROM hash using the [page-pack instructions](sega-pico.md#creating-a-page-pack-manually).
+   Create `<hash>.pico-zones.json` in **Settings → Folders → Pico zones**. Start from
+   the JSON example above; do not make a separate file for each page.
+2. Set `title`, the calibrated book bounds and the verified `last_page`. Add one
+   `pages` entry per page you have actually mapped. Use `rectangles: []` for an
+   explicitly listed page with no rectangles. Keep `coverage` as `partial` until
+   the intended coverage has been verified; an empty list alone does not prove
+   that a game has no fixed zones.
+3. Determine each interactive area's bounds from observed game behavior or verified
+   cartridge data. A drawing on the paper is not necessarily the game's exact
+   hit area. Zones only display hints: their IDs and rectangles do not create an
+   action, change collision detection or patch the game.
+4. Enter raw pen coordinates, **not image pixels**. If the full image is W×H pixels
+   and its calibrated bounds are `[x0,y0,x1,y1]`, an image edge `(u,v)` maps to:
+
+   ```text
+   raw_x = x0 + u / W * (x1 - x0)
+   raw_y = y0 + v / H * (y1 - y0)
+   ```
+
+   For example, on a 706×502 image with default `[60,760,413,1011]` bounds, the
+   pixel rectangle `[80,80,160,160]` maps to `[100,800,140,840]`. Use these values
+   in `rectangles[].bounds`. Fractional boundaries are accepted. With an image
+   pack loaded, use its effective page bounds, including any page override.
+5. Assign non-negative integer IDs (for a new manual map, 1, 2, 3… is sufficient).
+   When importing known data, keep its IDs and rectangle order; repeated IDs are
+   allowed. Do not invent `hardware_page` remapping without evidence.
+6. Reload the game and enable zone display in the Book window. Verify each outline
+   against both the scan and the game's response at its edges and center. Lua's
+   `input.getPico()` exposes current raw `x`/`y` if you need to inspect actual pen
+   input. Save files as UTF-8 and check JSON syntax (no comments or trailing commas).
+
+A different ROM hash needs its own file. Reuse an existing map only after verifying
+that the other revision/translation has the same page wiring and geometry.
+Image scans are optional; zones can be created and checked without them.

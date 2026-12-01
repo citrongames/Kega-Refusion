@@ -32,6 +32,25 @@ of 0.40.1 or newer (keep personal data and script edits). Do not claim an automa
 upgrade from an older installer passed. Subsequent automatic upgrades accept the
 folders; check both platforms and preservation of user files before publishing.
 
+Pico zone files in `pico-zones/` are supported by the updater from 0.50.0.
+The 0.40.1 installer rejects that new directory, so the first upgrade to 0.50.0
+requires manual extraction as stated in its release notes.
+
+## Optional Pico page archive
+
+Page images are separate release assets, never part of Git, the platform binaries
+or automatic updates. Keep their `data/pico-pages/<ROM SHA256>/pack.ini` layout so
+users can extract them beside the application. Include only referenced images and
+manifests plus short English/Russian installation notes; exclude ROMs, BIOS files
+and working reports. Validate manifest hashes/paths and compare every extracted
+file with its source. List optional archives in `SHA256SUMS.txt` as well.
+
+An optional asset does not replace any of the five required release assets. When
+adding it to an already published release, preserve the existing binary/source
+archives and their digests. Update the authored release notes and regenerate
+`update.json` if the body changes; the metadata generator still lists only the two
+platform archives. Link the page archive and authoring guides from the Pico docs.
+
 ## Generate update metadata
 
 Prepare a **draft**, non-prerelease GitHub release with its final tag and authored body, then upload the two binary packages, corresponding-source archive and `SHA256SUMS.txt`. With `gh` authenticated, find the draft's numeric API ID:

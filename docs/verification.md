@@ -1324,3 +1324,32 @@ compact evidence remain under ignored `build/release-0.40.0/`.
   windows-version-verification.json,source-verification.json,
   updater-check/offline-*.json,public-verification.json}. Release archives and
   useful build caches retained; the disposable Windows packaging tree removed.
+
+## 2026-12-01 — optional Pico page images for 0.50.0
+
+- Added KegaRefusion-0.50.0-pico-pages.zip to the existing release, separately
+  from the emulator archives. It contains 822 JPEGs for 189 ROM identities and
+  17 additional metadata-only packs, plus English/Russian installation notes.
+- Converted the provided PNG scans at JPEG quality 85, full chroma resolution,
+  retaining every image's dimensions. Original files were read only. Referenced
+  source images/manifests occupied 2,267,375,143 bytes; the ZIP is 414,300,271 bytes
+  (about 5.47 times smaller). SHA-256:
+  e70e2b3b57fb468339a63d2c0333ff89e25ab93f100c482351271dc4b9fd099a.
+- Checked all converted JPEG files, all 822 manifest references and every one of
+  the 1,030 ZIP entries. Non-image metadata in all 206 manifests is unchanged.
+  The actual PicoBook loader and QImageReader loaded a converted Hello Kitty
+  page with its existing zones; the sample was also inspected for text clarity.
+  JPEG plugins are already shipped on both platforms. No emulator code changed.
+- Expanded English/Russian guides with extraction paths, manual INI/JSON examples,
+  full-ROM hashing, page numbering, calibration, pixel-to-pen coordinates and
+  reload instructions. INI/JSON examples and coordinate arithmetic checked.
+  Only documentation is committed; page images remain outside Git.
+- Existing binary/source release assets and their IDs/digests are unchanged.
+  Updated release body, SHA256SUMS.txt and update.json; the latter still selects
+  only the two platform archives. Verified GitHub asset digest/size, public ZIP
+  access and header/length, and the complete public metadata/checksum contents.
+  The optional page pack is installed manually, not downloaded by the updater.
+- Evidence: build/release-0.50.0/pico-pages/{inventory.json,jpeg-verification.json,
+  manifest-verification.json,public-verification.json}. Retained the final ZIP
+  and compact packaging recipes; removed the disposable conversion tree and
+  abandoned PNG-compression output.

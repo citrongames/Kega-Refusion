@@ -17,6 +17,8 @@ Start with the overview for current features and basic use, or the build guide f
 
 ## Features
 
+- Sega Pico: pages, controls and manual page-pack creation ([English](sega-pico.md), [Русский](sega-pico.ru.md)); touch-zone authoring ([English](pico-zones.md), [Русский](pico-zones.ru.md)).
+
 - Lua scripting API and examples ([English](lua-api.md), [Русский](lua-api.ru.md)).
 
 - [Direct netplay and GGPO](netplay.md)

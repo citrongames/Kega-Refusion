@@ -38,7 +38,7 @@ inside external toys are not reproduced.
 Under **Settings → Folders**, configure **Pico pages** and **Pico zones**.
 Portable defaults are `data/pico-pages` and `pico-zones` beside the executable.
 Pages retain the SPE v2 layout: `<full-ROM-SHA256>/pack.ini` and its images.
-Images are optional and are not distributed with Kega Refusion. Without them the
+Images are optional. The emulator archives do not include them; a separate page pack is available below. Without them the
 book shows a centered missing-image message and remains a usable pen surface with
 page controls and any available zones.
 Only the active page image is retained, decoded asynchronously at a bounded size.
@@ -47,6 +47,107 @@ Each ROM has **one** editable `<full-ROM-SHA256>.pico-zones.json` file. See [zon
 Each verified ROM revision needs a file named with its own full hash. Renaming a ROM
 does not break its pack association. A translation with changed geometry requires its
 own verified mapping. Packs never execute scripts or change emulated memory.
+
+## Downloading page images
+
+[Download the optional Pico page pack for 0.50.0](https://github.com/citrongames/Kega-Refusion/releases/download/v0.50.0/KegaRefusion-0.50.0-pico-pages.zip).
+The same archive works on Windows and Linux. It contains 822 JPEG images for 189 ROM
+identities, plus 17 metadata-only packs (206 packs total). These are ROM revisions,
+not necessarily 189 different games; not every page of every game is available.
+Images use JPEG quality 85 at their original dimensions, with full chroma resolution
+to keep colored text legible. The original source PNG files are unchanged.
+No ROMs or BIOS files are included. Images are a separate release attachment, not
+files in the Git repository or an automatic-updater payload.
+
+1. Close the game. Extract the archive **beside the executable**, keeping its
+   directories. The result must be `data/pico-pages/<hash>/pack.ini`, not an extra
+   enclosing archive-name directory. Use the system ZIP extractor or 7-Zip.
+2. If **Pico pages** points to a custom folder, extract elsewhere and move the
+   **contents of `data/pico-pages`** into that folder instead. Keep personal packs
+   or edits when the extractor asks about existing files.
+3. Open the game again. Zones are already bundled with the emulator in
+   `pico-zones`; they do not depend on downloading images.
+
+On Linux, from the emulator directory:
+
+```sh
+unzip /path/to/KegaRefusion-0.50.0-pico-pages.zip
+```
+
+## Creating a page pack manually
+
+1. Use the complete, uncompressed ROM bytes to calculate SHA-256. For a patched
+   game use the final patched bytes; the original unpatched hash will not match.
+   These commands assume auto-patching is disabled or the file already contains
+   the final bytes:
+
+   PowerShell:
+   ```powershell
+   (Get-FileHash -LiteralPath 'C:\Games\My Game.pco' -Algorithm SHA256).Hash.ToLowerInvariant()
+   ```
+
+   Linux:
+   ```sh
+   sha256sum -- 'My Game.pco'
+   ```
+
+2. Create `<Pico pages folder>/<64-lowercase-hex-hash>/`. Put page images and a
+   UTF-8 `pack.ini` in it. Use PNG for lossless scans or JPEG for smaller files; do not include the tablet or
+   TV screen in a book image. A physical spread is one image. Crop away unrelated
+   margins and keep the original proportions. Page 0 is the cover; pages 1–6 are
+   the subsequent physical pages, not individual left/right halves.
+3. Start with this manifest. Replace `FULL_ROM_SHA256` with the same hash as the
+   directory name and set the verified last physical page. This example has a
+   cover and two pages; add further `[page.N]` sections only as needed:
+
+```ini
+[pack]
+version=2
+kind=images
+title=My Storyware
+rom_sha256=FULL_ROM_SHA256
+coordinate_space=raw-pen-10bit
+
+[book]
+raw_x_min=60
+raw_x_max=413
+raw_y_min=760
+raw_y_max=1011
+last_page=2
+
+[page.0]
+image=cover.png
+
+[page.1]
+image=page-1.png
+
+[page.2]
+image=page-2.png
+```
+
+Image paths are relative to that game's directory and must stay inside it.
+`pack.ini` must be smaller than 64 KiB. Both PNG and JPEG are supported; use the actual filename extension in `image=`.
+Images above 32 million pixels are rejected. The viewer decodes only the current page and scales large images down to fit
+2048×2048 for display; source files are not changed.
+
+The four `raw_*` values describe the pen-coordinate rectangle covered by the whole
+image. Defaults are X 60…413, Y 760…1011. For a cropped cover or another calibrated
+page, put **all four** values in its `[page.N]` section. Do not copy a partial cover's
+bounds onto a full spread. Confirm calibration by touching several recognizable
+areas near the corners and center and observing the game's response.
+
+Normally physical page N also sends hardware page N. Set `hardware_page` only
+when verified cartridge behavior requires a different sensor code (0–7; code 7
+means the special 0x2a sensor pattern). Missing images do not remove physical pages.
+Explicit `last_page` and `hardware_page` in a zone file override image metadata;
+image metadata supplies the displayed coordinate bounds.
+
+Reload the game after editing: packs are read on game load, not watched or scanned
+continuously. If a pack does not appear, check the exact ROM hash, configured
+folder, `pack/version`, `pack/rom_sha256` and relative image filenames.
+For another ROM revision, create its own hash directory and update `rom_sha256`;
+reuse images only after checking that its book and controls really match.
+Create touch hints independently using the [zone authoring instructions](pico-zones.md).
 
 ## Saves, recordings, network and tools
 
