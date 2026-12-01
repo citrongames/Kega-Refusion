@@ -720,9 +720,6 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
     // Resolve hardware from final patched bytes, before checksum/attachment options.
     const auto sourceRomHash = digest(content);
     const auto* picoIdentity = PicoCartridge::identify(content);
-    if(picoIdentity && picoIdentity->copera) {
-        error=Localization::text(QStringLiteral("Yamaha Copera пока не поддерживается.")); return false;
-    }
     const bool pico = ext == "pco" || PicoCartridge::header(content) || picoIdentity;
     const bool firecore = !pico && CartridgeProfile::firecore(ext, content, sourceRomHash);
     const auto encodedPath = QDir::toNativeSeparators(info.absoluteFilePath()).toUtf8();
@@ -2041,7 +2038,7 @@ QByteArray LibretroHost::networkCompatibility() const {
     return digest(QByteArrayLiteral("KegaRefusion-network-state:") + QByteArray(contract) +
         (linkPeer_ ? (isGameGear() ? QByteArrayLiteral(":gg-link-v2") : QByteArrayLiteral(":md-link-v1")) : QByteArray()) +
         (api_->get_bram_raw ? QByteArrayLiteral(":rewind-native-v1") : QByteArray()) +
-        (isPico() ? QByteArrayLiteral(":pico-devices-v1") : QByteArray()) +
+        (isPico() ? ((picoProfile_ & (1u<<12)) ? QByteArrayLiteral(":pico-copera-v1") : QByteArrayLiteral(":pico-devices-v2")) : QByteArray()) +
         (contentFirecore_ ? (api_->set_firecore_dmc_pcm ? QByteArrayLiteral(":firecore-v4") : QByteArrayLiteral(":firecore-v3")) : QByteArray()));
 }
 QByteArray LibretroHost::captureNetworkState(bool checksum) const {

@@ -330,7 +330,7 @@ void EmulationSession::setDiscEjected(bool ejected) { enqueue({Type::Eject,{},ej
 void EmulationSession::setRegion(int region) { enqueue({Type::Region,{},region}); }
 void EmulationSession::setDebugMasks(quint32 video, quint64 audio) {
     Command command{Type::DebugMasks,{},int(video & 63u)};
-    command.requestId = audio & ((quint64(1) << 39)-1); enqueue(std::move(command));
+    command.requestId = audio & ((quint64(1) << 40)-1); enqueue(std::move(command));
 }
 void EmulationSession::setDebugAudioGain(unsigned channel, unsigned percent) {
     if (channel >= 39) return;

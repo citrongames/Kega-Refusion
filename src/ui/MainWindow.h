@@ -326,7 +326,7 @@ private:
     quint32 debugVideoDisabled_ = 0;
     quint64 debugAudioAvailable_ = 0;
     quint64 debugAudioDisabled_ = 0;
-    std::array<unsigned, 39> debugAudioGains_{};
+    std::array<unsigned, 40> debugAudioGains_{};
     QColor debugBackdropColor_{255, 0, 255};
     int region_ = 0, blarggFilter_ = 0;
     unsigned occupiedSlots_ = 0;

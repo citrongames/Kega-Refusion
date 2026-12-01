@@ -434,6 +434,9 @@ static int kr_debug_peek_m68k(uint32_t address, uint8_t *byte)
     *byte = (address & 1) ? value & 255 : value >> 8;
     return 1;
   }
+  if(system_hw==SYSTEM_PICO && (kr_pico_profile&KR_PICO_COPERA) && (address&0xffff00)==0xbff800) {
+    *byte=kr_pico_peek(address);return 1;
+  }
   const cpu_memory_map *map = &m68k.memory_map[address >> 16];
 #ifdef KEGAREFUSION_32X
   if (kegarefusion_32x_attached && kr_debug_32x_peek_md(KR_DEBUG_M68K, address, byte))

@@ -1,0 +1,26 @@
+{
+  "blastem": {
+    "repository": "https://github.com/libretro/blastem",
+    "revision": "2230addc4dd74dd094fd264987fd808abba32d0e",
+    "files": {
+      "ymz263b.c": "17b0885bcf00947b1813c3b139a734cacef7db606bdf84e247439a5958cf360b",
+      "ymz263b.h": "143674dd539894304d979c92d436c8f70064113b1f066a0f7df6f7dc770fd6af",
+      "ymf262.c": "cff8d94c924332935e93460e084df04eef6cbff9470dce0138cb0f50adfa6c91",
+      "ymf262.h": "06e6fa342917bedd89831027b45955cda9474ace9b15610c1486ba6872caefb2",
+      "COPYING": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+      "render_audio.h": "75edaf7f33d333963631d88dd36eba9eac90c6d705753049cd13536049e2c36f",
+      "serialize.h": "f627372ddedad455c2ab811d69f559123f35389b5b7253f0bda6d507a4ab5cc0"
+    }
+  },
+  "yamaha_datasheet": {
+    "url": "https://www.quarter-dev.info/archives/yamaha/YMZ263B.pdf",
+    "sha256": "e5b11f010d03d39a997e4d74d285beffebc20192ffde7f11f1162caa5a8c5dc4",
+    "pages_used": "6,9-11 (clock, register map, masks, MIDI requests)"
+  },
+  "adlib_toolkit_1_01": {
+    "url": "https://raw.githubusercontent.com/slartibardfast/adlib_gold/master/doc/sdk.txt",
+    "sha256": "ddd0b7c3c7ecffcb3c25f536afb168e817dfc8919c84a9ee3fbb1cbeccb12198",
+    "pages_used": "7-41 through 7-47 (timer latch, PCM formats, volume endpoints, FIFO, MIDI)",
+    "note": "OCR of original hardware manual; reference only, no code copied"
+  }
+}

@@ -234,6 +234,9 @@ Windows и Linux x86_64 используют общий контракт сет�
     copy_lua_notices(root, notice)
     shutil.copy2(root / "src/pico/COPYING.picodrive", notice / "PicoDrive-LICENSE.txt")
     shutil.copy2(root / "src/pico/ORIGIN.md", notice / "Pico-PROVENANCE.md")
+    shutil.copy2(root / "src/pico/copera/COPYING", notice / "Copera-GPL-3.txt")
+    shutil.copy2(root / "src/pico/copera/vendor/LICENSE", notice / "Nuked-OPL3-LGPL-2.1.txt")
+    shutil.copy2(root / "src/pico/copera/README.md", notice / "Copera-PROVENANCE.md")
     shutil.copy2(root / "third_party/MMPX-PROVENANCE.md", notice / "MMPX-PROVENANCE.md")
     for name in ("LICENSE", "PROVENANCE.md"):
         copy(root / "src/paprium" / name, notice / "paprium" / name)

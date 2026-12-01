@@ -316,7 +316,7 @@ private:
     QJsonObject active32xBiosFingerprints_;
     quint32 debugVideoMask_ = 0, debugBackdrop_ = 0xff00ff;
     quint64 debugAudioMask_ = 0;
-    std::array<quint8,39> debugAudioGains_ = [] { std::array<quint8,39> gains{}; gains.fill(100); return gains; }();
+    std::array<quint8,40> debugAudioGains_ = [] { std::array<quint8,40> gains{}; gains.fill(100); return gains; }();
     RunClock runClock_;
     double runRate_ = 0;
     quint64 ticksPerFrame_ = 0;

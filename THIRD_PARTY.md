@@ -95,3 +95,13 @@ in `src/pico/COPYING.picodrive`; see `src/pico/ORIGIN.md` for attribution.
 CPU, VDP and PSG remain the existing Genesis Plus GX implementation.
 `pico-zones/` contains converted coordinate metadata from the user's SPE zone
 collection, not ROM bytes or page artwork. ROMs and scanned pages are not bundled.
+
+## Yamaha Copera audio
+
+`src/pico/copera` adapts SegaPicoEmu's Copera device model. YMZ263B derives from
+BlastEm `2230addc4dd74dd094fd264987fd808abba32d0e` (GPL-3.0-or-later); YMF262 uses
+Nuked OPL3 `765ec962e473aeb767e4cba74ffdc8f588ffbfe8` (LGPL-2.1-or-later).
+Upstream notices, hashes, modifications and hardware limitations are recorded
+in `src/pico/copera/README.md` and `vendor/*source-manifest.json`.
+Both binary packages include the licenses and provenance. No additional
+PicoDrive CPU, video or frontend is included.

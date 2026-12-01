@@ -1,0 +1,60 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3930,7 +3930,7 @@
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
+ {
+-  if(system_hw==SYSTEM_PICO) return "pico-devices-v1";
++  if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v1":"pico-devices-v2";
+    if (system_hw == SYSTEM_MCD && cdd_legacy_pinball())
+       return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-pinball-bup-v1");
+    if (kegarefusion_32x_legacy_roadrash_active())
+@@ -4018,17 +4018,17 @@
+ /* Local output masks are outside emulated/serialized state. */
+ uint32_t kega_debug_video_mask = 0;
+ uint64_t kega_debug_audio_mask = 0;
+-uint8_t kega_debug_audio_gain[39] = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100};
++uint8_t kega_debug_audio_gain[40] = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100};
+ uint32_t kega_debug_backdrop = 0xff00ff;
+ 
+ RETRO_API void retro_kegarefusion_debug_masks(uint32_t video, uint64_t audio)
+ {
+    kega_debug_video_mask = video & 63u;
+-   kega_debug_audio_mask = audio & ((UINT64_C(1) << 39) - 1);
++   kega_debug_audio_mask = audio & ((UINT64_C(1) << 40) - 1);
+ }
+ RETRO_API void retro_kegarefusion_debug_gain(unsigned channel, unsigned percent)
+ {
+-   if (channel < 39) kega_debug_audio_gain[channel] = percent > 100 ? 100 : percent;
++   if (channel < 40) kega_debug_audio_gain[channel] = percent > 100 ? 100 : percent;
+ }
+ RETRO_API void retro_kegarefusion_debug_backdrop(uint32_t rgb)
+ {
+@@ -4138,7 +4138,7 @@
+ {
+    uint32_t v = ((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? 15u : 24u;
+    uint64_t a = 15u;
+-   if (system_hw == SYSTEM_PICO) a |= UINT64_C(1) << 38;
++   if (system_hw == SYSTEM_PICO) { a |= UINT64_C(1) << 38; if(kr_pico_profile&KR_PICO_COPERA)a |= UINT64_C(1) << 39; }
+    else if ((system_hw & SYSTEM_PBC) == SYSTEM_MD) a |= (UINT64_C(63) << 4) | (UINT64_C(1) << 36);
+    else if ((system_hw == SYSTEM_MARKIII || system_hw == SYSTEM_SMS || system_hw == SYSTEM_SMS2 || system_hw == SYSTEM_PBC) && (config.ym2413 & 1)) a |= UINT64_C(16383) << 10;
+    if (system_hw == SYSTEM_MCD) a |= UINT64_C(1023) << 24;
+@@ -5074,7 +5074,7 @@
+ }
+ 
+ RETRO_API void retro_kegarefusion_pico_profile(unsigned profile) {
+-    kr_pico_profile=profile;kr_pico_native_input=0;
++    kr_pico_configure(profile);kr_pico_native_input=0;
+ }
+ RETRO_API bool retro_kegarefusion_pico_input(const void *in, size_t size) {
+     if(system_hw!=SYSTEM_PICO || size!=KR_PICO_INPUT_BYTES || !in)return false;
+--- a/core/loadrom.c
++++ b/core/loadrom.c
+@@ -1245,6 +1245,7 @@
+ 
+     /* save auto-detected region */
+     if (kr_megald_active) region_code = kr_megald_japanese() ? REGION_JAPAN_NTSC : REGION_USA;
++    if(kr_pico_profile&KR_PICO_COPERA)region_code=REGION_JAPAN_NTSC;
+     rom_region = region_code;
+   }
+   else

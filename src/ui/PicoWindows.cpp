@@ -227,7 +227,7 @@ void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();
     for(unsigned i=0;i<24;++i)d->accessoryButtons[i]->setVisible(mask&(1u<<i));
     bool keyboard=(profile&(1u<<8)) || ((profile>>9)&3)==2;
     d->physical->setVisible(keyboard);d->keyboardBox->setVisible(keyboard);
-    d->microphone->setVisible((profile&(1u<<11)) || (profile&255)==SPE_ACCESSORY_PHONE_KEYPAD13);
+    d->microphone->setVisible((profile&((1u<<11)|(1u<<12))) || (profile&255)==SPE_ACCESSORY_PHONE_KEYPAD13);
     d->voiceBox->setVisible(profile&(1u<<11));
     d->deviceHint->setVisible(((profile>>9)&3) || (profile&(1u<<11)));
     d->data={};d->bookSurface->image={};d->bookSurface->page={};d->bookSurface->update();d->page=0;d->bookReady=false;d->refreshPager();d->message->setText(trp("Загрузка страниц Pico…"));d->loadBook();d->devices->adjustSize();showBook();showTablet();

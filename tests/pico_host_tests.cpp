@@ -116,6 +116,17 @@ end)
         require(finish==host.captureMovieState()&&pcm==replay,"peripheral handshake state/PCM must replay exactly");
     }
     profile(0x80000000u);core.unload();
+    QFile emptyFifo(temp.filePath("empty-fifo.pco"));require(emptyFifo.open(QIODevice::WriteOnly),"empty FIFO fixture");
+    emptyFifo.write(picoEmptyFifoFixture());emptyFifo.close();
+    require(host.load(emptyFifo.fileName(),error),error);
+    bool audible=false;
+    for(int i=0;i<8;++i){host.runFrame();for(char b:host.audio())audible|=b!=0;}
+    require(host.cheatMemory(ram,base,big,error),error);
+    require(qFromBigEndian<quint32>(ram.constData()+32)==1 && audible,"enabling empty FIFO starts IRQ-driven audio without an interrupt storm");
+    host.reset();for(int i=0;i<8;++i)host.runFrame();
+    require(host.cheatMemory(ram,base,big,error),error);
+    require(qFromBigEndian<quint32>(ram.constData()+32)==1,"reset re-arms initial FIFO request");
+
     host.setExpansionDevices(ExpansionMode::Auto,ExpansionMode::Auto);
     auto md=picoFixture();md.replace(0x100,16,"SEGA MEGA DRIVE ");md.replace(0x200,2,QByteArray::fromHex("60fe"));
     QFile ordinary(temp.filePath("ordinary.md"));require(ordinary.open(QIODevice::WriteOnly),"MD fixture open");ordinary.write(md);ordinary.close();

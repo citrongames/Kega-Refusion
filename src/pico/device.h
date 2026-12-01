@@ -3,10 +3,12 @@
 #include <stdint.h>
 #include <stddef.h>
 #include "PicoInput.h"
-#define KR_PICO_STATE_BYTES 2048
+#define KR_PICO_COPERA (1u << 12)
+#define KR_PICO_STATE_BYTES (2048 + ((kr_pico_profile & KR_PICO_COPERA) ? 8208 : 0))
 extern unsigned kr_pico_profile;
 extern uint8_t system_hw;
 void kr_pico_map(void);
+void kr_pico_configure(unsigned profile);
 void kr_pico_reset(void);
 void kr_pico_sync(unsigned cycles);
 void kr_pico_end_frame(unsigned cycles);

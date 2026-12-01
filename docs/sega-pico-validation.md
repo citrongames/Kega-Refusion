@@ -104,7 +104,7 @@ Existing Lua real-core regression fixtures passed MD, SMS, SG-1000, GG, GG link,
   fidelity certification.
 - Voice provides explicit activity/word events, not speech recognition or a live
   microphone. External toy motor feedback and internal toy sounds are not emulated.
-- Copera is deliberately excluded. Missing scans/maps do not disable the pen.
+- At this original Pico milestone Copera was excluded. It is now integrated; see [Copera validation](copera-validation.md). Missing scans/maps do not disable the pen.
 - Accessory labels without verified physical meaning remain numbered; their
   protocol replay checks do not prove every activity in every accessory game.
 - Page and hardware mappings for modified ROMs require verified identities;
@@ -131,7 +131,7 @@ Ashita no Nadja uses SEGATOYS PICO; the collection also contains SEGA TOYS PICO
 and SAMSUNG PICO. Host and core now share one bounded 16-byte console-field
 parser: PICO as a complete word, or either verified IMA identifier. Titles and
 filenames are not searched; existing exact payload identities still handle
-mislabelled releases and exclude Copera before generic Pico detection.
+mislabelled releases and distinguish Copera from ordinary Pico. Copera now enables its internal device variant; see [the later validation](copera-validation.md).
 
 Read-only detection inventory of 452 local files: 440 Pico, 12 Copera, zero
 unidentified. This is classification, not a new whole-collection gameplay audit.

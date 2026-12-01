@@ -61,6 +61,6 @@ inline bool header(QByteArrayView rom) {
     return kr_pico_header(rom.data()+256);
 }
 inline unsigned configuration(const Profile* p) {
-    return 0x80000000u | (p ? p->accessory | (p->keyboard<<8) | (p->mouse<<9) | (p->voice<<11) : 0);
+    return 0x80000000u | (p ? p->accessory | (p->keyboard<<8) | (p->mouse<<9) | (p->voice<<11) | (p->copera<<12) : 0);
 }
 }

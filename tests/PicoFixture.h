@@ -26,3 +26,15 @@ inline QByteArray picoFixture(bool ports=false){
     qToBigEndian<quint32>(0x810,rom.data()+29*4);rom.replace(0x810,8,QByteArray::fromHex("52b900ff00244e73"));
     qToBigEndian<quint32>(0x820,rom.data()+28*4);rom.replace(0x820,8,QByteArray::fromHex("52b900ff00284e73"));return rom;
 }
+
+// IRQ-driven startup: no data is written until the empty FIFO requests a refill.
+inline QByteArray picoEmptyFifoFixture() {
+    auto rom=picoFixture();
+    const auto code=QByteArray::fromHex("46fc270042b900ff002033fc80000080001233fc40000080001246fc200060fe");
+    rom.replace(0x200,code.size(),code);
+    // Refill once, then mask. A restart of the decoder repeats the same protocol.
+    auto handler=QByteArray::fromHex("52b900ff002033fc00000080001233fc807f00800010");
+    for(int i=0;i<24;++i)handler+=QByteArray::fromHex("33fc171700800010");
+    handler+=QByteArray::fromHex("4e73");rom.replace(0x800,handler.size(),handler);
+    return rom;
+}

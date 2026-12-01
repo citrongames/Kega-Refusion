@@ -2,7 +2,8 @@
 
 Pico uses the existing 68000, VDP, PSG, renderer and audio output, with its own
 pen, page sensors, 315-5641 ADPCM FIFO and accessory ports. No second emulator
-runs alongside the game. Yamaha Copera is a different platform and is not supported.
+runs alongside the game. Yamaha Copera cartridges use the same Pico windows and
+controls, with their YMZ263B and YMF262 sound devices enabled automatically.
 
 ## Opening a game
 
@@ -57,10 +58,17 @@ pen control. Up to five sending peers (including the host) fit the existing boun
 budget for Pico; spectators do not consume active-input slots.
 
 68000 debugging, exception stops, memory tools, cheats, VDP inspection, PSG and
-ADPCM mute/gain, screenshots, shaders and video recording use the normal tools.
+ADPCM mute/gain (and OPL3 for Copera), screenshots, shaders and video recording use the normal tools.
 The video output remains the TV image, without automatically adding book windows.
 RetroAchievements uses the Pico console identifier.
 
 Lua `input.getPico()` reads a snapshot and `input.setPico{...}` overrides canonical
 input at an allowed control boundary. See [Lua API](lua-api.md). UI, Lua, recordings
 and networking feed the same device input path.
+
+## Copera limits
+
+Copera shares Pico save, rewind, recording and network support. Its microphone
+activity button produces a deterministic synthetic input; it does not capture
+a real microphone. YM7128B delay/effects are not emulated, so audio is dry. Chip
+clock frequencies and analog levels still need comparison with a physical unit.

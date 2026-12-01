@@ -407,8 +407,13 @@ RETRO_API bool retro_kegarefusion_inspect_info(unsigned version, unsigned parts,
   {
     kr_inspect_psg(info);
     if (system_hw == SYSTEM_PICO) {
+      if(kr_pico_profile&KR_PICO_COPERA){
+        kr_inspect_put(info,KR_INSPECT_AUDIO,"YMZ263B","Status",2,kr_pico_peek(0xbff801));
+        kr_inspect_put(info,KR_INSPECT_AUDIO,"YMF262","Status",2,kr_pico_peek(0xbff824));
+      } else {
       kr_inspect_put(info, KR_INSPECT_AUDIO, "Pico ADPCM", "Control / busy", 4, kr_pico_peek(18));
       kr_inspect_put(info, KR_INSPECT_AUDIO, "Pico ADPCM", "FIFO free bytes", 0, kr_pico_peek(16));
+      }
     } else kr_inspect_fm(info);
     if (cart.special & HW_YX5200) kr_inspect_yx5200(info);
   }

@@ -61,5 +61,5 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
  });poll.start();QTimer::singleShot(14000,&app,[&]{std::fprintf(stderr,"timeout phase=%d frames=%d matching=%d applied=%d saved=%d restored=%d rewind=%d\n",phase,frames,matching,applied,saved,restored,rewindStopped);app.exit(1);});
  session.setRewindEnabled(true);session.setRewindMemoryMiB(32);
  if(!hosting)NetplayScenario::join(controller,QString::fromUtf8(read(root+"/invite")));
- session.loadGame(root+"/fixture.pco");int result=app.exec();controller.leaveSession();session.shutdown();return result;
+ session.loadGame(qEnvironmentVariable("KEGA_PICO_TEST_ROM",root+"/fixture.pco"));int result=app.exec();controller.leaveSession();session.shutdown();return result;
 }

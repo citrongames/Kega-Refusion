@@ -5,12 +5,13 @@
 #include "accessory_port.h"
 #include "mouse_port.h"
 #include "voice_port.h"
+#include "copera/chips.h"
 #include <string.h>
 #include <stdint.h>
 #include "adpcm_tables.inc"
 
 extern uint64_t kega_debug_audio_mask;
-extern uint8_t kega_debug_audio_gain[39];
+extern uint8_t kega_debug_audio_gain[40];
 unsigned kr_pico_profile;
 enum { PKEY_RELEASED, PKEY_DOWN, PKEY_UP };
 enum { PSHIFT_RELEASED, PSHIFT_DOWN, PSHIFT_UP_HELD_DOWN, PSHIFT_RELEASED_HELD_DOWN, PSHIFT_UP };
@@ -35,6 +36,24 @@ typedef struct {
     SPEVoicePort voice;
 } PicoState;
 static PicoState s;
+static CoperaChips *copera;
+static uint8_t opl_part;
+static int32_t copera_last[2];
+void kr_pico_configure(unsigned profile) {
+    kr_pico_profile=profile;
+    if(!(profile&KR_PICO_COPERA)){copera_chips_free(copera);copera=NULL;}
+}
+static void copera_output(uint64_t tick,int16_t pl,int16_t pr,int16_t fl,int16_t fr) {
+    unsigned pcm=(kega_debug_audio_mask&(UINT64_C(1)<<38))?0:kega_debug_audio_gain[38];
+    unsigned fm=(kega_debug_audio_mask&(UINT64_C(1)<<39))?0:kega_debug_audio_gain[39];
+    int l=((int)pl*4*(int)pcm+(int)fl/2*(int)fm)/100;
+    int r=((int)pr*4*(int)pcm+(int)fr/2*(int)fm)/100;
+    if(l>32767)l=32767;else if(l< -32768)l=-32768;
+    if(r>32767)r=32767;else if(r< -32768)r=-32768;
+    if(snd.blips[0] && (l!=copera_last[0] || r!=copera_last[1]))
+        blip_add_delta(snd.blips[0],(unsigned)(tick-s.master_ticks),l-copera_last[0],r-copera_last[1]);
+    copera_last[0]=l;copera_last[1]=r;
+}
 static unsigned clock_rate(void) { return vdp_pal ? 53203424u : 53693175u; }
 static uint64_t pico_milliseconds(void) { return 1+(s.master_ticks+s.cycle)*1000/clock_rate(); }
 #include "keyboard.inc"
@@ -53,10 +72,12 @@ unsigned kr_pico_irq(unsigned vdp_level) {
     /* Pico routes the VDP horizontal interrupt to level 5 (PicoDrive ba2b97dc).
        Retain the logical VDP level so acknowledge/recompute do not feed it back. */
     unsigned routed = vdp_level == 4 ? 5 : vdp_level;
+    if(copera)return copera_chips_irq_pending(copera) && routed<2 ? 2 : routed;
     return s.irq_pending && (s.control&0x4000) && routed<3 ? 3 : routed;
 }
 unsigned kr_pico_update_irq(unsigned mask) { return kr_pico_irq(s.vdp_irq | mask); }
 int kr_pico_ack(unsigned level) {
+    if(copera){if(level!=2)return 0;m68k_set_irq(s.vdp_irq);return 1;}
     if(level!=3)return 0;
     s.irq_pending=0; m68k_set_irq(s.vdp_irq); return 1;
 }
@@ -116,6 +137,7 @@ static int filtered_output(void) {
 }
 void kr_pico_sync(unsigned cycles) {
     if(cycles<=s.cycle)return;
+    if(copera){copera_chips_run(copera,cycles-s.cycle);s.cycle=cycles;m68k_set_irq(s.vdp_irq);return;}
     const unsigned clock=clock_rate();
     while(s.cycle<cycles) {
         unsigned step=(unsigned)((clock-s.phase+319999)/320000);
@@ -151,7 +173,12 @@ void kr_pico_reset(void) {
     s.keyboard=(kr_pico_profile>>8)&1;s.kb.active=s.keyboard;s.kb.has_caps_lock=1;
     spe_accessory_port_init(&s.accessory,(SPEAccessoryTransport)(kr_pico_profile&255));
     spe_mouse_port_init(&s.mouse,(kr_pico_profile>>9)&3);spe_voice_port_init(&s.voice);
-    pico_current=0;
+    pico_current=0;opl_part=0;copera_last[0]=copera_last[1]=0;
+    if(kr_pico_profile&KR_PICO_COPERA) {
+        if(!copera)copera=copera_chips_init(clock_rate());
+        else copera_chips_set_clocks(copera,clock_rate(),16934400,14318180);
+        copera_chips_set_output(copera,copera_output);
+    }
 }
 void kr_pico_input(const uint8_t *in) {
     if(!in || in[0]!=1 || !kr_pico_input_valid(in))return;
@@ -162,6 +189,7 @@ void kr_pico_input(const uint8_t *in) {
     spe_accessory_port_set_input(&s.accessory,get32(in+8));
     spe_accessory_port_set_microphone(&s.accessory,in[2]&16);
     spe_mouse_port_input(&s.mouse,(int16_t)get16(in+12),(int16_t)get16(in+14),in[16],in[17],in[18],pico_milliseconds());
+    copera_chips_input_noise(copera,in[2]&16);
     spe_voice_port_set_volume_active(&s.voice,in[2]&16);
     if(in[19]>0 && in[19]<=10)spe_voice_port_submit_word(&s.voice,in[19]-1);
 }
@@ -173,9 +201,9 @@ static unsigned register_read(unsigned address) {
     case 2:return (~((s.input[3]&15)|((s.input[2]&8)?16:0)|((s.input[2]&1)?128:0)))&255;
     case 4:return x>>8;case 6:return x&255;case 8:return y>>8;case 10:return y&255;
     case 12:return pico_current==7?0x2a:(1u<<pico_current)-1;
-    case 14:return 1;
-    case 16:return s.count>=63?0:63-s.count;
-    case 18:return (s.control&0x7fff)|((!s.count && !s.decoder && !s.nibbles && !s.silence)?0x8000:0);
+    case 14:return copera?0:1;
+    case 16:if(copera)return 0;return s.count>=63?0:63-s.count;
+    case 18:if(copera)return 0;return (s.control&0x7fff)|((!s.count && !s.decoder && !s.nibbles && !s.silence)?0x8000:0);
     case 20:return (s.ext_data&s.ext_direction)|(0x7f&~s.ext_direction);
     case 22:return s.ext_direction;
     default:return 0;
@@ -190,11 +218,18 @@ unsigned kr_pico_read8(unsigned a) {
 }
 void kr_pico_write16(unsigned a,unsigned v) {
     kr_pico_sync(m68k.cycles);
+    if(copera && (a==0x800010 || a==0x800012))return;
     switch(a&0xffff) {
     case 0x10:push(v>>8);push(v);break;
     case 0x12:
         if((s.control^v)&0xc0){memset(s.filter_x,0,sizeof(s.filter_x));memset(s.filter_y,0,sizeof(s.filter_y));}
-        s.control=v;if(v&0x8000)pico_pcm_reset();if(!(v&0x4000))s.irq_pending=0;break;
+        s.control=v;
+        if(v&0x8000)pico_pcm_reset();
+        /* Unmasking an already-low FIFO must request the initial refill too.
+           Waiting for pop() deadlocks drivers that start with an empty FIFO. */
+        if(!(v&0x4000))s.irq_pending=0;
+        else if(s.count<16)s.irq_pending=1;
+        break;
     case 0x14:s.ext_data=v&127;break;case 0x16:s.ext_direction=v&127;break;
     }
     m68k_set_irq(s.vdp_irq);
@@ -225,7 +260,35 @@ static unsigned voice_read16(unsigned a){return spe_voice_port_read(&s.voice,a);
 static unsigned voice_read8(unsigned a){unsigned v=voice_read16(a&~1u);return (a&1)?v&255:v>>8;}
 static void voice_write16(unsigned a,unsigned v){spe_voice_port_write(&s.voice,a,v);}
 static void voice_write8(unsigned a,unsigned v){voice_write16(a&~1u,(a&1)?v:v<<8);}
+static unsigned copera_read8(unsigned a) {
+    if(!copera || (a&0xffff00)!=0xbff800)return 255;
+    kr_pico_sync(m68k.cycles);unsigned v=255;
+    switch(a&255){
+    case 1:case 5:v=copera_chips_ymz_status_read(copera);break;
+    case 3:case 7:v=copera_chips_ymz_data_read(copera,(a>>2)&1);break;
+    case 0x24:case 0x28:v=copera_chips_opl_read(copera,0);break;
+    }
+    m68k_set_irq(s.vdp_irq);return v;
+}
+static void copera_write8(unsigned a,unsigned v) {
+    if(!copera || (a&0xffff00)!=0xbff800)return;
+    kr_pico_sync(m68k.cycles);
+    switch(a&255){
+    case 1:case 5:copera_chips_ymz_address_write(copera,v);break;
+    case 3:case 7:copera_chips_ymz_data_write(copera,(a>>2)&1,v);break;
+    case 0x24:opl_part=0;copera_chips_opl_write(copera,0,v);break;
+    case 0x34:opl_part=2;copera_chips_opl_write(copera,2,v);break;
+    case 0x28:copera_chips_opl_write(copera,opl_part|1,v);break;
+    }
+    m68k_set_irq(s.vdp_irq);
+}
+static unsigned copera_read16(unsigned a){return (copera_read8(a)<<8)|copera_read8(a+1);}
+static void copera_write16(unsigned a,unsigned v){copera_write8(a,v>>8);copera_write8(a+1,v);}
 void kr_pico_map(void) {
+    if(copera) {
+        m68k.memory_map[0xbf].read8=copera_read8;m68k.memory_map[0xbf].read16=copera_read16;
+        m68k.memory_map[0xbf].write8=copera_write8;m68k.memory_map[0xbf].write16=copera_write16;
+    }
     m68k.memory_map[0x80].read8=kr_pico_read8;m68k.memory_map[0x80].read16=kr_pico_read16;
     m68k.memory_map[0x80].write8=kr_pico_write8;m68k.memory_map[0x80].write16=kr_pico_write16;
     m68k.memory_map[0x20].read8=accessory_read8;m68k.memory_map[0x20].read16=accessory_read16;
@@ -240,6 +303,11 @@ static void put(uint8_t **p,uint64_t v,unsigned n){while(n--){*(*p)++=v;v>>=8;}}
 static uint64_t get(const uint8_t **p,unsigned n){uint64_t v=0;for(unsigned i=0;i<n;++i)v|=(uint64_t)*(*p)++<<(8*i);return v;}
 void kr_pico_save(unsigned char *dst) {
     memset(dst,0,KR_PICO_STATE_BYTES);memcpy(dst,"KRPICO01",8);uint8_t *p=dst+8;
+    if(copera){
+        copera_chips_save(copera,dst+2048);
+        uint8_t *extra=dst+2048+COPERA_STATE_BYTES;
+        put(&extra,(uint32_t)copera_last[0],4);put(&extra,(uint32_t)copera_last[1],4);put(&extra,opl_part,1);
+    }
     put(&p,kr_pico_profile,4);
     put(&p,(uint64_t)s.master_ticks,8);
     put(&p,(uint64_t)s.phase,8);
@@ -436,9 +504,16 @@ int kr_pico_restore(const unsigned char *src) {
        next.master_ticks>UINT64_MAX/1000)return 0;
     for(unsigned i=0;i<3;++i)if(next.filter_x[i]<-16384 || next.filter_x[i]>16383 ||
         next.filter_y[i]<-65536 || next.filter_y[i]>65536)return 0;
+    if(copera){
+        const uint8_t *extra=src+2048+COPERA_STATE_BYTES;
+        int32_t l=get(&extra,4),r=get(&extra,4);unsigned part=get(&extra,1);
+        if(l< -32768 || l>32767 || r< -32768 || r>32767 || (part!=0&&part!=2))return 0;
+        if(!copera_chips_load(copera,src+2048))return 0;
+        copera_last[0]=l;copera_last[1]=r;opl_part=part;
+    }
     s=next;pico_current=s.input[1];kr_pico_map();m68k_set_irq(s.vdp_irq);return 1;
 }
 
 RETRO_API unsigned retro_kegarefusion_pico_page(void) { return pico_current; }
 
-unsigned kr_pico_peek(unsigned a) { return register_read(a); }
+unsigned kr_pico_peek(unsigned a) { return (a&0xffff00)==0xbff800?copera_chips_peek(copera,a&255):register_read(a); }
