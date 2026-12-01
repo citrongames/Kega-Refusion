@@ -119,3 +119,36 @@ interaction is left to the user's manual check, without desktop input takeover.
   MIDI connection is provided.
 - This check does not establish every page, microphone task or peripheral in
   every game as fully verified. Existing book artwork stays outside Git.
+
+## Follow-up: switching from Mega Drive to Pico/Copera
+
+Reproduced with `corrupted-0.3.0-alpha.md` followed by
+`Do Re Mi Fa Densetsu (Japan) (Copera).md`, with both MAME and Nuked YM2612.
+The Pico path installed a non-null dummy YM update callback. It wrote no samples,
+but the common sound mixer treated it as an enabled FM source and repeatedly
+mixed old YM2612 samples left in the buffer by the preceding Mega Drive game.
+This affected ordinary Pico as well as Copera; there is no ROM-specific cause.
+
+For Pico, both initialization and function-pointer refresh now leave the YM
+update callback null. The absent FM source is neither advanced nor mixed. PSG,
+Pico ADPCM and Copera chips keep their normal paths. No extra buffer clearing,
+per-frame copying, allocations or game exceptions were added.
+
+`pico_audio_switch_tests` covers an original MD tone fixture → Pico/Copera and
+accepts the user's actual two files. After 1320 source-game frames, all 600
+captured destination frames are byte-identical to a direct cold launch, with
+both YM2612 backends. The old core fails the same regression. Pico and Copera
+state/audio replay tests also pass. The original FM test ROM is now shared with
+`debug_fm_tests` in `MdFmFixture.h`, not duplicated. Copera fixture comparisons use
+a power cycle; a soft reset intentionally has a variable 68000 start phase.
+
+A 3600-frame comparison against the preceding core keeps image/audio/state hashes
+identical for Sonic USA/Europe (NTSC 59.922743 Hz) and Rocket Knight Europe
+(PAL 49.701459 Hz), in normal and 1-in-32 presentation modes. Throughput changes
+are within roughly 3% in this run (Sonic normal 1865→1814, fast 2791→2805;
+Rocket normal 1805→1783, fast 2579→2539 frames/s). Logs remain under ignored
+`build/pico-audio-switch`. Windows testbuild EXE/core files were verified against
+the staged package. No Windows UI input was synthesized.
+
+The View menu's Pico entry is visible only with Pico/Copera loaded. It follows
+Game time, with separators above/below, and disappears on closing or changing game.

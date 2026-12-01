@@ -83,6 +83,7 @@ protected:
 private:
     PicoWindows* picoWindows_ = nullptr;
     QMenu* picoMenu_ = nullptr;
+    QAction* picoSeparator_ = nullptr;
     void buildMenus();
     void showUpdateDialog(bool activate = true);
     void refreshUpdateDialog();

@@ -783,7 +783,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(audio_, &AudioOutput::clockFeedback, &session_, &EmulationSession::updateAudioClock, Qt::DirectConnection);
     picoWindows_=new PicoWindows(session_,dataPath_,this);
     connect(&session_, &EmulationSession::picoChanged,this,[this](const QByteArray& hash,unsigned profile){
-        picoWindows_->setGame(hash,profile);picoMenu_->setEnabled(profile!=0);
+        picoWindows_->setGame(hash,profile);picoMenu_->menuAction()->setVisible(profile!=0);picoSeparator_->setVisible(profile!=0);
         if(picoWindows_->hasMouse())view_->setAnalogMousePlayer(0,ControllerType::Mouse);
     });
     connect(&session_, &EmulationSession::gameLoaded, this, [this](const QString& path, double, const QString& contentName, ConsoleProfile profile) {
@@ -810,7 +810,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::gameClosed, this, [this] {
         setLoadingUi(false);
         currentRom_.clear(); currentGameName_.clear();
-        picoWindows_->setGame({},0);picoMenu_->setEnabled(false);
+        picoWindows_->setGame({},0);picoMenu_->menuAction()->setVisible(false);picoSeparator_->setVisible(false);
         ++debugProjectContext_;
         debugProjectPending_.reset();
         if (cpuDebuggerDialog_) cpuDebuggerDialog_->cancelProjectImport();
@@ -1226,10 +1226,6 @@ void MainWindow::buildMenus() {
     });
 
     QMenu* viewMenu = menuBar()->addMenu(Localization::text(QStringLiteral("&Вид")));
-    picoMenu_=viewMenu->addMenu(QStringLiteral("Sega Pico"));picoMenu_->setEnabled(false);
-    picoMenu_->addAction(Localization::text(QStringLiteral("Книга Pico")),this,[this]{picoWindows_->showBook();});
-    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет Pico")),this,[this]{picoWindows_->showTablet();});
-    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства Pico")),this,[this]{picoWindows_->showDevices();});
     QMenu* aspectMenu = viewMenu->addMenu(Localization::text(QStringLiteral("Соотношение сторон")));
     QActionGroup* aspectGroup = new QActionGroup(this);
     aspectGroup->setExclusive(true);
@@ -1388,6 +1384,11 @@ void MainWindow::buildMenus() {
     }
     view_->setRunTimerMode(static_cast<GameView::RunTimerMode>(runTimerMode_));
     session_.setRunTimerEnabled(osdAction_->isChecked() && runTimerMode_ != 0);
+    picoSeparator_=viewMenu->addSeparator();picoSeparator_->setVisible(false);
+    picoMenu_=viewMenu->addMenu(QStringLiteral("Sega Pico"));picoMenu_->menuAction()->setVisible(false);
+    picoMenu_->addAction(Localization::text(QStringLiteral("Книга Pico")),this,[this]{picoWindows_->showBook();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет Pico")),this,[this]{picoWindows_->showTablet();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства Pico")),this,[this]{picoWindows_->showDevices();});
     viewMenu->addSeparator();
     fullscreenAction_ = viewMenu->addAction(Localization::text(QStringLiteral("Полный экран")));
     fullscreenAction_->setAutoRepeat(false);
