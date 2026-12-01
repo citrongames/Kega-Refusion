@@ -59,6 +59,15 @@ inline void dpad(QPainter& p, const InputDisplaySlot& s, qreal x, qreal y) {
     p.drawRect(QRectF(x - 2, y - 2, 4, 4));
 }
 
+inline void pico(QPainter& p, const InputDisplaySlot& s) {
+    QPainterPath shape; shape.addRoundedRect(QRectF(1,1,55,28),3,3);body(p,shape);
+    p.setPen(QPen(rim(),0.5));p.setBrush(QColor(220,219,196));p.drawRoundedRect(QRectF(23,4,27,20),1,1);
+    p.drawLine(QPointF(36,4),QPointF(36,24));
+    p.save();p.translate(10,11);p.scale(0.65,0.65);dpad(p,s,0,0);p.restore();
+    button(p,10,23,3,down(s,0),QColor(175,45,45));
+    p.setPen(QPen(down(s,8)?pressed():rim(),2));p.drawLine(QPointF(46,27),QPointF(54,16));
+}
+
 inline void md6(QPainter& p, const InputDisplaySlot& s) {
     QPainterPath shape;
     shape.moveTo(2, 17);
@@ -312,6 +321,7 @@ inline void device(QPainter& p, const InputDisplaySlot& s) {
     case InputDisplayDevice::Justifier: justifier(p, s); break;
     case InputDisplayDevice::Mouse: mouse(p, s); break;
     case InputDisplayDevice::Paddle: paddle(p, s); break;
+    case InputDisplayDevice::Pico: pico(p,s); break;
     case InputDisplayDevice::None: break;
     }
 }

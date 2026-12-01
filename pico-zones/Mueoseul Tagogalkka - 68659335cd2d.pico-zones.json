@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "title": "Mueoseul Tagogalkka",
+  "rom_sha256": [
+    "68659335cd2d46fbbdac818fc8fb7d60fe55e9162f3c511275bfed891db6e975"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "no-fixed-zones",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ]
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": []
+    }
+  ]
+}

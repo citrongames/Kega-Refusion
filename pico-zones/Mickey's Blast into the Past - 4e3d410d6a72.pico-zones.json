@@ -1,0 +1,77 @@
+{
+  "version": 1,
+  "title": "Mickey's Blast into the Past",
+  "rom_sha256": [
+    "4e3d410d6a72148219a5abbf4778fa6726be04867e31ea1d8ba947254d7a5bf9"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 6
+  },
+  "pages": [
+    {
+      "page": 2,
+      "rectangles": [
+        {
+          "id": 25196,
+          "bounds": [
+            144,
+            839,
+            183,
+            909
+          ]
+        }
+      ]
+    },
+    {
+      "page": 3,
+      "rectangles": [
+        {
+          "id": 25244,
+          "bounds": [
+            112,
+            792,
+            145,
+            937
+          ]
+        }
+      ]
+    },
+    {
+      "page": 4,
+      "rectangles": [
+        {
+          "id": 25292,
+          "bounds": [
+            100,
+            792,
+            137,
+            873
+          ]
+        }
+      ]
+    },
+    {
+      "page": 5,
+      "rectangles": [
+        {
+          "id": 25340,
+          "bounds": [
+            100,
+            816,
+            165,
+            881
+          ]
+        }
+      ]
+    }
+  ]
+}

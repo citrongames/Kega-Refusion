@@ -1,0 +1,74 @@
+--- a/lib/ggpo/game_input.h
++++ b/lib/ggpo/game_input.h
+@@ -11,10 +11,11 @@
+ #include <stdio.h>
+ #include <memory.h>
+ 
+-// GAMEINPUT_MAX_BYTES * GAMEINPUT_MAX_PLAYERS * 8 must be less than
++// GAMEINPUT_MAX_TOTAL_BYTES * 8 must be less than
+ // 2^BITVECTOR_NIBBLE_SIZE (see bitvector.h)
+ 
+-#define GAMEINPUT_MAX_BYTES      7
++#define GAMEINPUT_MAX_TOTAL_BYTES (7 * 32)
++#define GAMEINPUT_MAX_BYTES     39
+ #define GAMEINPUT_MAX_PLAYERS   32
+ 
+ struct GameInput {
+@@ -23,7 +24,7 @@
+    };
+    int      frame;
+    int      size; /* size in bytes of the entire input for all players */
+-   char     bits[GAMEINPUT_MAX_BYTES * GAMEINPUT_MAX_PLAYERS];
++   char     bits[GAMEINPUT_MAX_TOTAL_BYTES];
+ 
+    bool is_null() { return frame == NullFrame; }
+    void init(int frame, char *bits, int size, int offset);
+--- a/lib/ggpo/game_input.cpp
++++ b/lib/ggpo/game_input.cpp
+@@ -26,7 +26,7 @@
+ GameInput::init(int iframe, char *ibits, int isize)
+ {
+    ASSERT(isize);
+-   ASSERT(isize <= GAMEINPUT_MAX_BYTES * GAMEINPUT_MAX_PLAYERS);
++   ASSERT(isize <= GAMEINPUT_MAX_TOTAL_BYTES);
+    frame = iframe;
+    size = isize;
+    memset(bits, 0, sizeof(bits));
+--- a/lib/ggpo/network/udp_proto.cpp
++++ b/lib/ggpo/network/udp_proto.cpp
+@@ -24,7 +24,7 @@
+       return false;
+    const int bits = msg->u.input.num_bits;
+    if (bits > MAX_COMPRESSED_BITS
+-       || msg->u.input.input_size > GAMEINPUT_MAX_BYTES * GAMEINPUT_MAX_PLAYERS
++       || msg->u.input.input_size > GAMEINPUT_MAX_TOTAL_BYTES
+        || (bits != 0 && msg->u.input.input_size == 0)
+        || (bits + 7) / 8 > len - header_size)
+       return false;
+@@ -212,7 +212,7 @@
+          if (offset + frame_bits > MAX_COMPRESSED_BITS)
+             break;
+          if (memcmp(current.bits, last.bits, current.size) != 0) {
+-            ASSERT((GAMEINPUT_MAX_BYTES * GAMEINPUT_MAX_PLAYERS * 8) < (1 << BITVECTOR_NIBBLE_SIZE));
++            ASSERT((GAMEINPUT_MAX_TOTAL_BYTES * 8) < (1 << BITVECTOR_NIBBLE_SIZE));
+             for (i = 0; i < current.size * 8; i++) {
+                ASSERT(i < (1 << BITVECTOR_NIBBLE_SIZE));
+                if (current.value(i) != last.value(i)) {
+--- a/lib/ggpo/main.cpp
++++ b/lib/ggpo/main.cpp
+@@ -35,6 +35,7 @@
+ {
+     if (!session || !cb || num_players < 1 || num_players > GGPO_MAX_PLAYERS ||
+         input_size < 1 || input_size > GAMEINPUT_MAX_BYTES ||
++        num_players * input_size > GAMEINPUT_MAX_TOTAL_BYTES ||
+         verification_size < 0 || verification_size > MAX_VERIFICATION_SIZE)
+         return GGPO_ERRORCODE_INVALID_REQUEST;
+ 	try {
+@@ -248,6 +249,7 @@
+     if (!session || !cb || !host_ip ||
+         num_players < 1 || num_players > GGPO_MAX_PLAYERS ||
+         input_size < 1 || input_size > GAMEINPUT_MAX_BYTES ||
++        num_players * input_size > GAMEINPUT_MAX_TOTAL_BYTES ||
+         verification_size < 0 || verification_size > MAX_VERIFICATION_SIZE)
+         return GGPO_ERRORCODE_INVALID_REQUEST;
+ 	try {

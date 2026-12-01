@@ -144,6 +144,7 @@ add_executable(KegaRefusion WIN32
     src/ui/NetplaySettingsPage.cpp src/ui/NetplaySettingsPage.h
     src/main.cpp src/core/EmulationSession.cpp src/core/EmulationSession.h
     src/ui/MainWindow.cpp src/ui/MainWindow.h
+    src/ui/PicoWindows.cpp src/ui/PicoWindows.h src/pico/Book.cpp src/pico/Book.h
     src/ui/LuaScriptsDialog.cpp src/ui/LuaScriptsDialog.h
     src/ui/ScriptPanelManager.cpp src/ui/ScriptPanelManager.h
     src/ui/DebugDialogs.cpp src/ui/DebugDialogs.h
@@ -293,6 +294,12 @@ if(BUILD_TESTING)
     # Explicit local-ROM integration probe; not registered with CTest.
     get_target_property(GG_MATCH_SESSION_SOURCES netplay_session_tests SOURCES)
     list(REMOVE_ITEM GG_MATCH_SESSION_SOURCES tests/netplay_session_tests.cpp)
+    add_executable(pico_netplay_tests tests/pico_netplay_tests.cpp ${GG_MATCH_SESSION_SOURCES})
+    target_compile_definitions(pico_netplay_tests PRIVATE KEGA_NETPLAY_TEST_INPUTS)
+    target_link_libraries(pico_netplay_tests PRIVATE core_host Qt6::Widgets Qt6::Network OpenSSL::Crypto)
+    if(WIN32)
+        target_link_libraries(pico_netplay_tests PRIVATE iphlpapi ws2_32)
+    endif()
     add_executable(gg_link_match_probe EXCLUDE_FROM_ALL tests/gg_link_match_probe.cpp ${GG_MATCH_SESSION_SOURCES})
     target_compile_definitions(gg_link_match_probe PRIVATE KEGA_NETPLAY_TEST_INPUTS)
     target_link_libraries(gg_link_match_probe PRIVATE core_host Qt6::Widgets Qt6::Network OpenSSL::Crypto)
@@ -339,6 +346,10 @@ if(BUILD_TESTING)
     target_include_directories(firecore_profile_tests PRIVATE src)
     target_link_libraries(firecore_profile_tests PRIVATE Qt6::Core)
     add_test(NAME firecore_profile COMMAND firecore_profile_tests)
+    add_executable(pico_ui_tests tests/pico_ui_tests.cpp src/ui/PicoWindows.cpp src/core/EmulationSession.cpp src/pico/Book.cpp)
+    target_link_libraries(pico_ui_tests PRIVATE core_host input_backend Qt6::Widgets Qt6::Network)
+    add_executable(pico_host_tests tests/pico_host_tests.cpp)
+    target_link_libraries(pico_host_tests PRIVATE core_host)
     add_executable(firecore_host_tests tests/firecore_host_tests.cpp)
     target_link_libraries(firecore_host_tests PRIVATE core_host kega_archive)
     add_executable(firecore_bank_tests tests/firecore_bank_tests.cpp)

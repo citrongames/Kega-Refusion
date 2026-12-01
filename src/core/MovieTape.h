@@ -8,6 +8,7 @@
 #include <deque>
 #include <functional>
 #include "input/ControllerTopology.h"
+#include "pico/PicoInput.h"
 
 // One canonical poll of all logical controller players. Aim uses signed 16-bit X
 // in bits 0..15, signed 16-bit Y in bits 16..31, and offscreen in bit 32.
@@ -15,10 +16,11 @@
 struct MovieInput {
     std::array<quint16, MaxControllerPlayers> buttons{};
     std::array<quint64, MaxGunPlayers> aim{};
+    std::array<uint8_t,KR_PICO_INPUT_BYTES> pico{};
     quint8 commands = 0;
 
     bool operator==(const MovieInput& other) const {
-        return buttons == other.buttons && aim == other.aim && commands == other.commands;
+        return buttons == other.buttons && aim == other.aim && pico == other.pico && commands == other.commands;
     }
     bool operator!=(const MovieInput& other) const { return !(*this == other); }
 };
@@ -93,4 +95,6 @@ private:
     QByteArray id_;
     std::deque<Run> runs_;
     quint64 frameCount_ = 0;
+    // Sticky until clear/load: choosing the wire format never scans the timeline.
+    bool hasPicoInput_ = false;
 };

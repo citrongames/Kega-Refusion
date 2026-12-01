@@ -1,0 +1,98 @@
+{
+  "version": 1,
+  "title": "Jidou Eiken Taiou - Moomin to Eigo - Tanjoubi no Okurimono",
+  "rom_sha256": [
+    "84518a6e7b6e487a54db6507e92595882294e92a3aacf8223322bf68572779f2"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      748,
+      380,
+      988
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 3,
+      "rectangles": [
+        {
+          "id": 6,
+          "bounds": [
+            60,
+            765,
+            167,
+            799
+          ]
+        },
+        {
+          "id": 2,
+          "bounds": [
+            101,
+            945,
+            168,
+            968
+          ]
+        },
+        {
+          "id": 0,
+          "bounds": [
+            110,
+            885,
+            128,
+            946
+          ]
+        },
+        {
+          "id": 1,
+          "bounds": [
+            137,
+            908,
+            152,
+            946
+          ]
+        },
+        {
+          "id": 4,
+          "bounds": [
+            181,
+            760,
+            209,
+            784
+          ]
+        },
+        {
+          "id": 5,
+          "bounds": [
+            231,
+            905,
+            373,
+            974
+          ]
+        },
+        {
+          "id": 7,
+          "bounds": [
+            237,
+            760,
+            258,
+            769
+          ]
+        },
+        {
+          "id": 3,
+          "bounds": [
+            265,
+            760,
+            320,
+            888
+          ]
+        }
+      ]
+    }
+  ]
+}

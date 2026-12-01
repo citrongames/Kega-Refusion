@@ -85,3 +85,13 @@ Kega Refusion statically links [Lua 5.5.1](https://www.lua.org/).
 The pinned release, source build configuration and MIT notice are
 recorded in `third_party/lua`. Both packages include the notice and upstream
 reference under `licenses/lua`.
+
+## Sega Pico device protocols
+
+`src/pico/` adapts peripheral protocols from SegaPicoEmu (58b0075), and the
+keyboard protocol and ADPCM decoder tables from PicoDrive
+(26ecb2b6358fefba24e3d68b9eb2efba7f10d5ee). The original MAME terms are preserved
+in `src/pico/COPYING.picodrive`; see `src/pico/ORIGIN.md` for attribution.
+CPU, VDP and PSG remain the existing Genesis Plus GX implementation.
+`pico-zones/` contains converted coordinate metadata from the user's SPE zone
+collection, not ROM bytes or page artwork. ROMs and scanned pages are not bundled.

@@ -114,7 +114,7 @@ bool packagePath(const std::string& value, Platform platform) {
         const std::string directory = name.substr(0, slash);
         return directory == "cores" || directory == "plugins" || directory == "languages" ||
                directory == "shaders" || directory == "licenses" ||
-               directory == "scripts" || directory == "docs" ||
+               directory == "scripts" || directory == "docs" || directory == "pico-zones" ||
                (platform == Platform::Linux && directory == "lib");
     }
     if (name == "kega-package.json" || name == "readme.md" || name == "license" ||
@@ -128,7 +128,7 @@ bool packagePath(const std::string& value, Platform platform) {
 
 bool editablePackagePath(const std::string& value) {
     const auto name = lower(value);
-    return name.compare(0, 8, "scripts/") == 0 || name.compare(0, 5, "docs/") == 0;
+    return name.compare(0, 8, "scripts/") == 0 || name.compare(0, 5, "docs/") == 0 || name.compare(0, 11, "pico-zones/") == 0;
 }
 
 bool safeTreePath(const fs::path& root, const fs::path& relative, std::string& error) {

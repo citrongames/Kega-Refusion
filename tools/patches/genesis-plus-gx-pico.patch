@@ -1,0 +1,331 @@
+--- a/core/genesis.c
++++ b/core/genesis.c
+@@ -1,3 +1,4 @@
++#include "kegapico/device.h"
+ /***************************************************************************************
+  *  Genesis Plus
+  *  Internal Hardware & Bus controllers
+@@ -241,6 +242,7 @@
+ 
+ void gen_reset(int hard_reset)
+ {
++  if(system_hw == SYSTEM_PICO) kr_pico_reset();
+   /* System Reset */
+   if (hard_reset)
+   {
+@@ -344,6 +346,7 @@
+     }
+ 
+     md_cart_umkt_tracks_map();
++    if (system_hw == SYSTEM_PICO) kr_pico_map();
+ 
+     /* reset MAIN-CPU */
+     m68k_pulse_reset();
+--- a/core/system.c
++++ b/core/system.c
+@@ -1,3 +1,4 @@
++#include "kegapico/device.h"
+ /***************************************************************************************
+  *  Genesis Plus
+  *  Virtual System emulation
+@@ -846,7 +847,11 @@
+       kegarefusion_32x_run(vint_cycle);
+     else
+ #endif
+-    m68k_run(vint_cycle);
++    {
++      if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++      m68k_run(vint_cycle);
++      if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++    }
+     if (zstate == 1)
+     {
+       z80_run(vint_cycle);
+@@ -873,7 +878,11 @@
+     kegarefusion_32x_run(MCYCLES_PER_LINE);
+   else
+ #endif
+-  m68k_run(MCYCLES_PER_LINE);
++  {
++    if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++    m68k_run(MCYCLES_PER_LINE);
++    if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++  }
+   if (zstate == 1)
+   {
+     z80_run(MCYCLES_PER_LINE);
+@@ -923,7 +932,11 @@
+       kegarefusion_32x_run(mcycles_vdp + MCYCLES_PER_LINE);
+     else
+ #endif
+-    m68k_run(mcycles_vdp + MCYCLES_PER_LINE);
++    {
++      if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++      m68k_run(mcycles_vdp + MCYCLES_PER_LINE);
++      if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++    }
+     if (zstate == 1)
+     {
+       z80_run(mcycles_vdp + MCYCLES_PER_LINE);
+@@ -980,7 +993,11 @@
+     kegarefusion_32x_run(mcycles_vdp + MCYCLES_PER_LINE);
+   else
+ #endif
+-  m68k_run(mcycles_vdp + MCYCLES_PER_LINE);
++  {
++    if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++    m68k_run(mcycles_vdp + MCYCLES_PER_LINE);
++    if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++  }
+   if (zstate == 1)
+   {
+     z80_run(mcycles_vdp + MCYCLES_PER_LINE);
+@@ -1053,7 +1070,11 @@
+       kegarefusion_32x_run(mcycles_vdp + MCYCLES_PER_LINE);
+     else
+ #endif
+-    m68k_run(mcycles_vdp + MCYCLES_PER_LINE);
++    {
++      if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++      m68k_run(mcycles_vdp + MCYCLES_PER_LINE);
++      if (system_hw == SYSTEM_PICO) kr_pico_sync(m68k.cycles);
++    }
+     if (zstate == 1)
+     {
+       z80_run(mcycles_vdp + MCYCLES_PER_LINE);
+@@ -1092,6 +1113,7 @@
+ #endif
+ 
+   /* adjust timings for next frame */
++  if (system_hw == SYSTEM_PICO) kr_pico_end_frame(mcycles_vdp);
+   input_end_frame(mcycles_vdp);
+   m68k.refresh_cycles -= mcycles_vdp;
+   m68k.cycles -= mcycles_vdp;
+--- a/core/sound/sound.c
++++ b/core/sound/sound.c
+@@ -1,3 +1,4 @@
++#include "kegapico/device.h"
+ /***************************************************************************************
+  *  Genesis Plus
+  *  Sound Hardware
+@@ -462,7 +463,7 @@
+   psg_init((system_hw == SYSTEM_SG) ? PSG_DISCRETE : PSG_INTEGRATED);
+ 
+ #ifdef __LIBRETRO__
+-  if (audio_hard_disable)
++  if (audio_hard_disable || system_hw == SYSTEM_PICO)
+   {
+     /* Dummy audio callbacks for audio hard disable */
+     YM_Update = NULL_YM_Update;
+@@ -495,7 +496,7 @@
+ void sound_update_fm_function_pointers(void)
+ {
+   /* Only set function pointers for YM_Update, fm_reset, fm_write, fm_read */
+-  if (audio_hard_disable)
++  if (audio_hard_disable || system_hw == SYSTEM_PICO)
+   {
+     /* Dummy audio callbacks for audio hard disable */
+     YM_Update = NULL_YM_Update;
+@@ -541,6 +542,7 @@
+ int sound_update(unsigned int cycles)
+ {
+   /* Run PSG chip until end of frame */
++  if(system_hw == SYSTEM_PICO) kr_pico_audio_end(cycles);
+   psg_end_frame(cycles);
+ 
+   /* FM chip is enabled ? */
+@@ -668,6 +670,11 @@
+ int sound_context_save(uint8 *state)
+ {
+   int bufferptr = 0;
++  if (system_hw == SYSTEM_PICO) {
++    bufferptr = psg_context_save(state);
++    save_param(&fm_cycles_start,sizeof(fm_cycles_start));
++    return bufferptr;
++  }
+   
+   if ((system_hw & SYSTEM_PBC) == SYSTEM_MD)
+   {
+@@ -719,6 +726,12 @@
+ int sound_context_load(uint8 *state)
+ {
+   int bufferptr = 0;
++  if (system_hw == SYSTEM_PICO) {
++    bufferptr = psg_context_load(state);
++    load_param(&fm_cycles_start,sizeof(fm_cycles_start));
++    fm_cycles_count = fm_cycles_start;
++    return bufferptr;
++  }
+ 
+   if ((system_hw & SYSTEM_PBC) == SYSTEM_MD)
+   {
+--- a/core/state.c
++++ b/core/state.c
+@@ -1,3 +1,4 @@
++#include "kegapico/device.h"
+ /***************************************************************************************
+  *  Genesis Plus
+  *  Savestate support
+@@ -210,6 +211,11 @@
+     sms_cart_switch(~io_reg[0x0E]);
+   }
+ 
++  if (system_hw == SYSTEM_PICO) {
++    if (!kr_pico_restore(state + bufferptr)) return 0;
++    bufferptr += KR_PICO_STATE_BYTES;
++  }
++
+   if (md_cart_aq93c_active || md_cart_sonic6_active)
+     md_cart_compat_state_load(state + STATE_SIZE - MD_CART_COMPAT_STATE_SIZE);
+ 
+@@ -321,6 +327,11 @@
+     bufferptr += sms_cart_context_save(&state[bufferptr]);
+   }
+ 
++  if (system_hw == SYSTEM_PICO) {
++    if(bufferptr + KR_PICO_STATE_BYTES >= STATE_SIZE - MD_CART_COMPAT_STATE_SIZE - KR_INPUT_STATE_SIZE - KR_REWIND_RASTER_BYTES) return 0;
++    kr_pico_save(state + bufferptr); bufferptr += KR_PICO_STATE_BYTES;
++  }
++
+   if (bufferptr <= 0 || bufferptr >= STATE_SIZE - MD_CART_COMPAT_STATE_SIZE - KR_INPUT_STATE_SIZE - KR_REWIND_RASTER_BYTES)
+     return 0;
+ 
+--- a/core/loadrom.c
++++ b/core/loadrom.c
+@@ -1,3 +1,4 @@
++#include "kegapico/device.h"
+ /***************************************************************************************
+  *  Genesis Plus
+  *  ROM Loading Support
+@@ -733,7 +734,7 @@
+ #endif
+ 
+   /* PICO ROM */
+-  if (!kr_firecore_active && strstr(rominfo.consoletype, "SEGA PICO") != NULL)
++  if (!kr_firecore_active && ((kr_pico_profile & 0x80000000u) || strstr(rominfo.consoletype, "SEGA PICO") != NULL || strstr(rominfo.consoletype, "IMA IKUNOUJYUKU") != NULL || strstr(rominfo.consoletype, "IMA IKUNOJYUKU") != NULL))
+   {
+     /* PICO hardware */
+     system_hw = SYSTEM_PICO;
+--- a/core/vdp_ctrl.c
++++ b/core/vdp_ctrl.c
+@@ -1,3 +1,4 @@
++#include "kegapico/device.h"
+ /***************************************************************************************
+  *  Genesis Plus
+  *  Video Display Processor (68k & Z80 CPU interface)
+@@ -1875,6 +1876,7 @@
+ 
+ int vdp_68k_irq_ack(int int_level)
+ {
++  if (system_hw == SYSTEM_PICO && kr_pico_ack(int_level)) return M68K_INT_ACK_AUTOVECTOR;
+   if (io_link_yield && int_level == 2)
+   {
+     /* A cable acknowledge must not clear a pending HINT or VINT. */
+--- a/core/m68k/m68kcpu.c
++++ b/core/m68k/m68kcpu.c
+@@ -1,3 +1,4 @@
++#include "kegapico/device.h"
+ /* ======================================================================== */
+ /*                            MAIN 68K CORE                                 */
+ /* ======================================================================== */
+@@ -213,6 +214,7 @@
+     /* IRQ priority is numeric: ORing external 2 and horizontal 4 invents 6. */
+     CPU_INT_LEVEL = (io_link_vdp_irq ? io_link_vdp_irq : (io_link_irq_pending ? 2 : 0)) << 8;
+   }
++  else if (system_hw == 0x82) CPU_INT_LEVEL = kr_pico_update_irq(mask) << 8;
+   else CPU_INT_LEVEL |= (mask << 8);
+   
+ #ifdef LOGERROR
+@@ -228,7 +230,7 @@
+     io_link_vdp_irq = int_level;
+     CPU_INT_LEVEL = (int_level ? int_level : (io_link_irq_pending ? 2 : 0)) << 8;
+   }
+-  else CPU_INT_LEVEL = int_level << 8;
++  else CPU_INT_LEVEL = (system_hw == 0x82 ? kr_pico_irq(int_level) : int_level) << 8;
+   
+ #ifdef LOGERROR
+   error("[%d(%d)][%d(%d)] m68k IRQ Level = %d(0x%02x) (%x)\n", v_counter, m68k.cycles/3420, m68k.cycles, m68k.cycles%3420,CPU_INT_LEVEL>>8,FLAG_INT_MASK,m68k_get_reg(M68K_REG_PC));
+@@ -267,7 +269,7 @@
+       io_link_vdp_irq = int_level;
+       CPU_INT_LEVEL = (int_level ? int_level : (io_link_irq_pending ? 2 : 0)) << 8;
+     }
+-    else CPU_INT_LEVEL = int_level << 8;
++    else CPU_INT_LEVEL = (system_hw == 0x82 ? kr_pico_irq(int_level) : int_level) << 8;
+   }
+   
+ #ifdef LOGERROR
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -1,3 +1,5 @@
++static int kr_pico_native_input;
++#include "kegapico/device.h"
+ /****************************************************************************
+  *  libretro.c
+  *
+@@ -653,6 +655,7 @@
+             break;
+ 
+          case DEVICE_PICO:
++            if(kr_pico_native_input) { player++; break; }
+             input.analog[i][0] = 0x03c + ((input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 0x7fff) * (0x17c-0x03c)) / 0xfffe;
+             input.analog[i][1] = 0x1fc + ((input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 0x7fff) * (0x2f7-0x1fc)) / 0xfffe;
+ 
+@@ -878,6 +881,7 @@
+             break;
+ 
+          case DEVICE_PICO:
++            if(kr_pico_native_input) { player++; break; }
+             input.analog[i][0] = 0x03c + ((input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_X) + 0x7fff) * (0x17c-0x03c)) / 0xfffe;
+             input.analog[i][1] = 0x1fc + ((input_state_cb(player, RETRO_DEVICE_POINTER, 0, RETRO_DEVICE_ID_POINTER_Y) + 0x7fff) * (0x2f7-0x1fc)) / 0xfffe;
+ 
+@@ -3926,6 +3930,7 @@
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
+ {
++  if(system_hw==SYSTEM_PICO) return "pico-devices-v1";
+    if (system_hw == SYSTEM_MCD && cdd_legacy_pinball())
+       return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-pinball-bup-v1");
+    if (kegarefusion_32x_legacy_roadrash_active())
+@@ -4013,17 +4018,17 @@
+ /* Local output masks are outside emulated/serialized state. */
+ uint32_t kega_debug_video_mask = 0;
+ uint64_t kega_debug_audio_mask = 0;
+-uint8_t kega_debug_audio_gain[38] = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100};
++uint8_t kega_debug_audio_gain[39] = {100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100, 100};
+ uint32_t kega_debug_backdrop = 0xff00ff;
+ 
+ RETRO_API void retro_kegarefusion_debug_masks(uint32_t video, uint64_t audio)
+ {
+    kega_debug_video_mask = video & 63u;
+-   kega_debug_audio_mask = audio & ((UINT64_C(1) << 38) - 1);
++   kega_debug_audio_mask = audio & ((UINT64_C(1) << 39) - 1);
+ }
+ RETRO_API void retro_kegarefusion_debug_gain(unsigned channel, unsigned percent)
+ {
+-   if (channel < 38) kega_debug_audio_gain[channel] = percent > 100 ? 100 : percent;
++   if (channel < 39) kega_debug_audio_gain[channel] = percent > 100 ? 100 : percent;
+ }
+ RETRO_API void retro_kegarefusion_debug_backdrop(uint32_t rgb)
+ {
+@@ -4133,7 +4138,8 @@
+ {
+    uint32_t v = ((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? 15u : 24u;
+    uint64_t a = 15u;
+-   if ((system_hw & SYSTEM_PBC) == SYSTEM_MD) a |= (UINT64_C(63) << 4) | (UINT64_C(1) << 36);
++   if (system_hw == SYSTEM_PICO) a |= UINT64_C(1) << 38;
++   else if ((system_hw & SYSTEM_PBC) == SYSTEM_MD) a |= (UINT64_C(63) << 4) | (UINT64_C(1) << 36);
+    else if ((system_hw == SYSTEM_MARKIII || system_hw == SYSTEM_SMS || system_hw == SYSTEM_SMS2 || system_hw == SYSTEM_PBC) && (config.ym2413 & 1)) a |= UINT64_C(16383) << 10;
+    if (system_hw == SYSTEM_MCD) a |= UINT64_C(1023) << 24;
+ #ifdef KEGAREFUSION_32X
+@@ -5066,3 +5072,11 @@
+ {
+    return paprium_cd_active();
+ }
++
++RETRO_API void retro_kegarefusion_pico_profile(unsigned profile) {
++    kr_pico_profile=profile;kr_pico_native_input=0;
++}
++RETRO_API bool retro_kegarefusion_pico_input(const void *in, size_t size) {
++    if(system_hw!=SYSTEM_PICO || size!=KR_PICO_INPUT_BYTES || !in)return false;
++    kr_pico_native_input=1;kr_pico_input((const uint8_t*)in);return true;
++}

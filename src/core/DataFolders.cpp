@@ -102,11 +102,11 @@ QStringList DataFolders::categories() {
     return {QStringLiteral("bios"), QStringLiteral("cheats"), QStringLiteral("movies"),
             QStringLiteral("patches"), QStringLiteral("saves"), QStringLiteral("screenshots"),
             QStringLiteral("scripts"), QStringLiteral("shaders"), QStringLiteral("states"),
-            QStringLiteral("videos")};
+            QStringLiteral("videos"), QStringLiteral("pico-pages"), QStringLiteral("pico-zones")};
 }
 
 QString DataFolders::defaultSetting(const QString& dataRoot, const QString& category) {
-    if (category == QLatin1String("shaders") || category == QLatin1String("scripts")) {
+    if (category == QLatin1String("shaders") || category == QLatin1String("scripts") || category == QLatin1String("pico-zones")) {
         const QString bundled = QDir(QCoreApplication::applicationDirPath()).filePath(category);
         return QDir(dataRoot).relativeFilePath(bundled);
     }

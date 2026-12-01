@@ -532,7 +532,7 @@ void NetplayLobby::updateParticipants(const QJsonObject& state) {
         auto* roleBox = qobject_cast<QComboBox*>(participants_->cellWidget(row, 1));
         if (state.value(QStringLiteral("active")).toBool() &&
             state.value(QStringLiteral("host")).toBool() && !id.isEmpty()) {
-            const int playerCount=linkCable?2:qBound(2,state.value(QStringLiteral("playerCount")).toInt(2),8);
+            const int playerCount=linkCable?2:qBound(1,state.value(QStringLiteral("playerCount")).toInt(2),8);
             if (!roleBox || roleBox->property("peerId").toString() != id || roleBox->count()!=playerCount+1) {
                 if(roleBox)participants_->removeCellWidget(row,1);
                 roleBox = new QComboBox(participants_);

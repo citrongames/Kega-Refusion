@@ -29,6 +29,9 @@ struct LibretroHost::Api {
     unsigned (*features)() = nullptr;
     void (*set_firecore_dmc_pcm)(bool) = nullptr;
     int (*ym2612_backend)() = nullptr;
+    unsigned (*pico_page)() = nullptr;
+    void (*pico_profile)(unsigned) = nullptr;
+    bool (*pico_input)(const void*,size_t) = nullptr;
     unsigned (*system_hw)() = nullptr;
     unsigned (*sms_pause_state_version)() = nullptr;
     bool (*sms_irata_flash_active)() = nullptr;

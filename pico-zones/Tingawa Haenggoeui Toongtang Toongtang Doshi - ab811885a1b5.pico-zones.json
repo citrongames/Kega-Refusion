@@ -1,0 +1,89 @@
+{
+  "version": 1,
+  "title": "Tingawa Haenggoeui Toongtang Toongtang Doshi",
+  "rom_sha256": [
+    "ab811885a1b5005164dd7ca8ecba2e9f93c0482531a8b9e624b3b4341566e56e"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 2,
+      "rectangles": [
+        {
+          "id": 202474,
+          "bounds": [
+            87,
+            914,
+            122,
+            969
+          ]
+        },
+        {
+          "id": 202150,
+          "bounds": [
+            95,
+            789,
+            157,
+            861
+          ]
+        },
+        {
+          "id": 202582,
+          "bounds": [
+            111,
+            880,
+            150,
+            932
+          ]
+        },
+        {
+          "id": 202258,
+          "bounds": [
+            125,
+            774,
+            145,
+            785
+          ]
+        },
+        {
+          "id": 202366,
+          "bounds": [
+            163,
+            770,
+            192,
+            838
+          ]
+        },
+        {
+          "id": 202828,
+          "bounds": [
+            270,
+            871,
+            307,
+            927
+          ]
+        },
+        {
+          "id": 202690,
+          "bounds": [
+            313,
+            784,
+            353,
+            855
+          ]
+        }
+      ]
+    }
+  ]
+}

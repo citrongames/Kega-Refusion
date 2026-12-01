@@ -372,7 +372,13 @@ static void kr_inspect_peripherals(kr_inspect_info *info)
   if (info->hardware & KR_HW_SVP)
     kr_inspect_put(info, part, "CPU", "SVP SSP1601", 0, 1);
   if (system_hw == SYSTEM_PICO)
-    kr_inspect_put(info, part, "Pico", "Page register", 2, pico_current);
+    {
+      kr_inspect_put(info, part, "Pico", "Page register", 2, kr_pico_peek(12));
+      kr_inspect_put(info, part, "Pico", "Buttons", 2, kr_pico_peek(2));
+      kr_inspect_put(info, part, "Pico", "Pen X", 4, (kr_pico_peek(4)<<8)|kr_pico_peek(6));
+      kr_inspect_put(info, part, "Pico", "Pen Y", 4, (kr_pico_peek(8)<<8)|kr_pico_peek(10));
+      kr_inspect_put(info, part, "Pico", "Accessory profile", 4, kr_pico_profile & 0x7fff);
+    }
   if (system_hw == SYSTEM_GG)
   {
     kr_inspect_put(info, part, "Game Gear serial", "Parallel data", 2, io_reg[1]);
@@ -400,7 +406,10 @@ RETRO_API bool retro_kegarefusion_inspect_info(unsigned version, unsigned parts,
   if (parts & KR_INSPECT_AUDIO)
   {
     kr_inspect_psg(info);
-    kr_inspect_fm(info);
+    if (system_hw == SYSTEM_PICO) {
+      kr_inspect_put(info, KR_INSPECT_AUDIO, "Pico ADPCM", "Control / busy", 4, kr_pico_peek(18));
+      kr_inspect_put(info, KR_INSPECT_AUDIO, "Pico ADPCM", "FIFO free bytes", 0, kr_pico_peek(16));
+    } else kr_inspect_fm(info);
     if (cart.special & HW_YX5200) kr_inspect_yx5200(info);
   }
   if (parts & KR_INSPECT_HARDWARE)

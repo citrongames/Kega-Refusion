@@ -18,7 +18,8 @@ TARGET = DEPS / "ggpo-src"
 STAGE = DEPS / "ggpo-stage"
 PATCHES = (ROOT / "tools" / "patches" / "ggpo-kega.patch",
            ROOT / "tools" / "patches" / "ggpo-quality-stats.patch",
-           ROOT / "tools" / "patches" / "ggpo-frame-delay.patch")
+           ROOT / "tools" / "patches" / "ggpo-frame-delay.patch",
+           ROOT / "tools" / "patches" / "ggpo-pico-input.patch")
 
 
 def checksum(path: Path) -> str:

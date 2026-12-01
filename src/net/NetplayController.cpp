@@ -66,7 +66,7 @@ bool validSnapshotRoster(const QJsonObject& metadata,quint64 localId) {
     const auto config=metadata.value("configuration").toObject();
     const int count=config.value("linkCable").toBool()?2:config.value("playerCount").toInt(-1);
     const auto roster=metadata.value("roster").toArray();
-    if(count<2 || count>int(MaxControllerPlayers) ||
+    if(count<1 || count>int(MaxControllerPlayers) ||
        !validJCartMetadata(config,config.value("playerCount").toInt(-1)) ||
        roster.isEmpty() || roster.size()>32)return false;
     bool host=false,local=false;
@@ -438,7 +438,7 @@ void NetplayController::startHost(quint16 port,const QString& address,const QStr
     active_=hosting_=true;localId_=0;localRole_=1;allowCommands_=true;allowDownloads_=true;linkCable_=false;roleKinds_ = {};jcart_=false;jcartBase_=0;
     controllerAdapter_=session_.controllerAdapter();
     playerCount_=int(session_.controllerPlayerCount());
-    if(!validControllerAdapter(controllerAdapter_) || playerCount_<2 || playerCount_>int(MaxControllerPlayers)) {controllerAdapter_=0;playerCount_=2;}
+    if(!validControllerAdapter(controllerAdapter_) || playerCount_<1 || playerCount_>int(MaxControllerPlayers)) {controllerAdapter_=0;playerCount_=2;}
     QMetaObject::invokeMethod(files_,[this]{files_->setSharingEnabled(true);});
     invitationKey_=options.inviteSecret;invitationPassword_=password;connectionId_=connectionId;
     lanInvite_.clear();
@@ -682,7 +682,7 @@ void NetplayController::receive(quint64 peer,MessageKind kind,const QByteArray& 
     if(kind==MessageKind::Frame){if(!hosting_)session_.receiveNetworkRewindPreview(b);return;}
     if(kind==MessageKind::Content&&!hosting_){
         const auto o=QJsonDocument::fromJson(b).object();
-        const int count=o.value("playerCount").toInt(-1);if(count<2 || count>int(MaxControllerPlayers))return;
+        const int count=o.value("playerCount").toInt(-1);if(count<1 || count>int(MaxControllerPlayers))return;
         const auto kinds=o.value("roleKinds").toArray();
         if(!validRoleKinds(kinds) || !validJCartMetadata(o,count))return;
         roleKinds_=kinds;jcart_=o.value("jcart").toBool();jcartBase_=jcart_?o.value("jcartBase").toInt():0;
@@ -754,7 +754,7 @@ void NetplayController::receive(quint64 peer,MessageKind kind,const QByteArray& 
     } else if(op=="notice") {emit notice(o.value("text").toString().left(1024));
     } else if(op=="lobby"){
         const int count=o.value("playerCount").toInt(-1);
-        if(count<2 || count>int(MaxControllerPlayers))return;
+        if(count<1 || count>int(MaxControllerPlayers))return;
         const auto kinds=o.value("roleKinds").toArray();
         if(!validRoleKinds(kinds) || !validJCartMetadata(o,count))return;
         const int available=o.value("linkCable").toBool()?2:count;
@@ -819,7 +819,7 @@ void NetplayController::normalizeRoles() {
 }
 void NetplayController::setControllerTopology(int adapter,unsigned count) {
     if(active_ && !hosting_)return;
-    if(!validControllerAdapter(adapter) || count<2 || count>MaxControllerPlayers)return;
+    if(!validControllerAdapter(adapter) || count<1 || count>MaxControllerPlayers)return;
     if(controllerAdapter_==adapter && playerCount_==int(count))return;
     if(controllerAdapter_!=adapter){roleKinds_ = {};jcart_=false;jcartBase_=0;}
     if(jcart_ && jcartBase_+2!=int(count)){jcart_=false;jcartBase_=0;}

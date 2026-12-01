@@ -62,7 +62,7 @@ class DebugAudioDialog final : public QDialog {
 public:
     explicit DebugAudioDialog(QWidget* parent = nullptr);
     void setControls(quint64 available, quint64 disabled, bool ready,
-                     const std::array<unsigned, 38>& gains);
+                     const std::array<unsigned, 39>& gains);
     DebugInspectionRequest request() const;
     void setSnapshot(const DebugInspectionSnapshot& snapshot);
 
@@ -78,15 +78,15 @@ protected:
 private:
     QTabWidget* tabs_ = nullptr;
     DebugStateInspector* state_ = nullptr;
-    std::array<QGroupBox*, 8> groups_{};
+    std::array<QGroupBox*, 9> groups_{};
     QLabel* placeholder_ = nullptr;
-    std::array<QWidget*, 38> rows_{};
-    std::array<QCheckBox*, 38> channels_{};
-    std::array<QSlider*, 38> sliders_{};
-    std::array<QSpinBox*, 38> percents_{};
+    std::array<QWidget*, 39> rows_{};
+    std::array<QCheckBox*, 39> channels_{};
+    std::array<QSlider*, 39> sliders_{};
+    std::array<QSpinBox*, 39> percents_{};
     QPushButton* restore_ = nullptr;
     QPushButton* resetGains_ = nullptr;
     quint64 available_ = 0;
     quint64 disabled_ = 0;
-    std::array<unsigned, 38> gains_{};
+    std::array<unsigned, 39> gains_{};
 };

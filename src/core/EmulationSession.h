@@ -89,6 +89,8 @@ public:
     void setControllerConnected(unsigned port, bool connected);
     void setControllerSixButton(unsigned port, bool sixButton);
     void setControllerKind(unsigned player, ControllerType type);
+    void setPicoInput(const QByteArray& input);
+    unsigned picoPage() const { return picoPage_.load(); }
     void setGunAim(unsigned player, int x, int y, bool offscreen);
     void addMouseMotion(unsigned player, int dx, int dy);
     void clearMouseMotion();
@@ -204,6 +206,7 @@ signals:
     void gameClosed();
     void masterSystemChanged(bool masterSystem);
     void gameGearChanged(bool gameGear);
+    void picoChanged(const QByteArray& romHash, unsigned profile);
     void coverageReady();
     void traceReady();
     void inspectionReady();
@@ -250,6 +253,9 @@ private:
     void publishVideo(const QImage& frame, double aspectRatio, const QImage& spriteOwnership = {},
                       const QRectF& inputViewport = {}, ScriptOverlayPtr scriptOverlay = {});
     QString corePath_, dataPath_;
+    std::mutex picoMutex_;
+    std::array<uint8_t,32> picoInput_{};
+    std::atomic_uint picoPage_{0};
     std::mutex scriptMutex_;
     QVector<ScriptUpdate> scriptUpdates_;
     bool scriptUpdatePending_ = false;

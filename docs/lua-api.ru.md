@@ -680,3 +680,27 @@ math, string, table и UTF-8. Доступны обычные таблицы, ф
 
 В папке `scripts/games` находятся инструменты для конкретных ревизий картриджей.
 Лаборатория Sonic 1 · Боевой инспектор Contra: Hard Corps
+
+## Pico input
+
+`input.getPico()` / `input.setPico{...}` / `input.clear(1)`
+
+Доступно только при загруженной Pico. Чтение возвращает снимок текущего ввода;
+изменение подчиняется тем же ограничениям сети, записи и хардкора, что `input.set`.
+В `beforeframe` можно задать только нужные поля. Кнопки и координаты удерживаются
+до изменения/очистки, а `page`, `dx`, `dy`, `word` — однократные события.
+
+- Booleans: `contact`, `proximity`, `tablet`, `red`, `microphone`, `keyboard`, `up`, `down`, `left`, `right`.
+- `x`, `y`: raw pen coordinates 0–1023; book default Y 760–1011, tablet Y 508–759.
+- `page`: hardware sensor page 0–7.
+- `accessory`: logical button mask 0–0x1fffff.
+- `dx`, `dy`: signed mouse movement −32768–32767; `mouseButtons`: bit mask 0–7.
+- `key`, `shift`: device scan codes 0–255. `word`: 0 none, 1–10 explicit voice result.
+
+```lua
+emu.on("beforeframe", function()
+    local pen = input.getPico()
+    -- Example: maintain pen hover over the book, without pressing it.
+    input.setPico{x=200, y=850, proximity=true, contact=false}
+end)
+```

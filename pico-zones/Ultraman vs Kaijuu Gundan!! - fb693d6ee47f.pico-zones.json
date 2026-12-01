@@ -1,0 +1,95 @@
+{
+  "version": 1,
+  "title": "Ultraman vs Kaijuu Gundan!!",
+  "rom_sha256": [
+    "fb693d6ee47fd504d2673189df18f8437ea75604b391be6e4db487f6ddcb7bdf"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": [
+        {
+          "id": 72546,
+          "bounds": [
+            232,
+            846,
+            255,
+            930
+          ]
+        },
+        {
+          "id": 72538,
+          "bounds": [
+            252,
+            798,
+            270,
+            824
+          ]
+        },
+        {
+          "id": 72554,
+          "bounds": [
+            288,
+            820,
+            319,
+            958
+          ]
+        },
+        {
+          "id": 72530,
+          "bounds": [
+            328,
+            798,
+            354,
+            858
+          ]
+        },
+        {
+          "id": 72506,
+          "bounds": [
+            341,
+            876,
+            368,
+            894
+          ]
+        },
+        {
+          "id": 72514,
+          "bounds": [
+            341,
+            908,
+            368,
+            916
+          ]
+        },
+        {
+          "id": 72522,
+          "bounds": [
+            341,
+            926,
+            368,
+            938
+          ]
+        }
+      ],
+      "bounds": [
+        237,
+        760,
+        413,
+        1011
+      ]
+    }
+  ]
+}

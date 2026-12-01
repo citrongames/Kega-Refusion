@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "title": "Soreike! Anpanman - Anpanman to Tanoshii Drive!",
+  "rom_sha256": [
+    "8b539b205321ae1b0e598271ebee606659c24fc57a67e7d9efba38c65aed81af"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "no-fixed-zones",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 4
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": [],
+      "bounds": [
+        237,
+        760,
+        413,
+        1011
+      ]
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": []
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    }
+  ]
+}

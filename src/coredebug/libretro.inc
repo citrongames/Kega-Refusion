@@ -29,6 +29,8 @@ static unsigned kr_debug_cpu_set(void)
 #endif
   switch (system_hw)
   {
+    case SYSTEM_PICO:
+      return KR_DEBUG_M68K;
     case SYSTEM_MCD:
       return addon | KR_DEBUG_M68K | KR_DEBUG_Z80 | KR_DEBUG_SUB68K;
     case SYSTEM_MD:
@@ -426,6 +428,12 @@ RETRO_API bool retro_kegarefusion_debug_write_register_v2(unsigned cpu, const ch
 
 static int kr_debug_peek_m68k(uint32_t address, uint8_t *byte)
 {
+  if (system_hw == SYSTEM_PICO && address >= 0x800000 && address < 0x800018)
+  {
+    unsigned value = kr_pico_peek(address);
+    *byte = (address & 1) ? value & 255 : value >> 8;
+    return 1;
+  }
   const cpu_memory_map *map = &m68k.memory_map[address >> 16];
 #ifdef KEGAREFUSION_32X
   if (kegarefusion_32x_attached && kr_debug_32x_peek_md(KR_DEBUG_M68K, address, byte))

@@ -1,3 +1,4 @@
+#include "PicoWindows.h"
 #include "i18n/Localization.h"
 #include "MainWindow.h"
 #include "CpuDebuggerDialog.h"
@@ -200,7 +201,7 @@ bool isSupportedDropFile(const QString& path) {
     const QString ext = QFileInfo(path).suffix().toLower();
     return QFileInfo(path).isFile() &&
            (isCdPath(path) || QStringList{QStringLiteral("md"), QStringLiteral("gen"),
-               QStringLiteral("bin"), QStringLiteral("atf"), QStringLiteral("smd"), QStringLiteral("sms"),
+               QStringLiteral("bin"), QStringLiteral("atf"), QStringLiteral("pco"), QStringLiteral("smd"), QStringLiteral("sms"),
                QStringLiteral("gg"), QStringLiteral("sg"), QStringLiteral("68k"),
                QStringLiteral("32x"), QStringLiteral("mmi"), QStringLiteral("zip"), QStringLiteral("7z")}.contains(ext));
 }
@@ -286,7 +287,9 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     });
     connect(view_, &GameView::gunButtonsChanged, this, [this](unsigned player,unsigned mask) {
         if (player >= 3) return;
-        mask = input_->mouseButtonMask(player, mask);
+        if(picoWindows_ && picoWindows_->hasMouse())
+            mask=((mask&Qt::LeftButton)?2u:0u)|((mask&Qt::RightButton)?1u:0u)|((mask&Qt::MiddleButton)?256u:0u);
+        else mask = input_->mouseButtonMask(player, mask);
         gunMasks_[player] = mask;
         session_.setButtons(player,padMasks_[player] | mask);
     });
@@ -778,6 +781,11 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     }, Qt::DirectConnection);
     connect(&session_, &EmulationSession::audioReset, audio_, &AudioOutput::clear, Qt::DirectConnection);
     connect(audio_, &AudioOutput::clockFeedback, &session_, &EmulationSession::updateAudioClock, Qt::DirectConnection);
+    picoWindows_=new PicoWindows(session_,dataPath_,this);
+    connect(&session_, &EmulationSession::picoChanged,this,[this](const QByteArray& hash,unsigned profile){
+        picoWindows_->setGame(hash,profile);picoMenu_->setEnabled(profile!=0);
+        if(picoWindows_->hasMouse())view_->setAnalogMousePlayer(0,ControllerType::Mouse);
+    });
     connect(&session_, &EmulationSession::gameLoaded, this, [this](const QString& path, double, const QString& contentName, ConsoleProfile profile) {
         view_->resetShaderHistory();
         setLoadingUi(false);
@@ -802,6 +810,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::gameClosed, this, [this] {
         setLoadingUi(false);
         currentRom_.clear(); currentGameName_.clear();
+        picoWindows_->setGame({},0);picoMenu_->setEnabled(false);
         ++debugProjectContext_;
         debugProjectPending_.reset();
         if (cpuDebuggerDialog_) cpuDebuggerDialog_->cancelProjectImport();
@@ -1217,6 +1226,10 @@ void MainWindow::buildMenus() {
     });
 
     QMenu* viewMenu = menuBar()->addMenu(Localization::text(QStringLiteral("&Вид")));
+    picoMenu_=viewMenu->addMenu(QStringLiteral("Sega Pico"));picoMenu_->setEnabled(false);
+    picoMenu_->addAction(Localization::text(QStringLiteral("Книга Pico")),this,[this]{picoWindows_->showBook();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет Pico")),this,[this]{picoWindows_->showTablet();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства Pico")),this,[this]{picoWindows_->showDevices();});
     QMenu* aspectMenu = viewMenu->addMenu(Localization::text(QStringLiteral("Соотношение сторон")));
     QActionGroup* aspectGroup = new QActionGroup(this);
     aspectGroup->setExclusive(true);
@@ -1518,7 +1531,7 @@ void MainWindow::buildMenus() {
     connect(aboutAction, &QAction::triggered, this, [this] {
         QMessageBox about(QMessageBox::Information, Localization::text(QStringLiteral("О Kega Refusion")),
             Localization::text(QStringLiteral("<b>Kega Refusion</b><br>Компактный эмулятор на базе Genesis Plus GX (Libretro)."
-            "<br><br>Игры: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K.<br>Sega CD: CUE, ISO, CHD, M3U.<br>MegaLD: MMI.<br>AtGames Firecore: ATF, BIN.<br>"
+            "<br><br>Игры: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K.<br>Sega CD: CUE, ISO, CHD, M3U.<br>MegaLD: MMI.<br>AtGames Firecore: ATF, BIN.<br>Sega Pico: PCO, BIN, MD.<br>"
             "Поддерживаются архивы ZIP и 7z.")) +
             QStringLiteral("<br><br>") + Localization::text(QStringLiteral("Версия: %1"))
                 .arg(QApplication::applicationVersion().toHtmlEscaped()) +
@@ -2242,7 +2255,7 @@ void MainWindow::openGameDialog() {
     const QString path = QFileDialog::getOpenFileName(
         this, Localization::text(QStringLiteral("Открыть игру")),
         settings_.value(QStringLiteral("files/lastDirectory"), QDir::homePath()).toString(),
-        Localization::text(QStringLiteral("Игры Sega (*.md *.gen *.bin *.atf *.smd *.sms *.gg *.sg *.68k *.32x *.cue *.iso *.chd *.m3u *.mmi *.zip *.7z);;Диски Sega CD (*.cue *.iso *.chd *.m3u);;MegaLD (*.mmi);;AtGames Firecore (*.atf *.bin);;Архивы (*.zip *.7z);;Все файлы (*)")));
+        Localization::text(QStringLiteral("Игры Sega (*.md *.gen *.bin *.atf *.pco *.smd *.sms *.gg *.sg *.68k *.32x *.cue *.iso *.chd *.m3u *.mmi *.zip *.7z);;Диски Sega CD (*.cue *.iso *.chd *.m3u);;MegaLD (*.mmi);;Sega Pico (*.pco *.bin *.md);;AtGames Firecore (*.atf *.bin);;Архивы (*.zip *.7z);;Все файлы (*)")));
     if (!path.isEmpty()) openRom(path);
     else view_->setFocus();
 }
@@ -3061,6 +3074,8 @@ void MainWindow::editSettings(int initialPage) {
     foldersViewport->setObjectName(QStringLiteral("foldersPageViewport"));
     const QMap<QString, QString> folderLabels{
         {QStringLiteral("bios"), QStringLiteral("BIOS")},
+        {QStringLiteral("pico-pages"), Localization::text(QStringLiteral("Страницы Pico"))},
+        {QStringLiteral("pico-zones"), Localization::text(QStringLiteral("Зоны Pico"))},
         {QStringLiteral("cheats"), Localization::text(QStringLiteral("Читы"))},
         {QStringLiteral("movies"), Localization::text(QStringLiteral("Записи ввода"))},
         {QStringLiteral("patches"), Localization::text(QStringLiteral("Патчи"))},
@@ -3221,6 +3236,7 @@ void MainWindow::editSettings(int initialPage) {
                 return;
             }
         }
+        if(picoWindows_ && (changedFolders.contains("pico-pages") || changedFolders.contains("pico-zones")))picoWindows_->reloadPacks();
         if (controls) controls->apply(); // The validated drafts cannot change within this callback.
         dialog.accept();
     });
@@ -3454,8 +3470,9 @@ void MainWindow::showCheatSearch() {
 }
 
 void MainWindow::deliverMouseMotion(unsigned player, double dx, double dy) {
-    if (player >= MaxGunPlayers || !input_->isConnected(player) ||
-        input_->controllerType(player) != ControllerType::Mouse ||
+    const bool picoMouse=player==0 && picoWindows_ && picoWindows_->hasMouse();
+    if (player >= MaxGunPlayers || (!picoMouse && (!input_->isConnected(player) ||
+        input_->controllerType(player) != ControllerType::Mouse)) ||
         !std::isfinite(dx) || !std::isfinite(dy)) return;
     const QPointF total = mouseMotionRemainder_[player] + QPointF(dx, dy);
     const double boundedX = std::clamp(total.x(), -32767.999, 32767.999);
@@ -3548,7 +3565,8 @@ void MainWindow::updateGunPresentation() {
         }
     }
     view_->setMouseGunPlayer(mouseGunPlayer);
-    view_->setAnalogMousePlayer(analogMousePlayer, analogMouseType);
+    view_->setAnalogMousePlayer(picoWindows_ && picoWindows_->hasMouse()?0:analogMousePlayer,
+        picoWindows_ && picoWindows_->hasMouse()?ControllerType::Mouse:analogMouseType);
     for (unsigned player = 0; player < MaxGunPlayers; ++player) {
         const ControllerType kind = input_->controllerType(player);
         const bool connected = input_->isConnected(player);
@@ -3880,7 +3898,8 @@ void MainWindow::updateInputEnabled() {
         if (active == debugGraphicsDialog_ || active == debugAudioDialog_ ||
             active == debugMemoryDialog_ || active == cpuDebuggerDialog_ || active == traceDialog_ ||
             active == coverageDialog_ || active == debugWatchDialog_ || active == luaScriptsDialog_ ||
-            (scriptPanels_ && scriptPanels_->ownsWindow(active))) {
+            (scriptPanels_ && scriptPanels_->ownsWindow(active)) ||
+            (picoWindows_ && picoWindows_->ownsWindow(active))) {
             debugWindowActive = true;
             break;
         }
@@ -3893,7 +3912,8 @@ void MainWindow::updateInputEnabled() {
                          !loading_ && !moviePending_ && !videoExporting_ && !modalActive && !popupActive;
     view_->setLightgunInputEnabled(enabled);
     input_->setEnabled(enabled);
-    input_->setBackgroundGamepadActive(input_->backgroundGamepadEnabled() &&
+    input_->setBackgroundGamepadActive((input_->backgroundGamepadEnabled() ||
+        (picoWindows_ && picoWindows_->ownsWindow(QApplication::activeWindow()))) &&
         session_.hasGame() && !loading_ && !moviePending_ && !videoExporting_ &&
         !modalActive && !popupActive && !enabled);
     input_->poll();

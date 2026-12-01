@@ -153,13 +153,14 @@ def main() -> None:
     copy(core, stage / "cores/genesis_plus_gx_libretro.so")
     copy(build / "core/genesis_plus_gx_libretro_linkpeer.so", stage / "cores/genesis_plus_gx_libretro_linkpeer.so")
     shutil.copytree(root / "languages", stage / "languages")
+    shutil.copytree(root / "pico-zones", stage / "pico-zones")
     shutil.copytree(root / "assets/shaders/examples", stage / "shaders")
     # Ordinary, editable files; ownership is recorded in kega-package.json.
     shutil.copytree(root / "assets/scripts/examples", stage / "scripts")
     shutil.copytree(root / "assets/scripts/games", stage / "scripts/games")
     docs = stage / "docs"
     docs.mkdir()
-    for name in ("lua-api.md", "lua-api.ru.md", "lua-examples.md", "lua-examples.ru.md"):
+    for name in ("lua-api.md", "lua-api.ru.md", "lua-examples.md", "lua-examples.ru.md", "sega-pico.md", "sega-pico.ru.md", "pico-zones.md", "pico-zones.ru.md"):
         shutil.copy2(root / "docs" / name, docs / name)
     qt_ru = Path("/usr/share/qt6/translations/qtbase_ru.qm")
     if qt_ru.is_file():
@@ -231,6 +232,8 @@ Windows и Linux x86_64 используют общий контракт сет�
     copy_core32x_notices(root, notice)
     copy_megald_notices(root, notice)
     copy_lua_notices(root, notice)
+    shutil.copy2(root / "src/pico/COPYING.picodrive", notice / "PicoDrive-LICENSE.txt")
+    shutil.copy2(root / "src/pico/ORIGIN.md", notice / "Pico-PROVENANCE.md")
     shutil.copy2(root / "third_party/MMPX-PROVENANCE.md", notice / "MMPX-PROVENANCE.md")
     for name in ("LICENSE", "PROVENANCE.md"):
         copy(root / "src/paprium" / name, notice / "paprium" / name)

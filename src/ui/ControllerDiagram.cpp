@@ -122,13 +122,22 @@ void ControllerDiagram::updateIllustration() {
         break;
     case ConsoleProfile::MasterSystem: path = QStringLiteral(":/controllers/sms.png"); break;
     case ConsoleProfile::GameGear: path = QStringLiteral(":/controllers/gg.png"); break;
+    case ConsoleProfile::Pico: path = QStringLiteral("pico-generated"); break;
     case ConsoleProfile::SG1000: path = QStringLiteral(":/controllers/sg1000.png"); break;
     }
     // Retain only the selected illustration. Painting and pressed-mask updates
     // never load a resource or allocate a resized copy of the bitmap.
     if (illustrationPath_ != path) {
         illustrationPath_ = path;
-        illustration_.load(path);
+        if (profile_ == ConsoleProfile::Pico && controllerType_ == ControllerType::Pad) {
+            illustration_ = QPixmap(ImageWidth,ImageHeight); illustration_.fill(Qt::transparent);
+            QPainter p(&illustration_);p.setRenderHint(QPainter::Antialiasing);
+            p.setPen(QPen(QColor(35,90,120),12));p.setBrush(QColor(55,150,185));p.drawRoundedRect(QRectF(100,140,1300,700),65,65);
+            p.setBrush(QColor(242,232,191));p.drawRoundedRect(QRectF(620,220,640,520),15,15);p.drawLine(QPointF(940,220),QPointF(940,740));
+            p.setBrush(QColor(45,55,65));p.drawRoundedRect(QRectF(270,300,120,320),12,12);p.drawRoundedRect(QRectF(170,400,320,120),12,12);
+            p.setBrush(QColor(220,55,55));p.drawEllipse(QPointF(330,720),65,65);
+            p.setPen(QPen(QColor(225,170,30),48,Qt::SolidLine,Qt::RoundCap));p.drawLine(QPointF(1250,780),QPointF(1420,500));
+        } else illustration_.load(path);
     }
     rebuildTargets();
     update();
@@ -278,6 +287,8 @@ void ControllerDiagram::rebuildTargets() {
         addCircle(0, QPointF(1265, 525), 51);
         addCircle(8, QPointF(1399, 460), 51);
         break;
+    case ConsoleProfile::Pico:
+        addDpad(QPointF(330,460),160);addCircle(0,QPointF(330,720),65);addEllipse(8,QPointF(1340,640),90,160);break;
     case ConsoleProfile::SG1000: {
         const QPointF center(394, 523);
         addArea(Up, diskSector(center, 90));

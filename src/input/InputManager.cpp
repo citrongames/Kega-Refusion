@@ -57,7 +57,7 @@ TargetRange gameTargetRange(ConsoleProfile profile, bool sixButton = true,
     }
     if (profile == ConsoleProfile::MegaDrive)
         return sixButton ? TargetRange{mdTargets, 12} : TargetRange{md3Targets, 8};
-    if (profile == ConsoleProfile::SG1000) return {sgTargets, 6};
+    if (profile == ConsoleProfile::SG1000 || profile == ConsoleProfile::Pico) return {sgTargets, 6};
     return {smsTargets, 7};
 }
 
@@ -77,6 +77,7 @@ QString profileId(ConsoleProfile profile) {
     case ConsoleProfile::MasterSystem: return QStringLiteral("sms");
     case ConsoleProfile::GameGear: return QStringLiteral("gg");
     case ConsoleProfile::SG1000: return QStringLiteral("sg");
+    case ConsoleProfile::Pico: return QStringLiteral("pico");
     }
     return QStringLiteral("md");
 }
@@ -257,10 +258,10 @@ struct InputManager::Impl {
     };
     InputManager* owner;
     QString settingsPath;
-    std::array<std::array<PlayerMapping, playerCount>, 4> mappings;
+    std::array<std::array<PlayerMapping, playerCount>, 5> mappings;
     std::array<PlayerMapping, playerCount> movieMappings;
-    std::array<ControllerAdapter, 4> adapters{};
-    std::array<std::array<bool, playerCount>, 4> adapterConnections{};
+    std::array<ControllerAdapter, 5> adapters{};
+    std::array<std::array<bool, playerCount>, 5> adapterConnections{};
     ControllerAdapter movieAdapter = ControllerAdapter::None;
     bool jcartActive = false;
     bool movieJCart = false;
@@ -337,11 +338,11 @@ struct InputManager::Impl {
 
     explicit Impl(InputManager* parent, QString path) : owner(parent), settingsPath(std::move(path)) {
         commandBlocked.fill(true);
-        for (int p = 0; p < 4; ++p)
+        for (int p = 0; p < 5; ++p)
             for (int player = 0; player < playerCount; ++player)
                 mappings[p][player] = InputManager::defaultMapping(ConsoleProfile(p), player);
         QSettings settings(settingsPath, QSettings::IniFormat);
-        for (int p = 0; p < 4; ++p) {
+        for (int p = 0; p < 5; ++p) {
             const auto profile = ConsoleProfile(p);
             adapters[p] = allowedAdapter(profile, ControllerAdapter(settings.value(
                 adapterSetting(profile), 0).toInt()));
@@ -350,7 +351,7 @@ struct InputManager::Impl {
         mouseCaptureEnabled = settings.value(QStringLiteral("input/mouseCapture"), true).toBool();
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,
                     backgroundGamepadEnabled ? "1" : "0");
-        for (int p = 0; p < 4; ++p) for (int player = 0; player < playerCount; ++player) {
+        for (int p = 0; p < 5; ++p) for (int player = 0; player < playerCount; ++player) {
             auto& m = mappings[p][player];
             const QString prefix = settingsPrefix(ConsoleProfile(p), player);
             m.deviceKey = settings.value(prefix + "device", m.deviceKey).toString();
@@ -448,7 +449,7 @@ struct InputManager::Impl {
             mdPortA.controllerType = ControllerType::Pad;
             mdPortA.connected = false; // A gun migration must not create an implicit port-A pad.
         }
-        for (int p = 0; p < 4; ++p)
+        for (int p = 0; p < 5; ++p)
             for (int player = 0; player < playerCount; ++player) {
                 auto& slot = mappings[p][player];
                 slot.controllerType = slotControllerType(ConsoleProfile(p), player, slot.controllerType);
@@ -1119,6 +1120,7 @@ QString InputManager::profileName(ConsoleProfile profile) {
     case ConsoleProfile::MasterSystem: return QStringLiteral("Master System");
     case ConsoleProfile::GameGear: return QStringLiteral("Game Gear");
     case ConsoleProfile::SG1000: return QStringLiteral("SG-1000");
+    case ConsoleProfile::Pico: return QStringLiteral("Sega Pico");
     }
     return {};
 }
@@ -1127,6 +1129,9 @@ QVector<int> InputManager::gameTargets(ConsoleProfile profile, bool sixButton, C
     return QVector<int>(targets.begin(), targets.end());
 }
 QString InputManager::targetName(ConsoleProfile profile, int target, ControllerType type) {
+    if(profile==ConsoleProfile::Pico && target==0)return Localization::text(QStringLiteral("Красная кнопка"));
+    if(profile==ConsoleProfile::Pico && target==8)return Localization::text(QStringLiteral("Нажатие пера"));
+
     if (type == ControllerType::Paddle && target == 0)
         return Localization::text(QStringLiteral("Кнопка"));
     if (isLightgun(validControllerType(profile, type))) {

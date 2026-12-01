@@ -158,7 +158,7 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     for (ConsoleProfile profile : {ConsoleProfile::MegaDrive,
                                    ConsoleProfile::MasterSystem,
                                    ConsoleProfile::GameGear,
-                                   ConsoleProfile::SG1000}) {
+                                   ConsoleProfile::SG1000, ConsoleProfile::Pico}) {
         profileBox_->addItem(InputManager::profileName(profile),
                              static_cast<int>(profile));
     }
@@ -673,7 +673,7 @@ void ControlsPage::refreshPlayerChoices() {
         const bool pair = selectedProfile() == ConsoleProfile::MegaDrive &&
             parent.connected && parent.controllerType == ControllerType::Justifier && secondary.connected;
         playerBox_->addItem(Localization::text(QStringLiteral("Порт 1")), 0);
-        if (selectedProfile() != ConsoleProfile::GameGear)
+        if (selectedProfile() != ConsoleProfile::GameGear && selectedProfile() != ConsoleProfile::Pico)
             playerBox_->addItem(Localization::text(QStringLiteral("Порт 2")), 1);
         if (pair) playerBox_->addItem(Localization::text(QStringLiteral("Второй пистолет")), 2);
     }
@@ -1053,7 +1053,7 @@ void ControlsPage::selectFailure(int profile, int player, bool commandTab) {
 void ControlsPage::clearGameKeyConflicts(int key, int profileFilter,
                                          int exceptPlayer, int exceptTarget) {
     if (!key) return;
-    for (int profile = 0; profile < 4; ++profile) {
+    for (int profile = 0; profile < 5; ++profile) {
         if (profileFilter >= 0 && profile != profileFilter) continue;
         for (int player = 0; player < int(MaxControllerPlayers); ++player) {
             const int mappingKey = profile * int(MaxControllerPlayers) + player;
@@ -1379,7 +1379,7 @@ bool ControlsPage::validateDrafts() {
                 return false;
             }
             commandKeys.insert(key);
-            for (int profile = 0; profile < 4; ++profile) {
+            for (int profile = 0; profile < 5; ++profile) {
                 for (int player = 0; player < int(MaxControllerPlayers); ++player) {
                     const int mappingKey = profile * int(MaxControllerPlayers) + player;
                     const PlayerMapping mapping = drafts_.contains(mappingKey)
@@ -1393,7 +1393,7 @@ bool ControlsPage::validateDrafts() {
             }
         }
     }
-    for (int profile = 0; profile < 4; ++profile) {
+    for (int profile = 0; profile < 5; ++profile) {
         bool touched = dirtyAdapters_.contains(profile);
         for (int player = 0; player < int(MaxControllerPlayers); ++player)
             touched |= dirty_.contains(profile * int(MaxControllerPlayers) + player);

@@ -1,3 +1,4 @@
+#include "i18n/Localization.h"
 #include "NetRollbackSession.h"
 #include "NetplayTimeline.h"
 #include "NetDelayPolicy.h"
@@ -20,20 +21,26 @@
 
 namespace {
 constexpr int InputSize = 7;
+constexpr int MaxInputSize = InputSize+KR_PICO_INPUT_BYTES;
 constexpr qsizetype StateLimit = 64 * 1024 * 1024;
 constexpr qsizetype PacketLimit = 2 * 1024 * 1024;
-std::array<char,InputSize> encodeInput(const MovieInput& input,unsigned source) {
-    std::array<char,InputSize> bytes{};
+std::array<char,MaxInputSize> encodeInput(const MovieInput& input,unsigned source) {
+    std::array<char,MaxInputSize> bytes{};
     qToBigEndian(input.buttons[source], bytes.data());
     qToBigEndian(quint32(input.aim[source]), bytes.data() + 2);
     bytes[6] = char((input.aim[source] >> 32) & 1);
+    if(input.pico[0])std::memcpy(bytes.data()+InputSize,input.pico.data(),KR_PICO_INPUT_BYTES);
     return bytes;
 }
-MovieInput decodeInput(const char* data) {
+MovieInput decodeInput(const char* data,int size) {
     MovieInput input;
     input.aim.fill(quint64(1) << 32);
     input.buttons[0] = qFromBigEndian<quint16>(data);
     input.aim[0] = qFromBigEndian<quint32>(data + 2) | (quint64(quint8(data[6]) & 1) << 32);
+    if(size==MaxInputSize) {
+        std::memcpy(input.pico.data(),data+InputSize,KR_PICO_INPUT_BYTES);
+        if(!kr_pico_input_valid(input.pico.data()))throw std::runtime_error("Invalid Pico network input");
+    }
     return input;
 }
 }
@@ -46,6 +53,7 @@ struct NetRollbackSession::Impl {
     LibretroHost* host = nullptr;
     GGPOSession* session = nullptr;
     GGPOPlayerHandle localHandle = -1;
+    int inputSize=InputSize;
     int localRole=0;
     unsigned localInputSource=0,relativeRolesMask=0;
     bool localInputIsRelative=false,lastLocalInputConsumed=false;
@@ -86,7 +94,7 @@ struct NetRollbackSession::Impl {
     quint64 qualityFrame=0;
     int rollbackFrames=0,rollbackEvents=0,maxRollbackFrames=0,rollbackGroupFrames=0;
     bool realtime=false,havePreviousInput=false;
-    std::array<char,InputSize> previousInput{};
+    std::array<char,MaxInputSize> previousInput{};
     NetDelayPolicy delay;
     QString failure;
     static thread_local Impl* current;
@@ -155,12 +163,12 @@ struct NetRollbackSession::Impl {
         }
     }
     MovieInput synchronize() {
-        std::array<char, GGPO_MAX_PLAYERS*InputSize> values{};int disconnected=0;
-        const auto result=ggpo_synchronize_input(session,values.data(),int(players.size())*InputSize,&disconnected);
+        std::array<char, GGPO_MAX_PLAYERS*MaxInputSize> values{};int disconnected=0;
+        const auto result=ggpo_synchronize_input(session,values.data(),int(players.size())*inputSize,&disconnected);
         if(result!=GGPO_OK) throw std::runtime_error("GGPO input synchronization failed during rollback");
         if(disconnected) throw std::runtime_error("GGPO participant disconnected");
         for(int i=0;i<players.size();++i)
-            contributions[i]={players[i].role,decodeInput(values.data()+i*InputSize)};
+            contributions[i]={players[i].role,decodeInput(values.data()+i*inputSize,inputSize)};
         return NetplayTimeline::merge(contributions,relativeRolesMask);
     }
     static bool advance(int) {
@@ -264,11 +272,11 @@ bool NetRollbackSession::takeConfirmedHistory(RewindFrame& output) {
 bool NetRollbackSession::active() const {return d->session!=nullptr;}
 quint64 NetRollbackSession::position() const {return d->frame;}
 bool NetRollbackSession::start(LibretroHost& host,quint64 epoch,const QJsonArray& roster,quint64 localId,Send send,QString& error) {
-    stop();error.clear();d->qualityClock.start();d->host=&host;d->epoch=epoch;d->localId=localId;d->send=std::move(send);
+    stop();error.clear();d->qualityClock.start();d->host=&host;d->inputSize=host.isPico()?MaxInputSize:InputSize;d->epoch=epoch;d->localId=localId;d->send=std::move(send);
     if(!epoch || roster.isEmpty() || roster.size()>32) {error=QStringLiteral("Invalid GGPO roster");return false;}
     const auto configuration=host.movieConfiguration();
     const int playerCount=configuration.value("linkCable").toBool()?2:configuration.value("playerCount").toInt(2);
-    if(playerCount<2 || playerCount>int(MaxControllerPlayers)) {error=QStringLiteral("Invalid GGPO controller topology");return false;}
+    if(playerCount<1 || playerCount>int(MaxControllerPlayers)) {error=QStringLiteral("Invalid GGPO controller topology");return false;}
     bool localPresent=false,hostPresent=false;
     for(int i=0;i<roster.size();++i) {
         const auto entry=roster[i].toObject();bool ok=false;const auto id=entry.value("id").toString().toULongLong(&ok);
@@ -279,7 +287,10 @@ bool NetRollbackSession::start(LibretroHost& host,quint64 epoch,const QJsonArray
         if(role || id==0) d->players.append(peer);
         localPresent|=id==localId;hostPresent|=id==0;
     }
-    if(!localPresent || !hostPresent || d->players.isEmpty() || d->players.size()>GGPO_MAX_PLAYERS) {
+    if(host.isPico() && d->players.size()*d->inputSize>224) {
+        error=Localization::text(QStringLiteral("Для Pico доступно до пяти активных участников; остальные могут быть зрителями."));return false;
+    }
+    if(!localPresent || !hostPresent || d->players.isEmpty() || d->players.size()>GGPO_MAX_PLAYERS || d->players.size()*d->inputSize>224) {
         error=QStringLiteral("Unsupported GGPO roster");return false;
     }
     d->contributions.resize(d->players.size());
@@ -296,8 +307,8 @@ bool NetRollbackSession::start(LibretroHost& host,quint64 epoch,const QJsonArray
         GGPOErrorCode result;
         if(spectator) {
             QByteArray address;for(const auto& peer:d->peers) if(peer.id==0)address=QHostAddress(peer.address).toString().toLatin1();
-            result=ggpo_start_spectating(&d->session,&cb,"KegaRefusion",int(d->players.size()),InputSize,0,address.data(),1,verification.constData(),int(verification.size()));
-        } else result=ggpo_start_session(&d->session,&cb,"KegaRefusion",int(d->players.size()),InputSize,0,verification.constData(),int(verification.size()));
+            result=ggpo_start_spectating(&d->session,&cb,"KegaRefusion",int(d->players.size()),d->inputSize,0,address.data(),1,verification.constData(),int(verification.size()));
+        } else result=ggpo_start_session(&d->session,&cb,"KegaRefusion",int(d->players.size()),d->inputSize,0,verification.constData(),int(verification.size()));
         kega_ggpo_set_transport(nullptr);
         if(!d->check(result,error)){stop();return false;}
         if(!spectator) {
@@ -361,7 +372,7 @@ NetRollbackSession::Result NetRollbackSession::beforeFrame(const MovieInput& loc
                 (d->localInputIsRelative && (local.aim[d->localInputSource]&0xffffffffu))))
                 nextDelay=previousDelay;
             if(nextDelay!=previousDelay && !d->check(ggpo_set_frame_delay(d->session,d->localHandle,nextDelay),error))return Failed;
-            const auto result=ggpo_add_local_input(d->session,d->localHandle,bytes.data(),bytes.size());
+            const auto result=ggpo_add_local_input(d->session,d->localHandle,bytes.data(),d->inputSize);
             if(result==GGPO_ERRORCODE_PREDICTION_THRESHOLD || result==GGPO_ERRORCODE_NOT_SYNCHRONIZED) {
                 // No input entered GGPO. Restore the delay, so a later retry
                 // cannot discard a newly pressed button after the wait.
@@ -374,12 +385,12 @@ NetRollbackSession::Result NetRollbackSession::beforeFrame(const MovieInput& loc
             d->previousInput=bytes;d->havePreviousInput=true;
             d->localQueued=true;
         }
-        std::array<char,GGPO_MAX_PLAYERS*InputSize> values{};int disconnected=0;
-        const auto result=ggpo_synchronize_input(d->session,values.data(),int(d->players.size())*InputSize,&disconnected);
+        std::array<char,GGPO_MAX_PLAYERS*MaxInputSize> values{};int disconnected=0;
+        const auto result=ggpo_synchronize_input(d->session,values.data(),int(d->players.size())*d->inputSize,&disconnected);
         if(result==GGPO_ERRORCODE_NOT_SYNCHRONIZED || result==GGPO_ERRORCODE_PREDICTION_THRESHOLD)return Wait;
         if(!d->check(result,error))return Failed;
         if(disconnected){error=QStringLiteral("GGPO participant disconnected");return Failed;}
-        for(int i=0;i<d->players.size();++i)d->contributions[i]={d->players[i].role,decodeInput(values.data()+i*InputSize)};
+        for(int i=0;i<d->players.size();++i)d->contributions[i]={d->players[i].role,decodeInput(values.data()+i*d->inputSize,d->inputSize)};
         merged=NetplayTimeline::merge(d->contributions,d->relativeRolesMask);
         d->executedControls=merged;return Run;
     }catch(const std::exception& e){error=QString::fromUtf8(e.what());d->failure=error;return Failed;}

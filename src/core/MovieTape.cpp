@@ -31,10 +31,10 @@ constexpr qsizetype InputBytes = 4 + MaxControllerPlayers*2 + MaxGunPlayers*8 + 
 static_assert(LegacyInputBytes == 35 && InputBytes == 45,
               "Changing the recording input layout requires a new format version");
 bool validVersion(quint32 version) {
-    return version == LegacyFormatVersion || version == FormatVersion;
+    return version == LegacyFormatVersion || version == FormatVersion || version == 3;
 }
 qsizetype inputBytes(quint32 version) {
-    return version == LegacyFormatVersion ? LegacyInputBytes : InputBytes;
+    return version == LegacyFormatVersion ? LegacyInputBytes : InputBytes + (version==3 ? KR_PICO_INPUT_BYTES : 0);
 }
 unsigned buttonCount(quint32 version) {
     return version == LegacyFormatVersion ? 3u : MaxControllerPlayers;
@@ -87,6 +87,7 @@ void addInput(QByteArray& bytes, quint32 count, const MovieInput& input, quint32
         add16(bytes, input.buttons[player]);
     for (quint64 aim : input.aim) add64(bytes, aim);
     bytes.append(char(input.commands));
+    if(version==3)bytes.append(reinterpret_cast<const char*>(input.pico.data()),input.pico.size());
 }
 MovieInput readInput(const char* bytes, quint32 version) {
     MovieInput input;
@@ -97,10 +98,12 @@ MovieInput readInput(const char* bytes, quint32 version) {
     for (unsigned player = 0; player < input.aim.size(); ++player)
         input.aim[player] = read64(bytes + aimOffset + qsizetype(player)*8);
     input.commands = quint8(bytes[aimOffset + qsizetype(input.aim.size())*8]);
+    if(version==3)std::memcpy(input.pico.data(),bytes+InputBytes,KR_PICO_INPUT_BYTES);
     return input;
 }
 bool inputValid(const MovieInput& input) {
     if (input.commands & ~MovieTape::SoftReset) return false;
+    if(!kr_pico_input_valid(input.pico.data()))return false;
     return std::all_of(input.aim.begin(), input.aim.end(), [](quint64 aim) {
         return (aim >> 33) == 0;
     });
@@ -171,7 +174,7 @@ void MovieTape::clear() {
     metadataBytes_.clear(); initialState_.clear(); invalidateResume();
     fingerprint_.clear(); id_.clear();
     std::deque<Run>().swap(runs_);
-    frameCount_ = 0;
+    frameCount_ = 0; hasPicoInput_ = false;
 }
 
 qsizetype MovieTape::bytesUsed() const {
@@ -288,7 +291,7 @@ bool MovieTape::load(const QString& path, QString& error) {
     resumeState_ = resume; resumeFrame_ = resumeFrame;
     fingerprint_ = fingerprint(metadataBytes_, initialState_);
     id_ = QByteArray(bytes.constData()+32, 16);
-    runs_.swap(runs); frameCount_ = frames;
+    runs_.swap(runs); frameCount_ = frames; hasPicoInput_ = version == 3;
     return true;
 }
 
@@ -298,12 +301,13 @@ bool MovieTape::save(const QString& path, QString& error, bool newFile) const {
         error = Localization::text(QStringLiteral("Для записи нужен путь файла .krm."));
         return false;
     }
+    const quint32 outputVersion = hasPicoInput_ ? 3 : FormatVersion;
     QByteArray bytes;
     bytes.reserve(MovieHeaderBytes + metadataBytes_.size() + initialState_.size() +
                   resumeState_.size() +
-                  qsizetype(runs_.size())*InputBytes + HashBytes);
+                  qsizetype(runs_.size())*inputBytes(outputVersion) + HashBytes);
     bytes.append(MovieMagic, 8);
-    add32(bytes, FormatVersion);
+    add32(bytes, outputVersion);
     add32(bytes, quint32(metadataBytes_.size()));
     add32(bytes, quint32(initialState_.size()));
     add32(bytes, quint32(runs_.size()));
@@ -314,7 +318,7 @@ bool MovieTape::save(const QString& path, QString& error, bool newFile) const {
     bytes.append(metadataBytes_);
     bytes.append(initialState_);
     bytes.append(resumeState_);
-    appendRuns(bytes, frameCount_, FormatVersion);
+    appendRuns(bytes, frameCount_, outputVersion);
     seal(bytes);
     if (newFile) return writeNewMovie(path,bytes,error);
     if (QFileInfo::exists(path)) {
@@ -354,11 +358,12 @@ bool MovieTape::append(const MovieInput& input, QString& error) {
         invalidateResume();
         return true;
     }
-    if (runs_.size() >= size_t(MaxRuns)) {
+    if (runs_.size() >= size_t(std::min(MaxRuns, MaxRunBytes / qsizetype(sizeof(Run)+16)))) {
         error = Localization::text(QStringLiteral("Достигнут предел памяти записи ввода."));
         return false;
     }
     runs_.push_back({input, frameCount_+1});
+    hasPicoInput_ |= input.pico[0] != 0;
     ++frameCount_;
     invalidateResume();
     return true;
@@ -415,7 +420,8 @@ QByteArray MovieTape::checkpoint(quint64 cursor, QString& error, qsizetype maxBy
             [](const Run& run, quint64 target) { return run.endFrame < target; });
         count = quint32(last-runs_.cbegin()+1);
     }
-    const qsizetype size = CheckpointHeaderBytes + qsizetype(count)*InputBytes + HashBytes;
+    const quint32 outputVersion = hasPicoInput_ ? 3 : FormatVersion;
+    const qsizetype size = CheckpointHeaderBytes + qsizetype(count)*inputBytes(outputVersion) + HashBytes;
     if (size > MaxCheckpointBytes || (maxBytes >= 0 && size > maxBytes)) {
         error = Localization::text(QStringLiteral("Превышен предел контрольной точки записи."));
         return {};
@@ -423,12 +429,12 @@ QByteArray MovieTape::checkpoint(quint64 cursor, QString& error, qsizetype maxBy
     QByteArray bytes;
     bytes.reserve(size);
     bytes.append(CheckpointMagic, 8);
-    add32(bytes, FormatVersion);
+    add32(bytes, outputVersion);
     add64(bytes, cursor);
     bytes.append(id_);
     bytes.append(fingerprint_);
     add32(bytes, count);
-    appendRuns(bytes, cursor, FormatVersion);
+    appendRuns(bytes, cursor, outputVersion);
     seal(bytes);
     return bytes;
 }
@@ -478,6 +484,7 @@ bool MovieTape::restoreCheckpoint(const QByteArray& bytes, quint64& cursor,
     if (restoreState && !restoreState()) return false;
     if (!readOnly) {
         runs_.swap(prefix);
+        hasPicoInput_ = version == 3;
         frameCount_ = savedCursor;
         invalidateResume();
     }

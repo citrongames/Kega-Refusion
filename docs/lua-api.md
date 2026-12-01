@@ -623,3 +623,27 @@ data, input recording with measurements, and tool windows.
 
 The `scripts/games` folder contains tools for specific cartridge revisions.
 Sonic 1 Lab · Contra: Hard Corps Combat Lab
+
+## Pico input
+
+`input.getPico()` / `input.setPico{...}` / `input.clear(1)`
+
+Available only with Pico loaded. Reading returns the current input snapshot;
+writing has the same network, recording and hardcore restrictions as `input.set`.
+Set only needed fields from `beforeframe`. Buttons/coordinates stay overridden
+until changed/cleared; `page`, `dx`, `dy`, `word` are one-frame events.
+
+- Booleans: `contact`, `proximity`, `tablet`, `red`, `microphone`, `keyboard`, `up`, `down`, `left`, `right`.
+- `x`, `y`: raw pen coordinates 0–1023; book default Y 760–1011, tablet Y 508–759.
+- `page`: hardware sensor page 0–7.
+- `accessory`: logical button mask 0–0x1fffff.
+- `dx`, `dy`: signed mouse movement −32768–32767; `mouseButtons`: bit mask 0–7.
+- `key`, `shift`: device scan codes 0–255. `word`: 0 none, 1–10 explicit voice result.
+
+```lua
+emu.on("beforeframe", function()
+    local pen = input.getPico()
+    -- Example: maintain pen hover over the book, without pressing it.
+    input.setPico{x=200, y=850, proximity=true, contact=false}
+end)
+```

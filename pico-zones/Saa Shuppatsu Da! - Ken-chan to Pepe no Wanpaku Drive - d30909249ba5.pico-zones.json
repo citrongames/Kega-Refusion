@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "title": "Saa Shuppatsu Da! - Ken-chan to Pepe no Wanpaku Drive",
+  "rom_sha256": [
+    "d30909249ba5c3af60ccf09231da065fff24acc3bc75d611edffdd726c8f6794"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "no-fixed-zones",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 4
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": [],
+      "bounds": [
+        237,
+        760,
+        413,
+        1011
+      ]
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": []
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    }
+  ]
+}

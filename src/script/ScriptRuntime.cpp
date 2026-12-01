@@ -133,9 +133,10 @@ constexpr Controller Controllers[] = {
     {"justifier", {nullptr, "trigger", "reload", "start"}, AxisX | AxisY | Offscreen},
     {"mouse", {"right", "left", nullptr, "middle", nullptr, nullptr, nullptr, nullptr, "wheelDown"},
                AxisX | AxisY},
-    {"paddle", {"button"}, AxisX}
+    {"paddle", {"button"}, AxisX},
+    {"pico", {"red", nullptr,nullptr,nullptr,"up","down","left","right","pen"}}
 };
-static_assert(std::size(Controllers) == size_t(InputDisplayDevice::Paddle) + 1);
+static_assert(std::size(Controllers) == size_t(InputDisplayDevice::Pico) + 1);
 
 struct InputOverride {
     InputDisplayDevice device = InputDisplayDevice::None;
@@ -430,6 +431,7 @@ struct ScriptRuntime::Script {
     };
     const UiCallback* uiCallback = nullptr;
     std::array<InputOverride, MaxControllerPlayers> overrides{};
+    std::array<uint8_t, KR_PICO_INPUT_BYTES> picoOverride{}, picoMask{};
     struct Save {
         lua_Integer handle = 0;
         std::shared_ptr<const QByteArray> snapshot;
@@ -903,12 +905,54 @@ struct ScriptRuntime::Script {
         return accepted(L);
     }
 
+    struct PicoField { const char* name; unsigned offset,width,bit; int minimum,maximum; };
+    static constexpr PicoField picoFields[]={
+        {"page",1,1,0,0,7},{"contact",2,0,1,0,1},{"proximity",2,0,2,0,1},
+        {"tablet",2,0,4,0,1},{"red",2,0,8,0,1},{"microphone",2,0,16,0,1},
+        {"up",3,0,1,0,1},{"down",3,0,2,0,1},{"left",3,0,4,0,1},{"right",3,0,8,0,1},
+        {"x",4,2,0,0,1023},{"y",6,2,0,0,1023},{"accessory",8,4,0,0,0x1fffff},
+        {"dx",12,2,0,-32768,32767},{"dy",14,2,0,-32768,32767},
+        {"mouseButtons",16,1,0,0,7},{"key",17,1,0,0,255},{"shift",18,1,0,0,255},
+        {"word",19,1,0,0,10},{"keyboard",20,0,1,0,1}
+    };
+    static int getPicoInput(lua_State* L) {
+        auto& script=self(L);script.charge(L);
+        if(!script.host->isPico())return unavailable(L,"Pico is not loaded");
+        if(!script.input)return unavailable(L,"No input snapshot at this boundary");
+        const auto& in=script.input->pico;lua_createtable(L,0,int(std::size(picoFields)));
+        for(const auto& f:picoFields) {
+            if(!f.width)booleanField(L,f.name,(in[f.offset]&f.bit)!=0);
+            else {unsigned value=0;for(unsigned i=0;i<f.width;++i)value|=unsigned(in[f.offset+i])<<(8*i);
+                if(f.offset==1 && value==255)value=script.host->picoPage();
+                integerField(L,f.name,f.minimum<0?qint16(value):int(value));}
+        }
+        return 1;
+    }
+    static int setPicoInput(lua_State* L) {
+        auto& script=self(L);script.charge(L);luaL_checktype(L,1,LUA_TTABLE);
+        if(!script.host->isPico())return unavailable(L,"Pico is not loaded");
+        if(!script.maySetInput())return unavailable(L,"Input override unavailable here");
+        auto data=script.picoOverride,mask=script.picoMask;
+        lua_pushnil(L);
+        while(lua_next(L,1)) {
+            script.charge(L);if(lua_type(L,-2)!=LUA_TSTRING)return luaL_argerror(L,1,"expected named Pico fields");
+            auto name=checkedString(L,-2,16);
+            auto f=std::find_if(std::begin(picoFields),std::end(picoFields),[name](const PicoField& f){return name==f.name;});
+            if(f==std::end(picoFields))return luaL_argerror(L,1,"unknown Pico field");
+            if(!f->width){bool on=flag(L,-1);mask[f->offset]|=f->bit;data[f->offset]=(data[f->offset]&~f->bit)|(on?f->bit:0);}
+            else {auto value=luaL_checkinteger(L,-1);if(value<f->minimum||value>f->maximum)return luaL_argerror(L,1,"Pico input out of range");
+                for(unsigned i=0;i<f->width;++i){mask[f->offset+i]=255;data[f->offset+i]=uint8_t(quint32(value)>>(i*8));}}
+            lua_pop(L,1);
+        }
+        script.picoOverride=data;script.picoMask=mask;return accepted(L);
+    }
+
     static int clearInput(lua_State* L) {
         auto& script = self(L);
         script.charge(L);
         if (!script.maySetInput()) return unavailable(L, "Input override unavailable here");
-        if (lua_isnoneornil(L, 1)) script.overrides.fill({});
-        else script.overrides[playerNumber(L, 1)] = {};
+        if (lua_isnoneornil(L, 1)) {script.overrides.fill({});script.picoMask.fill(0); }
+        else {auto player=playerNumber(L,1);if(player>=script.overrides.size())return luaL_argerror(L,1,"invalid player");script.overrides[player]={};if(!player)script.picoMask.fill(0);}
         return accepted(L);
     }
 
@@ -2119,6 +2163,7 @@ struct ScriptRuntime::Script {
         lua_setglobal(L, "movie");
         const luaL_Reg input[] = {
             {"devices", devices}, {"get", getInput}, {"set", setInput}, {"clear", clearInput},
+            {"getPico",getPicoInput},{"setPico",setPicoInput},
             {nullptr, nullptr}
         };
         luaL_newlib(L, input);
@@ -2358,7 +2403,7 @@ void ScriptRuntime::setHostServices(ScriptHostServices services) {
 void ScriptRuntime::setHostPolicy(bool inputAllowed, bool controlAllowed, bool saveAllowed,
                                   bool mutationAllowed, bool accessAllowed) {
     if (services_.inputAllowed && !inputAllowed && hasScripts()) {
-        for (const auto& script : state_->scripts) script->overrides.fill({});
+        for (const auto& script : state_->scripts) {script->overrides.fill({});script->picoMask.fill(0);}
     }
     services_.inputAllowed = inputAllowed;
     services_.controlAllowed = controlAllowed;
@@ -2440,7 +2485,7 @@ void ScriptRuntime::invalidateTimeline(bool discardSaves, quint64 preserveRun) {
     if (!hasScripts()) return;
     auto& scripts = state_->scripts;
     scripts.erase(std::remove_if(scripts.begin(), scripts.end(), [&](const auto& script) {
-        script->overrides.fill({});
+        script->overrides.fill({});script->picoMask.fill(0);
         if (!script->topLevel || script->run == preserveRun) return false;
         script->report(ScriptStatus::Stopped, QStringLiteral("Frame advance interrupted by a timeline change"));
         return true;
@@ -2552,8 +2597,21 @@ void ScriptRuntime::beforeFrame(const LibretroHost& host, quint64, quint64 frame
     for (const auto& script : scripts) {
         for (unsigned player = 0; player < script->overrides.size(); ++player) {
             const auto& patch = script->overrides[player];
-            if (patch.active() && patch.device == hardware.controllers(host).players[player].device)
+            if (patch.active() && patch.device == hardware.controllers(host).players[player].device) {
                 patch.apply(input, player);
+                if(host.isPico() && player==0) {
+                    unsigned directions=(patch.mask>>4)&15;
+                    input.pico[3]=(input.pico[3]&~directions)|((patch.buttons>>4)&directions);
+                    if(patch.mask&1)input.pico[2]=(input.pico[2]&~8)|((patch.buttons&1)?8:0);
+                    if(patch.mask&256)input.pico[2]=(input.pico[2]&~1)|((patch.buttons&256)?1:0);
+                }
+            }
+        }
+        if(host.isPico()) {
+            for(unsigned i=1;i<KR_PICO_INPUT_BYTES;++i)
+                input.pico[i]=(input.pico[i]&~script->picoMask[i])|(script->picoOverride[i]&script->picoMask[i]);
+            // Page turns, relative motion and recognized words are events, never held inputs.
+            for(unsigned i:{1u,12u,13u,14u,15u,19u})script->picoMask[i]=0;
         }
     }
 }

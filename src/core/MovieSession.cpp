@@ -45,6 +45,7 @@ void restoreLegacyClock(LibretroHost& host, const MovieTape& tape, quint64 curso
 }
 void applyInput(LibretroHost& host, const MovieInput& input) {
     if (input.commands & MovieTape::SoftReset) host.reset();
+    host.setPicoInput(input.pico);
     for (unsigned p = 0; p < input.buttons.size(); ++p)
         host.setButtons(p, input.buttons[p]);
     for (unsigned p = 0; p < input.aim.size(); ++p) {

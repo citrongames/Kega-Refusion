@@ -121,13 +121,14 @@ def main() -> None:
     # Plugin search paths are configured by the executable before QApplication starts.
 
     shutil.copytree(root / "languages", stage / "languages")
+    shutil.copytree(root / "pico-zones", stage / "pico-zones")
     shutil.copytree(root / "assets/shaders/examples", stage / "shaders")
     # Ordinary, editable files; ownership is recorded in kega-package.json.
     shutil.copytree(root / "assets/scripts/examples", stage / "scripts")
     shutil.copytree(root / "assets/scripts/games", stage / "scripts/games")
     docs = stage / "docs"
     docs.mkdir()
-    for name in ("lua-api.md", "lua-api.ru.md", "lua-examples.md", "lua-examples.ru.md"):
+    for name in ("lua-api.md", "lua-api.ru.md", "lua-examples.md", "lua-examples.ru.md", "sega-pico.md", "sega-pico.ru.md", "pico-zones.md", "pico-zones.ru.md"):
         shutil.copy2(root / "docs" / name, docs / name)
     qtbase_ru = qt_root / "translations/qtbase_ru.qm"
     if not qtbase_ru.is_file():
@@ -143,6 +144,8 @@ def main() -> None:
     copy_core32x_notices(root, notices)
     copy_megald_notices(root, notices)
     copy_lua_notices(root, notices)
+    shutil.copy2(root / "src/pico/COPYING.picodrive", notices / "PicoDrive-LICENSE.txt")
+    shutil.copy2(root / "src/pico/ORIGIN.md", notices / "Pico-PROVENANCE.md")
     shutil.copy2(root / "third_party/MMPX-PROVENANCE.md", notices / "MMPX-PROVENANCE.md")
     shutil.copy2(root / "third_party/libco/LICENSE.txt", notices / "libco-LICENSE.txt")
     shutil.copy2(root / "third_party/libco/README.txt", notices / "libco-PROVENANCE.txt")

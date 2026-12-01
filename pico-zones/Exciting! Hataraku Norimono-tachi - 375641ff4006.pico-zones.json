@@ -1,0 +1,47 @@
+{
+  "version": 1,
+  "title": "Exciting! Hataraku Norimono-tachi",
+  "rom_sha256": [
+    "375641ff40066d567febe039ae03c8c4f24d23b8acf90d520e3ff56c17ed56ff"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "no-fixed-zones",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 4
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": [],
+      "bounds": [
+        237,
+        760,
+        413,
+        1011
+      ]
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": []
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    }
+  ]
+}

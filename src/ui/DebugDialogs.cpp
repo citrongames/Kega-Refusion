@@ -236,7 +236,7 @@ DebugAudioDialog::DebugAudioDialog(QWidget* parent)
     scroll->setWidget(content);
     layout->addWidget(scroll);
 
-    std::array<QString, 38> names;
+    std::array<QString, 39> names;
     for (unsigned i = 0; i < 3; ++i)
         names[i] = Localization::text(QStringLiteral("Тон %1")).arg(i + 1);
     names[3] = Localization::text(QStringLiteral("Шум"));
@@ -254,13 +254,14 @@ DebugAudioDialog::DebugAudioDialog(QWidget* parent)
     names[33] = names[35] = Localization::text(QStringLiteral("Правый"));
     names[36] = QStringLiteral("DAC");
     names[37] = QStringLiteral("Paprium");
+    names[38] = QStringLiteral("ADPCM");
 
-    const std::array<QString, 8> groupNames{
+    const std::array<QString, 9> groupNames{
         QStringLiteral("PSG"), QStringLiteral("YM2612"), QStringLiteral("YM2413"),
         QStringLiteral("Sega CD PCM"), QStringLiteral("CDDA"),
-        QStringLiteral("32X PWM"), QStringLiteral("DAC"), QStringLiteral("Paprium")
+        QStringLiteral("32X PWM"), QStringLiteral("DAC"), QStringLiteral("Paprium"), QStringLiteral("Pico ADPCM")
     };
-    const std::array<unsigned, 9> bounds{0, 4, 10, 24, 32, 34, 36, 37, 38};
+    const std::array<unsigned, 10> bounds{0, 4, 10, 24, 32, 34, 36, 37, 38, 39};
     for (unsigned groupIndex = 0; groupIndex < groups_.size(); ++groupIndex) {
         auto* group = new QGroupBox(groupNames[groupIndex], content);
         group->setVisible(false);
@@ -340,7 +341,7 @@ DebugAudioDialog::DebugAudioDialog(QWidget* parent)
 }
 
 void DebugAudioDialog::setControls(quint64 available, quint64 disabled, bool ready,
-                                   const std::array<unsigned, 38>& gains) {
+                                   const std::array<unsigned, 39>& gains) {
     available_ = available;
     disabled_ = disabled & available;
     gains_ = gains;
@@ -356,7 +357,7 @@ void DebugAudioDialog::setControls(quint64 available, quint64 disabled, bool rea
         sliders_[channel]->setValue(int(gains[channel]));
         percents_[channel]->setValue(int(gains[channel]));
     }
-    const std::array<unsigned, 9> bounds{0, 4, 10, 24, 32, 34, 36, 37, 38};
+    const std::array<unsigned, 10> bounds{0, 4, 10, 24, 32, 34, 36, 37, 38, 39};
     for (unsigned group = 0; group < groups_.size(); ++group) {
         bool hasChannel = false;
         for (unsigned channel = bounds[group]; channel < bounds[group + 1]; ++channel)

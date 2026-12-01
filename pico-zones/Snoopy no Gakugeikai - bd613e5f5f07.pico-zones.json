@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "title": "Snoopy no Gakugeikai",
+  "rom_sha256": [
+    "bd613e5f5f074729a288376e2a409fe1a24cfa44486410e6b4db40da7aac43a7"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": []
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": []
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    },
+    {
+      "page": 5,
+      "rectangles": [
+        {
+          "id": 104,
+          "bounds": [
+            231,
+            911,
+            247,
+            943
+          ]
+        },
+        {
+          "id": 1,
+          "bounds": [
+            232,
+            769,
+            259,
+            789
+          ]
+        },
+        {
+          "id": 114,
+          "bounds": [
+            245,
+            941,
+            265,
+            961
+          ]
+        },
+        {
+          "id": 106,
+          "bounds": [
+            253,
+            901,
+            273,
+            921
+          ]
+        },
+        {
+          "id": 116,
+          "bounds": [
+            277,
+            941,
+            297,
+            961
+          ]
+        },
+        {
+          "id": 108,
+          "bounds": [
+            285,
+            901,
+            305,
+            921
+          ]
+        },
+        {
+          "id": 118,
+          "bounds": [
+            309,
+            941,
+            329,
+            961
+          ]
+        },
+        {
+          "id": 110,
+          "bounds": [
+            317,
+            901,
+            337,
+            921
+          ]
+        },
+        {
+          "id": 7,
+          "bounds": [
+            328,
+            808,
+            353,
+            836
+          ]
+        },
+        {
+          "id": 120,
+          "bounds": [
+            341,
+            941,
+            361,
+            961
+          ]
+        },
+        {
+          "id": 112,
+          "bounds": [
+            349,
+            901,
+            369,
+            921
+          ]
+        }
+      ]
+    }
+  ]
+}

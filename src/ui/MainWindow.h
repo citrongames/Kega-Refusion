@@ -40,6 +40,7 @@ class DebugMemoryDialog;
 class DebugWatchDialog;
 class LuaScriptsDialog;
 class ScriptPanelManager;
+class PicoWindows;
 struct DebugProjectOperation;
 class CheatSearchDialog;
 class DebugAudioDialog;
@@ -80,6 +81,8 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    PicoWindows* picoWindows_ = nullptr;
+    QMenu* picoMenu_ = nullptr;
     void buildMenus();
     void showUpdateDialog(bool activate = true);
     void refreshUpdateDialog();
@@ -170,7 +173,7 @@ private:
     EmulationSession& session_;
     QSettings settings_;
     int settingsPage_ = 0;
-    std::array<ControlsPage::ViewState, 4> controlsViewStates_{};
+    std::array<ControlsPage::ViewState, 5> controlsViewStates_{};
     QString dataPath_;
     GameView* view_ = nullptr;
     AudioOutput* audio_ = nullptr;
@@ -323,7 +326,7 @@ private:
     quint32 debugVideoDisabled_ = 0;
     quint64 debugAudioAvailable_ = 0;
     quint64 debugAudioDisabled_ = 0;
-    std::array<unsigned, 38> debugAudioGains_{};
+    std::array<unsigned, 39> debugAudioGains_{};
     QColor debugBackdropColor_{255, 0, 255};
     int region_ = 0, blarggFilter_ = 0;
     unsigned occupiedSlots_ = 0;

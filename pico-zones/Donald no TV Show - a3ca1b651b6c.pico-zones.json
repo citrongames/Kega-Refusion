@@ -1,0 +1,145 @@
+{
+  "version": 1,
+  "title": "Donald no TV Show",
+  "rom_sha256": [
+    "a3ca1b651b6c90b9fb18c8a282ed44a70aa00a8ed320625b1fcc8a92579c9e64"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": []
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": [
+        {
+          "id": 264496,
+          "bounds": [
+            58,
+            760,
+            78,
+            984
+          ]
+        },
+        {
+          "id": 264504,
+          "bounds": [
+            68,
+            760,
+            197,
+            779
+          ]
+        },
+        {
+          "id": 264528,
+          "bounds": [
+            68,
+            778,
+            197,
+            914
+          ]
+        },
+        {
+          "id": 264544,
+          "bounds": [
+            68,
+            913,
+            139,
+            984
+          ]
+        },
+        {
+          "id": 264552,
+          "bounds": [
+            138,
+            913,
+            216,
+            984
+          ]
+        },
+        {
+          "id": 264512,
+          "bounds": [
+            216,
+            760,
+            289,
+            779
+          ]
+        },
+        {
+          "id": 264536,
+          "bounds": [
+            216,
+            778,
+            374,
+            914
+          ]
+        },
+        {
+          "id": 264560,
+          "bounds": [
+            216,
+            913,
+            300,
+            984
+          ]
+        },
+        {
+          "id": 264520,
+          "bounds": [
+            287,
+            760,
+            363,
+            779
+          ]
+        },
+        {
+          "id": 264488,
+          "bounds": [
+            287,
+            913,
+            363,
+            984
+          ]
+        },
+        {
+          "id": 264480,
+          "bounds": [
+            298,
+            778,
+            351,
+            914
+          ]
+        }
+      ]
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    },
+    {
+      "page": 5,
+      "rectangles": []
+    }
+  ]
+}

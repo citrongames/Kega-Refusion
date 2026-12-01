@@ -1,0 +1,154 @@
+{
+  "version": 1,
+  "title": "Kero Kero Keroppi no Harikiri Undoukai",
+  "rom_sha256": [
+    "d9d725f10e6bbe1932f7caf45c0a803a410a603a2e1dd7627d1d2c470cd0631a"
+  ],
+  "coordinate_space": "raw-pen-10bit",
+  "coverage": "complete",
+  "source": "SegaPicoEmu saved v2 page maps (2026-11-10)",
+  "book": {
+    "bounds": [
+      60,
+      760,
+      413,
+      1011
+    ],
+    "last_page": 5
+  },
+  "pages": [
+    {
+      "page": 0,
+      "rectangles": []
+    },
+    {
+      "page": 1,
+      "rectangles": []
+    },
+    {
+      "page": 2,
+      "rectangles": []
+    },
+    {
+      "page": 3,
+      "rectangles": []
+    },
+    {
+      "page": 4,
+      "rectangles": []
+    },
+    {
+      "page": 5,
+      "rectangles": [
+        {
+          "id": 131894,
+          "bounds": [
+            87,
+            869,
+            129,
+            955
+          ]
+        },
+        {
+          "id": 131752,
+          "bounds": [
+            133,
+            826,
+            178,
+            883
+          ]
+        },
+        {
+          "id": 131710,
+          "bounds": [
+            227,
+            822,
+            372,
+            928
+          ]
+        },
+        {
+          "id": 131782,
+          "bounds": [
+            231,
+            813,
+            372,
+            926
+          ]
+        },
+        {
+          "id": 131838,
+          "bounds": [
+            231,
+            929,
+            274,
+            965
+          ]
+        },
+        {
+          "id": 131724,
+          "bounds": [
+            237,
+            777,
+            260,
+            804
+          ]
+        },
+        {
+          "id": 131810,
+          "bounds": [
+            237,
+            777,
+            274,
+            804
+          ]
+        },
+        {
+          "id": 131796,
+          "bounds": [
+            276,
+            777,
+            319,
+            805
+          ]
+        },
+        {
+          "id": 131852,
+          "bounds": [
+            276,
+            929,
+            319,
+            966
+          ]
+        },
+        {
+          "id": 131738,
+          "bounds": [
+            278,
+            937,
+            309,
+            966
+          ]
+        },
+        {
+          "id": 131824,
+          "bounds": [
+            321,
+            777,
+            372,
+            808
+          ]
+        },
+        {
+          "id": 131866,
+          "bounds": [
+            321,
+            929,
+            372,
+            963
+          ]
+        }
+      ]
+    }
+  ]
+}

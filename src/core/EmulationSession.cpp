@@ -330,10 +330,10 @@ void EmulationSession::setDiscEjected(bool ejected) { enqueue({Type::Eject,{},ej
 void EmulationSession::setRegion(int region) { enqueue({Type::Region,{},region}); }
 void EmulationSession::setDebugMasks(quint32 video, quint64 audio) {
     Command command{Type::DebugMasks,{},int(video & 63u)};
-    command.requestId = audio & ((quint64(1) << 38)-1); enqueue(std::move(command));
+    command.requestId = audio & ((quint64(1) << 39)-1); enqueue(std::move(command));
 }
 void EmulationSession::setDebugAudioGain(unsigned channel, unsigned percent) {
-    if (channel >= 38) return;
+    if (channel >= 39) return;
     percent = std::min(percent,100u);
     std::lock_guard<std::mutex> lock(mutex_);
     // Collapse slider motion before the next emulation boundary; never queue
@@ -847,6 +847,7 @@ void EmulationSession::run() {
                             const QRectF& inputViewport = {}, ScriptOverlayPtr overlay = {}) {
         publishClock();
         if (inputDisplayEnabled) publishInput();
+        picoPage_.store(host.picoPage());
         publishVideo(frame,aspect,ownership,inputViewport,std::move(overlay));
     };
     auto presentHostFrame = [&] {
@@ -1019,20 +1020,39 @@ void EmulationSession::run() {
     std::array<quint64,3> mouseSnapshots{};
     auto liveInput = [&] {
         MovieInput input;
+        if(host.isPico()) {
+            std::lock_guard<std::mutex> lock(picoMutex_);
+            input.pico=picoInput_;input.pico[0]=1;
+            const unsigned b=buttons_[0].load();
+            input.pico[3]|=((b>>4)&15);
+            if(b&1)input.pico[2]|=8;
+            if(b&(1<<8))input.pico[2]|=1;
+        }
         for (unsigned player = 0; player < MaxControllerPlayers; ++player)
             input.buttons[player] = quint16(buttons_[player].load());
         for (unsigned player = 0; player < MaxGunPlayers; ++player) {
-            if(host.controllerKind(player)==ControllerType::Mouse) {
+            if(host.controllerKind(player)==ControllerType::Mouse || (host.isPico() && ((host.picoProfile()>>9)&3) && player==0)) {
                 const auto pending=mouseSnapshots[player]=mouseMotion_[player].load();
                 input.aim[player] = quint16(qint16(std::clamp(int(qint16(pending)),-255,255))) |
                     (quint64(quint16(qint16(std::clamp(int(qint16(pending>>16)),-255,255))))<<16);
             }
             else input.aim[player] = gunPositions_[player].load();
         }
+        if(host.isPico() && ((host.picoProfile()>>9)&3)) {
+            qToLittleEndian<quint16>(quint16(input.aim[0]),input.pico.data()+12);
+            qToLittleEndian<quint16>(quint16(input.aim[0]>>16),input.pico.data()+14);
+            input.pico[16]=((input.buttons[0]>>1)&1)|((input.buttons[0]&1)<<1)|((input.buttons[0]>>6)&4);
+        }
         return input;
     };
     auto consumeMouseInput = [&](const MovieInput& input) {
-        for(unsigned player=0;player<MaxGunPlayers;++player) if(host.controllerKind(player)==ControllerType::Mouse) {
+        if(host.isPico()) {
+            std::lock_guard<std::mutex> lock(picoMutex_);
+            if(picoInput_[1]==input.pico[1])picoInput_[1]=255;
+            if(picoInput_[19]==input.pico[19])picoInput_[19]=0;
+            // Relative Pico mouse motion uses the same generation-aware path below.
+        }
+        for(unsigned player=0;player<MaxGunPlayers;++player) if(host.controllerKind(player)==ControllerType::Mouse || (host.isPico() && ((host.picoProfile()>>9)&3) && player==0)) {
             auto& motion=mouseMotion_[player];
             auto previous=motion.load();
             // A focus/topology reset invalidates this sample; never subtract it from new input.
@@ -1158,7 +1178,7 @@ void EmulationSession::run() {
         frameInput = host.inputDisplay(false);
         MovieInput input;
         const QString encoded = metadata.value("input").toString();
-        if (encoded.size() == 56 && NetplayTimeline::parseInput(QByteArray::fromBase64(encoded.toLatin1()), input)) {
+        if ((encoded.size() == 56 || encoded.size() == 96) && NetplayTimeline::parseInput(QByteArray::fromBase64(encoded.toLatin1()), input)) {
             for (unsigned i = 0; i < frameInput.players.size(); ++i) {
                 auto& slot = frameInput.players[i];
                 if (slot.device == InputDisplayDevice::None) continue;
@@ -2779,6 +2799,12 @@ void EmulationSession::run() {
                     rewind_.store(false); rewindStatus(false); clearHistory();
                     clearAudio();
                     resetMetrics();
+                    {
+                        std::lock_guard<std::mutex> lock(picoMutex_);
+                        picoInput_={};picoInput_[0]=host.isPico()?1:0;picoInput_[1]=255;
+                    }
+                    picoPage_.store(host.picoPage());
+                    emit picoChanged(host.picoRomHash(),host.picoProfile());
                     emit gameLoaded(host.gamePath(),host.fps(),host.contentName(),host.controllerProfile());
                     if (!host.appliedPatches().isEmpty())
                         emit actionCompleted(Localization::text(QStringLiteral("Применено патчей: %1")).arg(host.appliedPatches().size()));
@@ -3523,4 +3549,13 @@ void EmulationSession::run() {
     scripts.stopAll({});
     host.unload();
     loaded_.store(false);
+}
+
+void EmulationSession::setPicoInput(const QByteArray& input) {
+    if(input.size()!=32 || !kr_pico_input_valid(reinterpret_cast<const uint8_t*>(input.constData())))return;
+    std::lock_guard<std::mutex> lock(picoMutex_);
+    const auto previousPage=picoInput_[1],previousWord=picoInput_[19];
+    std::memcpy(picoInput_.data(),input.constData(),32);
+    if(picoInput_[1]==255)picoInput_[1]=previousPage;
+    if(!picoInput_[19])picoInput_[19]=previousWord;
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "ExpansionMode.h"
+#include "pico/PicoInput.h"
 #include "DebugInspection.h"
 #include "DebugExecution.h"
 #include "DebugAccess.h"
@@ -44,6 +45,11 @@ public:
 
     bool isCd() const { return loaded_ && !discs_.isEmpty(); }
     bool isMegaLd() const { return loaded_ && megaLd_; }
+    bool isPico() const { return loaded_ && picoProfile_; }
+    unsigned picoPage() const;
+    unsigned picoProfile() const { return picoProfile_; }
+    QByteArray picoRomHash() const { return picoRomHash_; }
+    void setPicoInput(const std::array<uint8_t,KR_PICO_INPUT_BYTES>& input);
     bool isFirecore() const { return loaded_ && contentFirecore_; }
     // A loaded game keeps one storage snapshot through resets and settings edits.
     QString dataFolder(const QString& category) const;
@@ -248,6 +254,9 @@ public:
     QString contentName() const { return contentName_; }
     std::function<void(const QString&)> message;
 private:
+    unsigned picoProfile_ = 0;
+    std::array<uint8_t,KR_PICO_INPUT_BYTES> picoDisplayInput_{};
+    QByteArray picoRomHash_;
     const LibretroHost* inspectionConsole(unsigned instance) const;
     bool canWriteInspection() const;
     bool writeDebugRegister(unsigned instance, unsigned cpu, const char* name, quint32 value);
@@ -307,7 +316,7 @@ private:
     QJsonObject active32xBiosFingerprints_;
     quint32 debugVideoMask_ = 0, debugBackdrop_ = 0xff00ff;
     quint64 debugAudioMask_ = 0;
-    std::array<quint8,38> debugAudioGains_ = [] { std::array<quint8,38> gains{}; gains.fill(100); return gains; }();
+    std::array<quint8,39> debugAudioGains_ = [] { std::array<quint8,39> gains{}; gains.fill(100); return gains; }();
     RunClock runClock_;
     double runRate_ = 0;
     quint64 ticksPerFrame_ = 0;
