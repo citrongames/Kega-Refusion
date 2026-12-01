@@ -2,6 +2,7 @@
 #include <QByteArrayView>
 #include <QCryptographicHash>
 #include "accessory_port.h"
+#include "Header.h"
 namespace PicoCartridge {
 struct Profile { const char* name; unsigned copera=0,accessory=0,keyboard=0,mouse=0,voice=0; };
 struct Entry { qsizetype size; const char* sha; Profile profile; };
@@ -57,8 +58,7 @@ inline const Profile* identify(QByteArrayView rom) {
 }
 inline bool header(QByteArrayView rom) {
     if(rom.size()<512)return false;
-    const auto h=rom.sliced(256,16);
-    return h.startsWith("SEGA PICO") || h.startsWith("IMA IKUNOUJYUKU ") || h.startsWith("IMA IKUNOJYUKU  ");
+    return kr_pico_header(rom.data()+256);
 }
 inline unsigned configuration(const Profile* p) {
     return 0x80000000u | (p ? p->accessory | (p->keyboard<<8) | (p->mouse<<9) | (p->voice<<11) : 0);

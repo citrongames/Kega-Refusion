@@ -60,12 +60,24 @@ inline void dpad(QPainter& p, const InputDisplaySlot& s, qreal x, qreal y) {
 }
 
 inline void pico(QPainter& p, const InputDisplaySlot& s) {
-    QPainterPath shape; shape.addRoundedRect(QRectF(1,1,55,28),3,3);body(p,shape);
-    p.setPen(QPen(rim(),0.5));p.setBrush(QColor(220,219,196));p.drawRoundedRect(QRectF(23,4,27,20),1,1);
-    p.drawLine(QPointF(36,4),QPointF(36,24));
-    p.save();p.translate(10,11);p.scale(0.65,0.65);dpad(p,s,0,0);p.restore();
-    button(p,10,23,3,down(s,0),QColor(175,45,45));
-    p.setPen(QPen(down(s,8)?pressed():rim(),2));p.drawLine(QPointF(46,27),QPointF(54,16));
+    // Top view of the Pico base, with the same outline/pressed palette as the pads.
+    QPainterPath shape;
+    shape.moveTo(6,3);shape.lineTo(22,3);shape.quadTo(24,5,26,5);
+    shape.lineTo(49,5);shape.quadTo(55,5,56,11);shape.lineTo(56,24);
+    shape.quadTo(56,29,51,29);shape.lineTo(7,29);shape.quadTo(1,29,1,23);
+    shape.lineTo(1,9);shape.quadTo(1,3,6,3);shape.closeSubpath();body(p,shape);
+    p.setPen(QPen(rim(),0.55));p.setBrush(QColor(25,49,73,235));
+    p.drawRoundedRect(QRectF(22,8,25,17),1.5,1.5);
+    p.setPen(QPen(QColor(145,169,186,150),0.65));
+    for(int y=11;y<=22;y+=4)for(int x=25;x<=44;x+=4)p.drawPoint(QPointF(x,y));
+    // Four separate directions, as on the original Pico, not a joined D-pad.
+    button(p,11,9,2,down(s,4));button(p,11,17,2,down(s,5));
+    button(p,7,13,2,down(s,6));button(p,15,13,2,down(s,7));
+    button(p,11,24,3.2,down(s,0),QColor(146,65,66,245));
+    p.setPen(QPen(down(s,8)?pressed():rim(),2,Qt::SolidLine,Qt::RoundCap));
+    p.drawLine(QPointF(50,24),QPointF(54,10));
+    p.setPen(QPen(down(s,8)?QColor(222,255,255):idle(),0.6));
+    p.drawLine(QPointF(50,24),QPointF(49,26));
 }
 
 inline void md6(QPainter& p, const InputDisplaySlot& s) {

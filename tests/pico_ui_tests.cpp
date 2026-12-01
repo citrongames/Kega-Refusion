@@ -8,9 +8,14 @@
 #include <QFile>
 #include <QDir>
 #include <QDialog>
-#include <QComboBox>
+#include <QLabel>
+#include <QPushButton>
 #include <QCheckBox>
 #include <QTimer>
+#include <QMouseEvent>
+#include "ui/ControllerDiagram.h"
+#include "ui/InputDisplayPainter.h"
+#include <QPainter>
 #include <QElapsedTimer>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -37,13 +42,18 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
  parsed=PicoBook::load(zones,images,hash);require(parsed.images&&!parsed.pages[0].image.isEmpty(),"separate SPE image manifest");
  QString error;require(DataFolders::save(dir.path(),{{"pico-zones",zones},{"pico-pages",images}},error),qPrintable(error));
  write(dir.path()+"/fixture.pco",rom);EmulationSession session(argv[1],dir.path());QWidget main;main.show();PicoWindows windows(session,dir.path(),&main);
- windows.setGame(hash,0x80000100);windows.showDevices();QElapsedTimer clock;clock.start();QDialog* pageWindow=nullptr;QDialog* devices=nullptr;
- for(auto* w:main.findChildren<QDialog*>()){if(w->findChild<QComboBox*>())pageWindow=w;else if(!w->findChildren<QCheckBox*>().isEmpty())devices=w;}
- require(pageWindow&&devices,"book and device windows");auto* pages=pageWindow->findChild<QComboBox*>();
- while(clock.elapsed()<5000&&pages->count()!=3)pump();require(pages->count()==3,"asynchronous book finished");
+ windows.setGame(hash,0x80000100);windows.showDevices();QElapsedTimer clock;clock.start();QDialog* pageWindow=nullptr;QDialog* devices=nullptr;QDialog* tablet=nullptr;
+ for(auto* w:main.findChildren<QDialog*>()){if(w->findChild<QLabel*>(QStringLiteral("picoPageLabel")))pageWindow=w;else if(!w->findChildren<QCheckBox*>().isEmpty())devices=w;else tablet=w;}
+ require(pageWindow&&devices&&tablet&&pageWindow->isVisible()&&tablet->isVisible(),"book and tablet open automatically");auto* next=pageWindow->findChild<QPushButton*>(QStringLiteral("picoNextPage"));auto* previous=pageWindow->findChild<QPushButton*>(QStringLiteral("picoPreviousPage"));auto* pageLabel=pageWindow->findChild<QLabel*>(QStringLiteral("picoPageLabel"));
+ while(clock.elapsed()<5000&&!next->isEnabled())pump();require(next->isEnabled()&&!previous->isEnabled(),"asynchronous book and cover boundary");
+ next->click();next->click();require(!next->isEnabled()&&previous->isEnabled()&&pageLabel->text()==QStringLiteral("2 / 2"),"next stops at cartridge last_page");
+ previous->click();previous->click();require(!previous->isEnabled()&&next->isEnabled(),"previous stops at cover");
  pageWindow->resize(760,500);pump();pageWindow->grab().save("build/pico-integration/book-ui.png");devices->grab().save("build/pico-integration/devices-ui.png");
+ tablet->grab().save("build/pico-ui-revision/tablet-ui.png");
+ ControllerDiagram diagram;diagram.setProfile(ConsoleProfile::Pico);diagram.setTargets({4,5,6,7,0,8});diagram.resize(600,400);diagram.show();pump();diagram.grab().save("build/pico-ui-revision/settings-art.png");
+ QImage osd(580,120,QImage::Format_ARGB32_Premultiplied);osd.fill(QColor(48,48,48));{QPainter painter(&osd);painter.scale(4,4);InputDisplaySlot slot;slot.device=InputDisplayDevice::Pico;InputDisplayPainter::detail::pico(painter,slot);painter.translate(72,0);slot.buttons=(1u<<4)|(1u<<0)|(1u<<8);InputDisplayPainter::detail::pico(painter,slot);}osd.save("build/pico-ui-revision/osd-pico.png");
  auto* physical=devices->findChild<QCheckBox*>();physical->setChecked(true);require(windows.keyboardInput(),"explicit physical keyboard");devices->close();pump();require(!windows.keyboardInput(),"closing devices releases physical keyboard");
  windows.setGame({},0);pump();require(!windows.active()&&!pageWindow->isVisible(),"unload releases/hides Pico UI");
  for(int i=0;i<5;++i){windows.setGame(hash,0x80000000);windows.setGame({},0);pump();} // discard asynchronous results after unload
- session.shutdown();std::puts("PASS Pico UI: independent packs, async loading, keyboard release and teardown");return 0;
+ windows.setGame(hash,0x80000000);windows.showDevices();pump();devices->grab().save("build/pico-ui-revision/buttons-ui.png");windows.setGame({},0);session.shutdown();std::puts("PASS Pico UI: independent packs, async loading, keyboard release and teardown");return 0;
  }catch(const std::exception& e){std::fprintf(stderr,"FAIL %s\n",e.what());return 1;}}

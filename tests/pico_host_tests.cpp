@@ -1,4 +1,5 @@
 #include "PicoFixture.h"
+#include "pico/Cartridge.h"
 #include "core/LibretroHost.h"
 #include "core/MovieTape.h"
 #include "script/ScriptRuntime.h"
@@ -21,6 +22,17 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
     auto rom=picoFixture();QString path=temp.filePath("fixture.pco");QFile f(path);require(f.open(QIODevice::WriteOnly),"fixture open");require(f.write(rom)==rom.size(),"fixture write");f.close();
     LibretroHost host(QString::fromLocal8Bit(argv[1]),temp.filePath("data"));QString error;
     host.setExpansionDevices(ExpansionMode::Connected,ExpansionMode::Connected);
+    for(const auto& header:{QByteArray("SEGA PICO"),QByteArray("SEGATOYS PICO"),QByteArray("SEGA TOYS PICO"),QByteArray("SAMSUNG PICO"),QByteArray("IMA IKUNOUJYUKU "),QByteArray("IMA IKUNOJYUKU  ")}) {
+        auto bytes=rom;bytes.replace(0x100,16,header.leftJustified(16,' ',true));
+        require(PicoCartridge::header(bytes),"manufacturer-independent Pico console field");
+        QFile variant(temp.filePath("vendor.md"));require(variant.open(QIODevice::WriteOnly),"header fixture open");variant.write(bytes);variant.close();
+        require(host.load(variant.fileName(),error),error);require(host.isPico()&&!host.isCd(),"vendor header selects Pico before CD/32X attachments");
+        host.runFrame();
+    }
+    for(const auto& header:{QByteArray("SEGA MEGA DRIVE"),QByteArray("SEGA GENESIS"),QByteArray("SEGA PICOFAKE"),QByteArray("SEGA NOTPICO")}) {
+        auto bytes=rom;bytes.replace(0x100,16,header.leftJustified(16,' ',true));bytes.replace(0x120,9,"SEGA PICO");
+        require(!PicoCartridge::header(bytes),"do not detect Pico from game title or partial word");
+    }
     require(host.load(path,error),error);require(host.isPico()&&!host.isCd(),"Pico hardware/add-on isolation");
     require(host.achievementConsoleId()==68,"Pico achievements platform");
     const auto cpus=host.inspectionCpuTargets(0);require(cpus.size()==1 && cpus[0].cpu==KR_DEBUG_M68K,"Pico debugger exposes only 68000");
@@ -114,11 +126,12 @@ end)
 
     std::printf("PASS Pico fixture: raw input, IRQ3, states, mute, movie and network encoding\n");
     if(argc>2){host.setExpansionDevices(ExpansionMode::Auto,ExpansionMode::Auto);require(host.load(QString::fromLocal8Bit(argv[2]),error),error);
+        const int frames=argc>3?QString::fromLocal8Bit(argv[3]).toInt():900;require(frames>=900&&frames<=7200,"bounded real-ROM run");
         MovieInput game;game.pico[0]=1;game.pico[1]=255;QByteArray audio;
-        for(int i=0;i<900;++i){game.pico[1]=(i==360)?1:255;game.pico[2]=(i>=500&&i<520)?3:2;
+        for(int i=0;i<frames;++i){game.pico[1]=(i==360)?1:255;game.pico[2]=(i>=500&&i<520)?3:2;
             qToLittleEndian<quint16>(200,game.pico.data()+4);qToLittleEndian<quint16>(850,game.pico.data()+6);
             host.setPicoInput(game.pico);host.runFrame();audio+=host.audio();
-            if(i==299||i==599||i==899)host.frame().save(QStringLiteral("build/pico-integration/game-%1.png").arg(i));
+            if(i==299||i==599||i==frames-1)host.frame().save(QStringLiteral("build/pico-integration/game-%1.png").arg(i));
         }
         auto state=host.captureMovieState();QByteArray pcm;
         for(int i=0;i<30;++i){host.runFrame();pcm+=host.audio();}auto end=host.captureMovieState();
@@ -129,6 +142,6 @@ end)
         require(pcm==replay,"real Pico audio exact replay");auto again=host.captureMovieState();if(end!=again){QFile a("build/pico-integration/real-before.state"),b("build/pico-integration/real-after.state");require(a.open(QIODevice::WriteOnly)&&b.open(QIODevice::WriteOnly),"diagnostic output");a.write(end);b.write(again);}
         require(end==again,"real Pico state exact replay");
         QFile out("build/pico-integration/game.pcm");require(out.open(QIODevice::WriteOnly),"audio output");out.write(audio);
-        std::printf("Real Pico frames=900 fps=%.3f size=%dx%d audio=%lld profile=%08x page=%u exact replay PASS\n",host.fps(),host.frame().width(),host.frame().height(),(long long)audio.size(),host.picoProfile(),host.picoPage());}
+        std::printf("Real Pico frames=%d fps=%.3f size=%dx%d audio=%lld profile=%08x page=%u exact replay PASS\n",frames,host.fps(),host.frame().width(),host.frame().height(),(long long)audio.size(),host.picoProfile(),host.picoPage());}
     return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL %s\n",e.what());return 1;}}

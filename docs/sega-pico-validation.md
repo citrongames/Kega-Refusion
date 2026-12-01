@@ -123,3 +123,30 @@ A native Book loader check against the installed files finds Sonic Gameworld's
 five page images; that ROM has no zone map in the donor collection. Tails USA and Anpanman Mouse have zones but no
 image manifest in the source collection; they correctly use a blank pen surface.
 The source scans were not substituted across games or ROM revisions.
+
+## Header and UI revision, 2026-12-01
+
+The initial detector incorrectly limited Pico branding to SEGA PICO and IMA.
+Ashita no Nadja uses SEGATOYS PICO; the collection also contains SEGA TOYS PICO
+and SAMSUNG PICO. Host and core now share one bounded 16-byte console-field
+parser: PICO as a complete word, or either verified IMA identifier. Titles and
+filenames are not searched; existing exact payload identities still handle
+mislabelled releases and exclude Copera before generic Pico detection.
+
+Read-only detection inventory of 452 local files: 440 Pico, 12 Copera, zero
+unidentified. This is classification, not a new whole-collection gameplay audit.
+Original header fixtures verify all six manufacturer/publisher forms and reject
+ordinary MD headers and partial words. Ashita no Nadja ran 7200 frames to its
+animated title screen; native state and PCM replay exactly after save/load.
+Sonic NTSC and Rocket Knight Adventures PAL still produce identical state,
+video and PCM with the preceding core, in normal and fast-output modes.
+
+Book and tablet now open together. Page selection uses previous/next buttons,
+with disabled boundary arrows, and retains hardware_page mapping. The complete
+donor pack union contains 452 identities and 450 explicit last_page limits;
+the two unspecified limits keep the donor default of six. All converted zone
+limits match, and all 101 hardware-page overrides remain in the zone/image data.
+UI fixtures check automatic windows and both page boundaries. The supplied
+stylized art has a matching blue-surface pen rectangle; the bezel is inactive.
+The tablet raster is released on Pico unload. The OSD remains native vector
+art with the existing controller colors and pressed-state palette.

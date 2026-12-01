@@ -10,11 +10,12 @@ Open a Pico `.pco`, `.bin` or `.md` cartridge normally, including from an archiv
 Pico headers and verified content identities select the hardware; `.pco` explicitly
 selects Pico. CD/32X preferences do not attach those units to Pico.
 
-**View → Sega Pico** opens the Book, Tablet and Devices windows. The book opens
+**View → Sega Pico** opens the Book, Tablet and Devices windows. The book and tablet open
 with the game. Left mouse button touches the pen; right button holds the red
 button. A pointer outside the page is lifted. Middle-button drag pans, and the
 wheel zooms. Zones are visual hints; the original game decides what a touch does.
-The page selector follows save loading, rewind and synchronized network play.
+The left/right page buttons stop at the cartridge’s physical page limits and follow
+save loading, rewind and synchronized network play.
 Closing a device window releases its held controls without unloading the game.
 
 Device controls depend on the identified cartridge. Button-only accessories use

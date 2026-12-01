@@ -192,17 +192,18 @@
  
 --- a/core/loadrom.c
 +++ b/core/loadrom.c
-@@ -1,3 +1,4 @@
+@@ -1,3 +1,5 @@
 +#include "kegapico/device.h"
++#include "kegapico/Header.h"
  /***************************************************************************************
   *  Genesis Plus
   *  ROM Loading Support
-@@ -733,7 +734,7 @@
+@@ -733,7 +735,7 @@
  #endif
  
    /* PICO ROM */
 -  if (!kr_firecore_active && strstr(rominfo.consoletype, "SEGA PICO") != NULL)
-+  if (!kr_firecore_active && ((kr_pico_profile & 0x80000000u) || strstr(rominfo.consoletype, "SEGA PICO") != NULL || strstr(rominfo.consoletype, "IMA IKUNOUJYUKU") != NULL || strstr(rominfo.consoletype, "IMA IKUNOJYUKU") != NULL))
++  if (!kr_firecore_active && ((kr_pico_profile & 0x80000000u) || kr_pico_header(rominfo.consoletype)))
    {
      /* PICO hardware */
      system_hw = SYSTEM_PICO;
