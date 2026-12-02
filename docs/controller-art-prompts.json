@@ -51,7 +51,8 @@
       "file": "assets/controllers/sportspad.png",
       "canvas": "1774x887 RGBA transparent PNG",
       "prompt": "Top-down Sega Sports Pad model 3040, no SEGA logo, charcoal rounded trapezoid shell, yellow trackball on right, two red buttons on left, clean vector-like shaded illustration matching existing controller artwork.",
-      "input": null
+      "input": null,
+      "edit": "Remove both slider switches and their recessed slots above the red buttons; fill with uninterrupted charcoal plastic. Preserve canvas, button coordinates, trackball, shell, cable, labels and transparency."
     }
   ],
   "references": {

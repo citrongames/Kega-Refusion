@@ -311,7 +311,6 @@ inline void sportsPad(QPainter& p, const InputDisplaySlot& s) {
     shape.lineTo(57,26);shape.quadTo(57,29,54,29);shape.lineTo(3,29);
     shape.quadTo(0,29,1,25);shape.lineTo(3,9);shape.quadTo(4,5,6,5);
     body(p,shape);
-    miniButton(p,QRectF(11,10,5,1.8),false);miniButton(p,QRectF(21,10,5,1.8),false);
     button(p,12,21,3.2,down(s,0),QColor(146,65,66,245));
     button(p,22,21,3.2,down(s,8),QColor(146,65,66,245));
     p.setPen(QPen(rim(),0.7));p.setBrush(QColor(220,182,45));
