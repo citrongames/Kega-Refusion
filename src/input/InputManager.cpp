@@ -31,12 +31,13 @@ constexpr int menacerTargets[] = {1, 0, 8, 3, 2};
 constexpr int justifierTargets[] = {1, 3, 2};
 constexpr int mouseTargets[] = {1, 0, 8, 3};
 constexpr int paddleTargets[] = {0};
+constexpr int sportsTargets[] = {0, 8, 3};
 ControllerType validControllerType(ConsoleProfile profile, ControllerType type) {
     if (profile == ConsoleProfile::MegaDrive &&
         (type == ControllerType::Menacer || type == ControllerType::Justifier ||
          type == ControllerType::Mouse)) return type;
     if (profile == ConsoleProfile::MasterSystem &&
-        (type == ControllerType::LightPhaser || type == ControllerType::Paddle)) return type;
+        (type == ControllerType::LightPhaser || type == ControllerType::Paddle || type == ControllerType::SportsPad)) return type;
     return ControllerType::Pad;
 }
 struct TargetRange {
@@ -53,6 +54,7 @@ TargetRange gameTargetRange(ConsoleProfile profile, bool sixButton = true,
     case ControllerType::Justifier: return {justifierTargets, 3};
     case ControllerType::Mouse: return {mouseTargets, 4};
     case ControllerType::Paddle: return {paddleTargets, 1};
+    case ControllerType::SportsPad: return {sportsTargets, 3};
     case ControllerType::Pad: break;
     }
     if (profile == ConsoleProfile::MegaDrive)
@@ -366,6 +368,7 @@ struct InputManager::Impl {
                 ? AimSource::LeftStick : AimSource::Mouse;
             m.showCrosshair = settings.value(prefix + "showCrosshair", true).toBool();
             m.deadzonePercent = std::clamp(settings.value(prefix + "deadzone", m.deadzonePercent).toInt(), 5, 60);
+            m.mouseSensitivity = std::clamp(settings.value(prefix + "mouseSensitivity", 100).toInt(), 25, 400);
             m.analogSensitivity = std::clamp(settings.value(prefix + "analogSensitivity", 100).toInt(), 25, 400);
             for (int target = 0; target < targetCount; ++target) {
                 const QString key = prefix + QStringLiteral("pad/%1").arg(target);
@@ -386,7 +389,7 @@ struct InputManager::Impl {
             }
             for (ControllerType type : {ControllerType::LightPhaser, ControllerType::Menacer,
                                         ControllerType::Justifier, ControllerType::Mouse,
-                                        ControllerType::Paddle}) {
+                                        ControllerType::Paddle, ControllerType::SportsPad}) {
                 if (validControllerType(ConsoleProfile(p), type) != type) continue;
                 for (int target : gameTargetRange(ConsoleProfile(p), true, type)) {
                     const QString key = prefix + QStringLiteral("mouse/%1/%2").arg(int(type)).arg(target);
@@ -423,6 +426,7 @@ struct InputManager::Impl {
                 mdPortB.deviceKey == defaultB.deviceKey &&
                 mdPortB.deadzonePercent == defaultB.deadzonePercent &&
                 mdPortB.analogSensitivity == defaultB.analogSensitivity &&
+                mdPortB.mouseSensitivity == defaultB.mouseSensitivity &&
                 mdPortB.pad == defaultB.pad && mdPortB.keyboard == defaultB.keyboard &&
                 mdPortB.padSecondary.isEmpty() && mdPortB.keyboardSecondary.isEmpty() &&
                 mdPortB.mouseSecondary.isEmpty() && mdPortB.mouse == defaultB.mouse;
@@ -439,6 +443,7 @@ struct InputManager::Impl {
                     chained.deviceKey == defaultChained.deviceKey &&
                     chained.deadzonePercent == defaultChained.deadzonePercent &&
                     chained.analogSensitivity == defaultChained.analogSensitivity &&
+                    chained.mouseSensitivity == defaultChained.mouseSensitivity &&
                     chained.pad == defaultChained.pad && chained.keyboard == defaultChained.keyboard &&
                     chained.padSecondary.isEmpty() && chained.keyboardSecondary.isEmpty() &&
                     chained.mouseSecondary.isEmpty() && chained.mouse == defaultChained.mouse) {
@@ -700,7 +705,7 @@ struct InputManager::Impl {
             } else {
                 paddlePositionValid[player] = false;
             }
-            timedMotionNeeded |= stick && (isLightgun(type) || type == ControllerType::Mouse);
+            timedMotionNeeded |= stick && (isLightgun(type) || isRelativeController(type));
         }
         if (!timedMotionNeeded) { aimTimer.invalidate(); return; }
         if (!aimTimer.isValid()) { aimTimer.start(); return; }
@@ -708,7 +713,7 @@ struct InputManager::Impl {
         aimTimer.restart();
         for (int player = 0; player < playerCount; ++player) {
             const auto type = inputSourceType(player);
-            if (!isLightgun(type) && type != ControllerType::Mouse) continue;
+            if (!isLightgun(type) && !isRelativeController(type)) continue;
             const auto& mapping = effective(player);
             const auto* device = assigned[player];
             if (!allowed || !inputSourceConnected(player) ||
@@ -726,7 +731,7 @@ struct InputManager::Impl {
             const double deadzone = mapping.deadzonePercent / 100.0;
             if (length <= deadzone) continue;
             const double strength = (std::min(length, 1.0) - deadzone) / (1.0 - deadzone);
-            if (type == ControllerType::Mouse) {
+            if (isRelativeController(type)) {
                 constexpr double corePixelsPerSecond = 300.0;
                 const double distance = strength * corePixelsPerSecond *
                     mapping.analogSensitivity / 100.0 * seconds;
@@ -894,6 +899,7 @@ void InputManager::setMapping(ConsoleProfile profile, int player, const PlayerMa
     const unsigned oldJCartBase = d->effectiveJCartBase();
     auto m = value;
     m.deadzonePercent = std::clamp(m.deadzonePercent, 5, 60);
+    m.mouseSensitivity = std::clamp(m.mouseSensitivity, 25, 400);
     m.analogSensitivity = std::clamp(m.analogSensitivity, 25, 400);
     m.controllerType = slotControllerType(profile, player, m.controllerType);
     if (player == 2 && profile != ConsoleProfile::MegaDrive) m.connected = false;
@@ -953,6 +959,8 @@ void InputManager::setMapping(ConsoleProfile profile, int player, const PlayerMa
     if (m.showCrosshair) settings.remove(prefix + "showCrosshair");
     else settings.setValue(prefix + "showCrosshair", false);
     settings.setValue(prefix + "deadzone", m.deadzonePercent);
+    if (m.mouseSensitivity == 100) settings.remove(prefix + "mouseSensitivity");
+    else settings.setValue(prefix + "mouseSensitivity", m.mouseSensitivity);
     if (m.analogSensitivity == 100) settings.remove(prefix + "analogSensitivity");
     else settings.setValue(prefix + "analogSensitivity", m.analogSensitivity);
     for (int target = 0; target < targetCount; ++target) {
@@ -971,7 +979,7 @@ void InputManager::setMapping(ConsoleProfile profile, int player, const PlayerMa
     }
     for (ControllerType type : {ControllerType::LightPhaser, ControllerType::Menacer,
                                 ControllerType::Justifier, ControllerType::Mouse,
-                                ControllerType::Paddle}) {
+                                ControllerType::Paddle, ControllerType::SportsPad}) {
         if (validControllerType(profile, type) != type) continue;
         for (int target : gameTargetRange(profile, true, type)) {
             const QString key = prefix + QStringLiteral("mouse/%1/%2").arg(int(type)).arg(target);
@@ -1021,8 +1029,11 @@ PlayerMapping InputManager::defaultMapping(ConsoleProfile profile, int player) {
         m.mouse[int(ControllerType::LightPhaser)][1] = int(Qt::LeftButton);
         m.mouse[int(ControllerType::LightPhaser)][2] = int(Qt::RightButton);
     }
-    if (profile == ConsoleProfile::MasterSystem)
+    if (profile == ConsoleProfile::MasterSystem) {
         m.mouse[int(ControllerType::Paddle)][0] = int(Qt::LeftButton);
+        m.mouse[int(ControllerType::SportsPad)][0] = int(Qt::LeftButton);
+        m.mouse[int(ControllerType::SportsPad)][8] = int(Qt::RightButton);
+    }
     if (profile == ConsoleProfile::MegaDrive) {
         auto& mouse = m.mouse[int(ControllerType::Mouse)];
         mouse[1] = int(Qt::LeftButton);
@@ -1322,7 +1333,7 @@ void InputManager::setMovieControllers(const QByteArray& controllersJson) {
             const QJsonValue sixButton = object.value(QStringLiteral("sixButton"));
             const QJsonValue kind = object.value(QStringLiteral("kind"));
             if (!connected.isBool() || !sixButton.isBool() || !kind.isDouble() ||
-                kind.toInt(-1) < 0 || kind.toInt(-1) > int(ControllerType::Paddle)) {
+                kind.toInt(-1) < 0 || kind.toInt(-1) > int(ControllerType::SportsPad)) {
                 qWarning("Ignoring invalid movie controller configuration");
                 return;
             }
@@ -1392,6 +1403,9 @@ bool InputManager::sixButton(unsigned player) const {
 }
 ControllerType InputManager::controllerType(unsigned player) const {
     return player < playerCount ? d->effectiveType(int(player)) : ControllerType::Pad;
+}
+int InputManager::mouseSensitivity(unsigned player) const {
+    return player < playerCount ? d->effective(int(player)).mouseSensitivity : 100;
 }
 bool InputManager::aimWithMouse(unsigned player) const {
     return player < playerCount && d->effective(int(player)).aimSource == AimSource::Mouse;

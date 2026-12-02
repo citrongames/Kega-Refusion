@@ -1508,6 +1508,7 @@ InputDisplayState LibretroHost::inputDisplay(bool withButtons) const {
         case ControllerType::Justifier: slot.device = InputDisplayDevice::Justifier; break;
         case ControllerType::Mouse: slot.device = InputDisplayDevice::Mouse; break;
         case ControllerType::Paddle: slot.device = InputDisplayDevice::Paddle; break;
+        case ControllerType::SportsPad: slot.device = InputDisplayDevice::SportsPad; break;
         case ControllerType::Pad:
             if (profile == ConsoleProfile::MasterSystem) slot.device = InputDisplayDevice::MasterSystem;
             else if (profile == ConsoleProfile::GameGear) slot.device = InputDisplayDevice::GameGear;
@@ -1524,7 +1525,7 @@ InputDisplayState LibretroHost::inputDisplay(bool withButtons) const {
             const auto& aim = gunAim_[player];
             if (isLightgun(kind)) slot.offscreen = aim.offscreen;
             else if (kind == ControllerType::Paddle) slot.x = aim.x;
-            else if (kind == ControllerType::Mouse) {
+            else if (isRelativeController(kind)) {
                 slot.x = (aim.x > 0) - (aim.x < 0);
                 slot.y = (aim.y > 0) - (aim.y < 0);
             }
@@ -1563,7 +1564,7 @@ bool LibretroHost::setControllerSixButton(unsigned port, bool sixButton) {
     return true;
 }
 bool LibretroHost::setControllerKind(unsigned player, ControllerType type) {
-    if (player >= controllerKinds_.size() || int(type) < 0 || int(type) > int(ControllerType::Paddle) ||
+    if (player >= controllerKinds_.size() || int(type) < 0 || int(type) > int(ControllerType::SportsPad) ||
         (player == 0 && (type == ControllerType::Menacer || type == ControllerType::Justifier)) ||
         (player == 2 && type != ControllerType::Justifier && type != ControllerType::Pad) ||
         (player >= 3 && type != ControllerType::Pad) ||
@@ -1606,7 +1607,7 @@ ControllerType LibretroHost::controllerKind(unsigned player) const {
     if (md) return kind==ControllerType::Mouse ||
         (player==1 && (kind==ControllerType::Menacer || kind==ControllerType::Justifier))
         ? kind : ControllerType::Pad;
-    if (sms) return kind==ControllerType::LightPhaser || kind==ControllerType::Paddle
+    if (sms) return kind==ControllerType::LightPhaser || kind==ControllerType::Paddle || kind==ControllerType::SportsPad
         ? kind : ControllerType::Pad;
     return ControllerType::Pad;
 }
@@ -1659,7 +1660,8 @@ void LibretroHost::applyControllerPorts(bool force) {
     const auto adapter = controllerAdapter();
     const bool extended = hasJCart() || adapter != ControllerAdapter::None ||
         controllerKind(0) == ControllerType::Mouse || controllerKind(1) == ControllerType::Mouse ||
-        controllerKind(0) == ControllerType::Paddle || controllerKind(1) == ControllerType::Paddle;
+        controllerKind(0) == ControllerType::Paddle || controllerKind(1) == ControllerType::Paddle ||
+        controllerKind(0) == ControllerType::SportsPad || controllerKind(1) == ControllerType::SportsPad;
     if (extended && api_->configure_controllers && api_->input_map) {
         unsigned connected=0, six=0, kinds=0;
         for(unsigned player=0;player<MaxControllerPlayers;++player) {
@@ -1667,7 +1669,7 @@ void LibretroHost::applyControllerPorts(bool force) {
             if(controllerSixButton_[player])six|=1u<<player;
             auto kind=controllerKind(player);
             if ((sms && (kind==ControllerType::Mouse || kind==ControllerType::Menacer || kind==ControllerType::Justifier)) ||
-                (md && (kind==ControllerType::Paddle || kind==ControllerType::LightPhaser))) kind=ControllerType::Pad;
+                (md && (kind==ControllerType::Paddle || kind==ControllerType::SportsPad || kind==ControllerType::LightPhaser))) kind=ControllerType::Pad;
             kinds|=unsigned(kind)<<(player*3);
         }
         bool configured=true;
@@ -2701,7 +2703,7 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
         const auto kindValue = object.value(QStringLiteral("kind"));
         if (!value.isObject() || !object.value(QStringLiteral("connected")).isBool() ||
             !object.value(QStringLiteral("sixButton")).isBool() || !kindValue.isDouble() ||
-            kindValue.toInt(-1) < 0 || kindValue.toInt(-1) > int(ControllerType::Paddle) ||
+            kindValue.toInt(-1) < 0 || kindValue.toInt(-1) > int(ControllerType::SportsPad) ||
             (i == 0 && (kindValue.toInt() == int(ControllerType::Menacer) || kindValue.toInt() == int(ControllerType::Justifier))) ||
             (i == 2 && kindValue.toInt() != int(ControllerType::Pad) &&
              kindValue.toInt() != int(ControllerType::Justifier)) ||
@@ -2758,7 +2760,7 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
             else if(md) valid=kind==ControllerType::Pad || kind==ControllerType::Mouse ||
                 (player==1 && (kind==ControllerType::Menacer || kind==ControllerType::Justifier));
             else if(sms) valid=kind==ControllerType::Pad || kind==ControllerType::LightPhaser ||
-                kind==ControllerType::Paddle;
+                kind==ControllerType::Paddle || kind==ControllerType::SportsPad;
             else valid=kind==ControllerType::Pad;
         }
         if(!valid) {

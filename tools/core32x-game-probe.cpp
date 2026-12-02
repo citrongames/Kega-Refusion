@@ -27,7 +27,7 @@ namespace {
 int usage(const QString& detail = {}) {
     if (!detail.isEmpty()) std::fprintf(stderr, "%s\n", qPrintable(detail));
     std::fprintf(stderr, "Usage: core32x_game_probe CORE BIOS_SOURCE GAME FRAMES OUTPUT.png "
-                         "[--no-input|--start-pulses|--play] [--filter=0..4] [--auto-fix-checksum] [--ram-cart=4|8|16] [--state-check] [--reset-check] [--checkpoint=N] [--record-rewind] [--reset-at=N] [--start-at=N] [--play-at=N] [--save-state=PATH] [--load-state=PATH] [--port2-disconnected] [--buttons=FRAME:COUNT:MASK] [--p2-buttons=FRAME:COUNT:MASK]... [--gun=menacer|justifier] [--companion-pad]\n");
+                         "[--no-input|--start-pulses|--play] [--filter=0..4] [--auto-fix-checksum] [--ram-cart=4|8|16] [--state-check] [--reset-check] [--checkpoint=N] [--record-rewind] [--reset-at=N] [--start-at=N] [--play-at=N] [--save-state=PATH] [--load-state=PATH] [--port2-disconnected] [--buttons=FRAME:COUNT:MASK] [--p2-buttons=FRAME:COUNT:MASK]... [--gun=menacer|justifier] [--companion-pad] [--sports-pad]\n");
     return 2;
 }
 void require(bool ok, const QString& error) {
@@ -158,7 +158,7 @@ int main(int argc, char** argv) {
     ControllerType gun = ControllerType::Pad;
     Cd32xRamCart ramCart = Cd32xRamCart::Disabled;
     constexpr unsigned gunPlayer = 1;
-    bool companionPad = false, autoFixChecksum = false;
+    bool companionPad = false, autoFixChecksum = false, sportsPad = false;
     bool inputSpecified = false, stateCheck = false, resetCheck = false, filterSpecified = false;
     int filter = 0, checkpoint = 0, extraStart = -1, extraPlay = -1, resetAt = -1;
     QString saveRawState, loadRawState;
@@ -175,6 +175,8 @@ int main(int argc, char** argv) {
             inputSpecified = true;
             if (option == QLatin1String("--start-pulses")) input = Input::StartPulses;
             else if (option == QLatin1String("--play")) input = Input::Play;
+        } else if (option == QLatin1String("--sports-pad")) {
+            sportsPad = true;
         } else if (option == QLatin1String("--auto-fix-checksum")) {
             autoFixChecksum = true;
         } else if (option.startsWith(QLatin1String("--ram-cart="))) {
@@ -293,6 +295,10 @@ int main(int argc, char** argv) {
         if (!loaded && !cdImportError.isEmpty()) error += QLatin1Char('\n') + cdImportError;
         require(loaded, QStringLiteral("Game load failed: %1").arg(error));
         const double loadMs = loadClock.nsecsElapsed() / 1.0e6;
+        if(sportsPad) for(unsigned i=0;i<2;++i) {
+            host.setControllerConnected(i,true);
+            require(host.setControllerKind(i,ControllerType::SportsPad),QStringLiteral("Sports Pad setup failed"));
+        }
         QLibrary diagnostics(core);
         using Features = unsigned (*)();
         const auto features = reinterpret_cast<Features>(diagnostics.resolve("retro_kegarefusion_core_features"));
@@ -347,6 +353,13 @@ int main(int argc, char** argv) {
                     if (frame >= interval.at && frame < interval.at + interval.count)
                         p2Buttons |= interval.mask;
                 host.setButtons(1, p2Buttons);
+            }
+            if(sportsPad) {
+                for(unsigned i=0;i<2;++i) {
+                    host.setButtons(i, frame%120<2 ? 1u : 0u);
+                    host.setPointer(i,frame>600 ? ((frame/240)%2?24:-24):0,
+                                      frame>600 ? ((frame/180)%2?16:-16):0);
+                }
             }
             const auto previous = host.frame().cacheKey();
             host.runFrame(true, true);

@@ -272,6 +272,7 @@
 | `justifier` | `trigger`, `reload`, `start` | `x`, `y`, `offscreen` |
 | `mouse` | `left`, `right`, `middle`, `wheelDown` | `x`, `y` (относительное перемещение) |
 | `paddle` | `button` | `x` (абсолютное положение) |
+| `sportspad` | `button1`, `button2`, `pause` | `x`, `y` (относительное движение) |
 
 У `md6` поля `x` и `y` — логические значения кнопок; у аналоговых устройств — числа. Перед использованием как координат проверяйте тип устройства или `type(value) == "number"`.
 

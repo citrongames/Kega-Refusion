@@ -333,7 +333,7 @@ bool NetRollbackSession::start(LibretroHost& host,quint64 epoch,const QJsonArray
         d->localInputSource=NetplayTimeline::localInputSource(d->localRole,configuration);
         const auto controllers=configuration.value("controllers").toArray();
         for(int role=1;role<=int(MaxGunPlayers) && role<=controllers.size();++role)
-            if(controllers[role-1].toObject().value("kind").toInt(-1)==int(ControllerType::Mouse))
+            if(isRelativeController(ControllerType(controllers[role-1].toObject().value("kind").toInt(-1))))
                 d->relativeRolesMask|=1u<<(role-1);
         d->localInputIsRelative=d->localRole>0 &&
             (d->relativeRolesMask & (1u<<(d->localRole-1)));

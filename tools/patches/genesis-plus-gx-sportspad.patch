@@ -1,0 +1,302 @@
+--- a/core/input_hw/sportspad.c
++++ b/core/input_hw/sportspad.c
+@@ -38,97 +38,123 @@
+ 
+ #include "shared.h"
+ 
++/* Wire-level Sports modes, shared by both ports. See the 2025 hardware captures
++ * https://www.smspower.org/forums/20657-SportsPadInvestigation
++ * Absolute cadence is approximated by five equal intervals (~238 us total).
++ * Mode follows TH traffic rather than cartridge names or regional ROM lists. */
++#define SPORTS_PERIOD 12800u
++#define SPORTS_TIMEOUT 8000
++#define SPORTS_IDLE (3 * 53693175)
+ static struct
+ {
+-  uint8 State;
+-  uint8 Counter;
++  uint8 th, phase, relative;
++  uint8 position[2], latch[2];
++  int8 pending[2];
++  int32 edge;
+ } sportspad[2];
++static unsigned sports_clock;
+ 
+ void sportspad_reset(int index)
+ {
+-  input.analog[index][0] = 128;
+-  input.analog[index][1] = 128;
+-  sportspad[index>>2].State = 0x40;
+-  sportspad[index>>2].Counter = 0;
++  memset(&sportspad[index>>2],0,sizeof(sportspad[0]));
++  sportspad[index>>2].th=0x40;
++  sportspad[index>>2].edge=-SPORTS_IDLE;
+ }
+ 
+-INLINE unsigned char sportspad_read(int port)
++void sportspad_update(int port, int dx, int dy)
+ {
+-  /* Buttons 1(B) & 2(C) status (active low) */
+-  unsigned char temp = ~(input.pad[port] & 0x30);
++  int a,index=port>>2; int delta[2]={dx,dy};
++  for(a=0;a<2;++a)
++  {
++    int value=sportspad[index].pending[a]+delta[a];
++    sportspad[index].pending[a]=(value>127)?127:(value<-127)?-127:value;
++    sportspad[index].position[a]+=delta[a];
++  }
++}
+ 
+-  /* Pad index */
+-  int index = port >> 2;
++void sportspad_end_frame(unsigned cycles)
++{
++  int i;
++  sports_clock=(sports_clock+cycles)%SPORTS_PERIOD;
++  for(i=0;i<2;++i)
++  {
++    sportspad[i].edge-=cycles;
++    if(sportspad[i].edge < -SPORTS_IDLE) sportspad[i].edge=-SPORTS_IDLE;
++  }
++}
+ 
+-  /* Clear low bits */
+-  temp &= 0x70;
+-
+-  /* Detect current state */
+-  switch (sportspad[index].Counter & 3)
++static unsigned char sportspad_read(int port)
++{
++  int index=port>>2;
++  unsigned buttons=(~input.pad[port]>>4)&3;
++  /* Constant-low TH selects the self-clocked protocol. A recent TH sequence
++   * selects the relative protocol. The idle grace permits BIOS/menu startup. */
++  if(sportspad[index].relative && (!sportspad[index].th) &&
++      (int32)Z80.cycles-sportspad[index].edge > SPORTS_IDLE)
++    sportspad[index].relative=0;
++  if(!sportspad[index].relative)
+   {
+-    case 1:
++    unsigned phase=((sports_clock+Z80.cycles)%SPORTS_PERIOD)/(SPORTS_PERIOD/5);
++    switch(phase)
+     {
+-      /* X position high bits */
+-      temp |= (input.analog[port][0] >> 4) & 0x0F;
+-      break;
+-    }
+-
+-    case 2:
+-    {
+-      /* X position low bits */
+-      temp |= input.analog[port][0] & 0x0F;
+-      break;
+-    }
+-
+-    case 3:
+-    {
+-      /* Y position high bits */
+-      temp |= (input.analog[port][1] >> 4) & 0x0F;
+-      break;
+-    }
+-
+-    default:
+-    {
+-      /* Y position low bits */
+-      temp |= input.analog[port][1] & 0x0F;
+-      break;
++      case 0: return 0x40|(sportspad[index].position[0]>>4);
++      case 1: return 0x50|(sportspad[index].position[0]&15);
++      case 2: return 0x40|(sportspad[index].position[1]>>4);
++      case 3: return 0x50|(sportspad[index].position[1]&15);
++      default:return 0x74|buttons;
+     }
+   }
+-
+-  return temp;
++  switch(sportspad[index].phase)
++  {
++    case 1: return 0x40|(buttons<<4)|(sportspad[index].latch[0]>>4);
++    case 2: return 0x40|(buttons<<4)|(sportspad[index].latch[0]&15);
++    case 3: return 0x40|(buttons<<4)|(sportspad[index].latch[1]>>4);
++    default:return 0x40|(buttons<<4)|(sportspad[index].latch[1]&15);
++  }
+ }
+ 
+-INLINE void sportspad_write(int index, unsigned char data, unsigned char mask)
++static void sportspad_write(int index, unsigned char data, unsigned char mask)
+ {
+-  /* update bits set as output only */
+-  data = (sportspad[index].State & ~mask) | (data & mask);
+-
+-  /* check TH transitions */
+-  if ((data ^ sportspad[index].State) & 0x40)
++  if(!(mask&0x40) || (data&0x40)==sportspad[index].th) return;
++  if((int32)Z80.cycles-sportspad[index].edge > SPORTS_TIMEOUT)
++    sportspad[index].phase=0;
++  sportspad[index].relative=1;
++  sportspad[index].phase=(sportspad[index].phase+1)&3;
++  if(sportspad[index].phase==1)
+   {
+-    sportspad[index].Counter++;
++    sportspad[index].latch[0]=(uint8)-sportspad[index].pending[0];
++    sportspad[index].latch[1]=(uint8)-sportspad[index].pending[1];
++    sportspad[index].pending[0]=sportspad[index].pending[1]=0;
+   }
+-
+-  /* update internal state */
+-  sportspad[index].State = data;
++  sportspad[index].edge=Z80.cycles;
++  sportspad[index].th=data&0x40;
+ }
+ 
+-unsigned char sportspad_1_read(void)
++/* 24 reserved bytes in the existing peripheral state trailer. Explicit endian
++ * encoding also preserves a partial transaction through rollback/netplay. */
++void sportspad_kr_save(uint8 *p)
+ {
+-  return sportspad_read(0);
++  int i,j;
++  for(i=0;i<2;++i,p+=11)
++  {
++    p[0]=sportspad[i].phase|(sportspad[i].relative<<2)|(sportspad[i].th?8:0);
++    for(j=0;j<2;++j) { p[1+j]=sportspad[i].position[j];p[3+j]=sportspad[i].latch[j];p[5+j]=(uint8)sportspad[i].pending[j]; }
++    for(j=0;j<4;++j)p[7+j]=(uint32)sportspad[i].edge>>(j*8);
++  }
++  p[0]=sports_clock;p[1]=sports_clock>>8;
+ }
+-
+-unsigned char sportspad_2_read(void)
++void sportspad_kr_load(const uint8 *p)
+ {
+-  return sportspad_read(4);
++  int i,j;
++  for(i=0;i<2;++i,p+=11)
++  {
++    sportspad[i].phase=p[0]&3;sportspad[i].relative=(p[0]>>2)&1;sportspad[i].th=(p[0]&8)?0x40:0;
++    for(j=0;j<2;++j) { sportspad[i].position[j]=p[1+j];sportspad[i].latch[j]=p[3+j];sportspad[i].pending[j]=(int8)p[5+j]; }
++    sportspad[i].edge=(int32)((uint32)p[7]|((uint32)p[8]<<8)|((uint32)p[9]<<16)|((uint32)p[10]<<24));
++  }
++  sports_clock=(p[0]|(p[1]<<8))%SPORTS_PERIOD;
+ }
+-
+-void sportspad_1_write(unsigned char data, unsigned char mask)
+-{
+-  sportspad_write(0, data, mask);
+-}
+-
+-void sportspad_2_write(unsigned char data, unsigned char mask)
+-{
+-  sportspad_write(1, data, mask);
+-}
++unsigned char sportspad_1_read(void) { return sportspad_read(0); }
++unsigned char sportspad_2_read(void) { return sportspad_read(4); }
++void sportspad_1_write(unsigned char data,unsigned char mask) { sportspad_write(0,data,mask); }
++void sportspad_2_write(unsigned char data,unsigned char mask) { sportspad_write(1,data,mask); }
+--- a/core/input_hw/sportspad.h
++++ b/core/input_hw/sportspad.h
+@@ -46,4 +46,9 @@
+ extern void sportspad_1_write(unsigned char data, unsigned char mask);
+ extern void sportspad_2_write(unsigned char data, unsigned char mask);
+ 
++extern void sportspad_update(int port, int dx, int dy);
++extern void sportspad_end_frame(unsigned cycles);
++extern void sportspad_kr_save(uint8 *p);
++extern void sportspad_kr_load(const uint8 *p);
++
+ #endif
+--- a/core/input_hw/input.c
++++ b/core/input_hw/input.c
+@@ -402,7 +402,7 @@
+   static const uint8 empty[64] = {0};
+   int i;
+   gamepad_kr_load(empty);teamplayer_kr_load(empty);mouse_kr_load(empty);
+-  paddle_kr_load(empty);lightgun_kr_load(empty);
++  paddle_kr_load(empty);lightgun_kr_load(empty);sportspad_kr_load(empty);
+   /* Reset input devices */
+   for (i=0; i<MAX_DEVICES; i++)
+   {
+@@ -505,6 +505,7 @@
+ 
+ void input_end_frame(unsigned int cycles)
+ {
++  if(input.dev[0]==DEVICE_SPORTSPAD || input.dev[4]==DEVICE_SPORTSPAD) sportspad_end_frame(cycles);
+   int i;
+   for (i=0; i<MAX_DEVICES; i++)
+   {
+@@ -553,6 +554,8 @@
+   {
+     memcpy(p+90,"KRMD",4);p[94]=!!(cart.special & HW_MEGASD);
+   }
++  if(input.dev[0]==DEVICE_SPORTSPAD || input.dev[4]==DEVICE_SPORTSPAD)
++  { p[99]=1;sportspad_kr_save(p+100); }
+   h=input_kr_hash(p);for(i=0;i<4;++i)p[KR_INPUT_STATE_SIZE-4+i]=(uint8)(h>>(i*8));
+ }
+ void input_kr_load(const uint8 *p)
+@@ -560,6 +563,7 @@
+   if(memcmp(p,"KRINP001",8))return;
+   gamepad_kr_load(p+8);teamplayer_kr_load(p+72);mouse_kr_load(p+76);
+   paddle_kr_load(p+84);lightgun_kr_load(p+88);
++  if(p[99]==1) sportspad_kr_load(p+100);
+   if (((system_hw & SYSTEM_PBC) != SYSTEM_MD) && !memcmp(p+90,"KRSMS001",8))
+     system_sms_pause_restore(p[98]);
+ }
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -640,8 +640,8 @@
+             break;
+ 
+          case DEVICE_SPORTSPAD:
+-            input.analog[i][0] = (input_state_cb(player, RETRO_DEVICE_ANALOG, 0, RETRO_DEVICE_ID_ANALOG_X) + 0x8000) >> 8;
+-            input.analog[i][1] = (input_state_cb(player, RETRO_DEVICE_ANALOG, 0, RETRO_DEVICE_ID_ANALOG_Y) + 0x8000) >> 8;
++            sportspad_update(i, input_state_cb(player, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X),
++                                input_state_cb(player, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y));
+ 
+             if (ret & (1 << RETRO_DEVICE_ID_JOYPAD_B))
+                temp |= INPUT_BUTTON1;
+@@ -867,8 +867,8 @@
+             break;
+ 
+          case DEVICE_SPORTSPAD:
+-            input.analog[i][0] = (input_state_cb(player, RETRO_DEVICE_ANALOG, 0, RETRO_DEVICE_ID_ANALOG_X) + 0x8000) >> 8;
+-            input.analog[i][1] = (input_state_cb(player, RETRO_DEVICE_ANALOG, 0, RETRO_DEVICE_ID_ANALOG_Y) + 0x8000) >> 8;
++            sportspad_update(i, input_state_cb(player, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_X),
++                                input_state_cb(player, RETRO_DEVICE_MOUSE, 0, RETRO_DEVICE_ID_MOUSE_Y));
+ 
+             if (input_state_cb(player, RETRO_DEVICE_JOYPAD, 0, RETRO_DEVICE_ID_JOYPAD_B))
+                temp |= INPUT_BUTTON1;
+@@ -3603,8 +3603,8 @@
+    else for (port=0;port<2;++port)
+    {
+       unsigned kind=types[port];
+-      if (kind>5 || (kind==1 && !sms) || ((kind==2 || kind==3) && (!md || port!=1)) ||
+-          (kind==4 && !md) || (kind==5 && !sms)) return false;
++      if (kind>6 || (kind==1 && !sms) || ((kind==2 || kind==3) && (!md || port!=1)) ||
++          (kind==4 && !md) || ((kind==5 || kind==6) && !sms)) return false;
+    }
+    for (i=0; i<8; ++i) { physical[i]=0xff; logical[i]=0xff; config.input[i].padtype=NO_DEVICE; }
+    if (mode)
+@@ -3634,11 +3634,11 @@
+       for(port=0;port<2;++port)
+       {
+          unsigned kind=types[port];
+-         if (kind>5 || (kind==1 && !sms) || ((kind==2 || kind==3) && (!md || port!=1)) ||
+-             (kind==4 && !md) || (kind==5 && !sms)) return false;
++         if (kind>6 || (kind==1 && !sms) || ((kind==2 || kind==3) && (!md || port!=1)) ||
++             (kind==4 && !md) || ((kind==5 || kind==6) && !sms)) return false;
+          if (!(connected & (1u<<port))) { input.system[port]=NO_SYSTEM; continue; }
+          input.system[port] = kind==1 ? SYSTEM_LIGHTPHASER : kind==2 ? SYSTEM_MENACER :
+-             kind==3 ? SYSTEM_JUSTIFIER : kind==4 ? SYSTEM_MOUSE : kind==5 ? SYSTEM_PADDLE : SYSTEM_GAMEPAD;
++             kind==3 ? SYSTEM_JUSTIFIER : kind==4 ? SYSTEM_MOUSE : kind==5 ? SYSTEM_PADDLE : kind==6 ? SYSTEM_SPORTSPAD : SYSTEM_GAMEPAD;
+          physical[slots]=port*4;logical[slots++]=port;
+          if(kind==3) {physical[slots]=5;logical[slots++]=chain?2:0xff;}
+       }
+--- a/core/input_hw/input.h
++++ b/core/input_hw/input.h
+@@ -168,6 +168,7 @@
+ extern void input_init(void);
+ extern void input_reset(void);
+ extern void input_refresh(void);
++extern void sportspad_update(int port, int dx, int dy);
+ extern void input_end_frame(unsigned int cycles);
+ 
+ #define KR_INPUT_STATE_SIZE 128

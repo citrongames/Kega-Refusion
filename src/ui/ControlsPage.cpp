@@ -247,11 +247,12 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     analogSensitivityLabel_ = new QLabel(Localization::text(QStringLiteral("Скорость стика")), this);
     analogSensitivitySlider_ = new QSlider(Qt::Horizontal, this);
     analogSensitivitySlider_->setRange(25, 400);
+    analogSensitivitySlider_->setMinimumWidth(110);
     analogSensitivitySlider_->setObjectName(QStringLiteral("analogSensitivitySlider"));
     analogSensitivityValue_ = new QLabel(this);
     auto* sensitivityRow = new QHBoxLayout;
     sensitivityRow->setContentsMargins(0, 0, 0, 0);
-    sensitivityRow->addWidget(analogSensitivityLabel_);
+    gameOptions->addWidget(analogSensitivityLabel_, 2, 2);
     sensitivityRow->addWidget(analogSensitivitySlider_, 1);
     sensitivityRow->addWidget(analogSensitivityValue_);
     gameOptions->addLayout(sensitivityRow, 3, 2);
@@ -438,7 +439,9 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     connect(analogSensitivitySlider_, &QSlider::valueChanged, this, [this](int value) {
         analogSensitivityValue_->setText(QStringLiteral("%1 %").arg(value));
         if (refreshing_) return;
-        draft().analogSensitivity = value;
+        if (selectedProfile() == ConsoleProfile::Pico || draft().aimSource == AimSource::Mouse)
+            draft().mouseSensitivity = value;
+        else draft().analogSensitivity = value;
         dirty_.insert(draftKey());
     });
     connect(tabs_, &QTabBar::currentChanged, this, [this](int index) {
@@ -815,6 +818,7 @@ void ControlsPage::refreshContents() {
         } else if (sms && selectedPlayer() < 2) {
             deviceTypeBox_->addItem(QStringLiteral("Light Phaser"), int(ControllerType::LightPhaser));
             deviceTypeBox_->addItem(QStringLiteral("SMS Paddle"), int(ControllerType::Paddle));
+            deviceTypeBox_->addItem(QStringLiteral("Sports Pad"), int(ControllerType::SportsPad));
         }
     }
     deviceTypeBox_->setCurrentIndex(deviceTypeBox_->findData(
@@ -834,13 +838,14 @@ void ControlsPage::refreshContents() {
     showCrosshairBox_->setVisible(mapping.connected && gun);
     showCrosshairBox_->setChecked(mapping.showCrosshair);
     gameTable_->setColumnHidden(3, !(gun || analog));
+    const bool mouseSpeed = profile == ConsoleProfile::Pico || mapping.aimSource == AimSource::Mouse;
     const bool sensitivityVisible = mapping.connected &&
-        mapping.controllerType == ControllerType::Mouse &&
-        mapping.aimSource == AimSource::LeftStick;
+        (isRelativeController(mapping.controllerType) || profile == ConsoleProfile::Pico);
+    analogSensitivityLabel_->setText(Localization::text(mouseSpeed ? QStringLiteral("Скорость мыши") : QStringLiteral("Скорость стика")));
     analogSensitivityLabel_->setVisible(sensitivityVisible);
     analogSensitivitySlider_->setVisible(sensitivityVisible);
     analogSensitivityValue_->setVisible(sensitivityVisible);
-    analogSensitivitySlider_->setValue(qBound(25, mapping.analogSensitivity, 400));
+    analogSensitivitySlider_->setValue(qBound(25, mouseSpeed ? mapping.mouseSensitivity : mapping.analogSensitivity, 400));
     analogSensitivityValue_->setText(QStringLiteral("%1 %").arg(analogSensitivitySlider_->value()));
     refreshDevices();
     deadzoneSlider_->setValue(qBound(5, mapping.deadzonePercent, 60));

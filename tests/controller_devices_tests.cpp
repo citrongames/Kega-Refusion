@@ -1,4 +1,6 @@
 #include "core/LibretroHost.h"
+#include "core/MovieSession.h"
+#include "core/RewindBuffer.h"
 #include "net/NetplayTimeline.h"
 #include <QCoreApplication>
 #include <QDir>
@@ -137,6 +139,27 @@ QByteArray paddleRom() {
     rom.replace(0x7ff0,8,"TMR SEGA"); rom[0x7fff]=char(0x4c);
     return rom;
 }
+QByteArray sportsRom(bool absolute) {
+    QByteArray rom(32768, char(0)); int pc=0;
+    auto b=[&](unsigned v){rom[pc++]=char(v);};
+    auto sample=[&](unsigned port,unsigned address){b(0xdb);b(port);b(0x32);b(address);b(address>>8);};
+    b(0xf3);b(0x31);b(0xf0);b(0xdf);
+    // Host releases the program after supplying movement and taking a snapshot.
+    const int wait=pc;b(0x3a);b(0);b(0xc1);b(0xb7);b(0x28);b(wait-(pc+1));
+    if(absolute) {
+        for(unsigned i=0;i<512;++i) {sample(0xdc,0xc200+i*2);sample(0xdd,0xc201+i*2);}
+    } else {
+        b(0x3e);b(0xa5);b(0xd3);b(0x3f);
+        for(unsigned packet=0;packet<2;++packet) for(unsigned phase=0;phase<4;++phase) {
+            b(0x3e);b(phase&1?0xa5:0x05);b(0xd3);b(0x3f);
+            for(int n=0;n<(phase==0?80:40);++n)b(0); // 80/40 us settling time
+            sample(0xdc,0xc000+packet*8+phase*2);
+            sample(0xdd,0xc001+packet*8+phase*2);
+        }
+    }
+    b(0x76);
+    rom.replace(0x7ff0,8,"TMR SEGA");rom[0x7fff]=char(0x4c);return rom;
+}
 unsigned jcartNibble(quint16 data,unsigned pad) {
     return (data >> (pad ? 8 : 0)) & 15;
 }
@@ -152,6 +175,66 @@ void networkInput(LibretroHost& host,int role,quint16 buttons,int x=0,int y=0,
     contributions.append(qMakePair(role,localInput(buttons,x,y)));
     const auto merged=NetplayTimeline::merge(contributions,relativeRolesMask);
     NetplayTimeline::apply(host,merged);
+}
+void sportsPad(const QString& core) {
+    for(bool absolute:{false,true}) {
+        QTemporaryDir temp;const auto path=temp.filePath("sports.sms");writeFile(path,sportsRom(absolute));
+        Probe probe(core,temp.path());QString error;
+        check(probe.host.load(path,error),qPrintable(error));
+        for(unsigned i=0;i<2;++i) {probe.host.setControllerConnected(i,true);check(probe.host.setControllerKind(i,ControllerType::SportsPad),"Sports Pad selection");}
+        check(probe.host.hardReset(error),qPrintable(error));
+        // Canonical inputs travel through the same merge/apply path as a peer.
+        // Supply both players in one canonical network packet.
+        QList<QPair<int,MovieInput>> inputs{{1,localInput(1u,37,-21)},{2,localInput(1u<<8,-45,60)}};
+        NetplayTimeline::apply(probe.host,NetplayTimeline::merge(inputs,3));
+        probe.frames(1);
+        probe.host.setPointer(0,0,0);probe.host.setPointer(1,0,0);
+        const auto state=probe.host.serialize();check(!state.isEmpty(),"Sports Pad save");
+        auto run=[&](){auto* ram=static_cast<unsigned char*>(probe.memory(RETRO_MEMORY_SYSTEM_RAM));ram[0x100]=1;probe.frames(1);return QByteArray(reinterpret_cast<char*>(ram),0x600);};
+        const auto expected=run();check(probe.host.unserialize(state),"Sports Pad restore");check(run()==expected,"Sports Pad restored wire phase/motion differed");
+        if(!absolute) {
+            auto nib=[&](int phase,int player){unsigned dc=(unsigned char)expected[phase*2],dd=(unsigned char)expected[phase*2+1];return player?((dc>>6)|((dd&3)<<2)):(dc&15);};
+            check((nib(0,0)*16+nib(1,0))==219 && (nib(2,0)*16+nib(3,0))==21,"Sports Pad P1 X/Y relative deltas");
+            check((nib(0,1)*16+nib(1,1))==45 && (nib(2,1)*16+nib(3,1))==196,"Sports Pad P2 X/Y relative deltas");
+            for(int i=4;i<8;++i)check(nib(i,0)==0 && nib(i,1)==0,"Sports Pad repeated motion without new input");
+            check(((unsigned char)expected[0]&0x30)==0x20 && ((unsigned char)expected[1]&0xc)==4,"Sports Pad independent buttons");
+        } else {
+            unsigned seen[2]={};
+            for(int i=0;i<512;++i) {
+                unsigned dc=(unsigned char)expected[0x200+i*2],dd=(unsigned char)expected[0x201+i*2];
+                // DC/DD are sampled separately; only P1 flags and nibble are atomic.
+                unsigned v=dc&0x3f;
+                if(v==2)seen[0]|=1;if(v==0x15)seen[0]|=2;if(v==14)seen[0]|=4;if(v==0x1b)seen[0]|=8;if(v==0x36)seen[0]|=16;
+                (void)dd;
+            }
+            check(seen[0]==31,"Sports Pad absolute clock, axes or buttons");
+        }
+        check(probe.host.inputDisplay().players[0].device==InputDisplayDevice::SportsPad,"Sports Pad OSD identity");
+        MovieSession movie(probe.host,temp.path());
+        const auto moviePath=temp.filePath("sports.krm");
+        check(movie.startRecording(moviePath,error),qPrintable(error));
+        QByteArray rewind;
+        for(int frame=0;frame<24;++frame) {
+            MovieInput input=localInput(frame&1?1u:0u,frame%5-2,frame%7-3);
+            input.aim[1]=quint16(qint16(-4))|(quint64(quint16(qint16(2)))<<16);
+            check(movie.beforeFrame(input,error),qPrintable(error));probe.frames(1);movie.afterFrame();
+            if(frame==11)rewind=movie.captureRewind();
+        }
+        const auto end=probe.host.serialize();
+        check(movie.restoreRewind(rewind,error),qPrintable(error));
+        for(int frame=12;frame<24;++frame) {
+            MovieInput input=localInput(frame&1?1u:0u,frame%5-2,frame%7-3);
+            input.aim[1]=quint16(qint16(-4))|(quint64(quint16(qint16(2)))<<16);
+            check(movie.beforeFrame(input,error),qPrintable(error));probe.frames(1);movie.afterFrame();
+        }
+        check(probe.host.serialize()==end,"Sports Pad movie rewind changed native state");
+        check(movie.finish(false,error) && movie.play(moviePath,false,error),qPrintable(error));
+        for(int frame=0;frame<24;++frame) {check(movie.beforeFrame({},error),qPrintable(error));probe.frames(1);movie.afterFrame();}
+        check(probe.host.serialize()==end,"Sports Pad recorded motion playback differed");
+        check(movie.finish(false,error),qPrintable(error));
+
+    }
+    std::puts("PASS: Sports Pad relative/absolute wires, two ports, network input, native restore");
 }
 void jcart(const QString& core) {
     QTemporaryDir temp; check(temp.isValid(),"J-Cart probe directory");
@@ -429,7 +512,7 @@ int main(int argc,char** argv) {
             crossOsMouse(core,QString::fromLocal8Bit(argv[3]),mode==QStringLiteral("--write"));
             return 0;
         }
-        jcart(core); mouse(core); paddle(core); unsupportedHardware(core);
+        jcart(core); mouse(core); paddle(core); sportsPad(core); unsupportedHardware(core);
         std::puts("PASS: original ROM J-Cart routing, dual mouse and paddle protocols, disconnected slots and native state restore");
         return 0;
     } catch(const std::exception& failure) {

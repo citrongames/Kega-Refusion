@@ -6,7 +6,7 @@
 
 enum class InputDisplayDevice : quint8 {
     None, MegaDrive3, MegaDrive6, MasterSystem, GameGear, SG1000,
-    LightPhaser, Menacer, Justifier, Mouse, Paddle, Pico
+    LightPhaser, Menacer, Justifier, Mouse, Paddle, Pico, SportsPad
 };
 
 struct InputDisplaySlot {

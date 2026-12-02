@@ -999,6 +999,14 @@ void testInputDisplayOverlay() {
     state.players[1].y = -1;
     view.setInputDisplay(state);
     require(render(view) != stillMouse, "mouse direction arrow did not respond to motion");
+    state.players[1].device=InputDisplayDevice::SportsPad;
+    state.players[1].x=state.players[1].y=0;
+    view.setInputDisplay(state);const auto stillSports=render(view);
+    state.players[1].x=1;state.players[1].buttons=1u;
+    view.setInputDisplay(state);const auto activeSports=render(view);
+    require(activeSports!=stillSports,"Sports Pad direction/button indicator did not respond");
+    require(render(view)==activeSports,"Sports Pad indicator changed without input");
+
     view.setInputDisplayEnabled(false);
     require(render(view) == baseline, "disabled input display left overlay pixels");
 }

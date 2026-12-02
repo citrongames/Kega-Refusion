@@ -983,6 +983,16 @@ void testControlsLayout(MainWindow& window) {
         QApplication::processEvents();
         choose(type, int(ControllerType::Paddle), QStringLiteral("SMS Paddle"));
         outerFits(QStringLiteral("SMS Paddle"));
+        choose(type, int(ControllerType::SportsPad), QStringLiteral("Sports Pad"));
+        outerFits(QStringLiteral("Sports Pad"));
+        auto* speed=dialog->findChild<QSlider*>(QStringLiteral("analogSensitivitySlider"));
+        check(speed && speed->isVisible(),QStringLiteral("Sports Pad speed missing"));
+        const auto sportsPreview=qEnvironmentVariable("KEGA_SPORTS_PREVIEW");
+        if(!sportsPreview.isEmpty())check(dialog->grab().save(sportsPreview),QStringLiteral("Sports Pad preview failed"));
+        choose(profile,int(ConsoleProfile::Pico),QStringLiteral("Pico"));
+        outerFits(QStringLiteral("Pico mouse speed"));
+        check(speed && speed->isVisible(),QStringLiteral("Pico mouse speed missing"));
+        choose(profile,int(ConsoleProfile::MasterSystem),QStringLiteral("Master System"));
         choose(type, int(ControllerType::LightPhaser), QStringLiteral("Light Phaser"));
         outerFits(QStringLiteral("Light Phaser"));
 

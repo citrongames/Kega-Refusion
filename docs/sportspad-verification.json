@@ -1,0 +1,81 @@
+{
+  "date": "2026-12-02",
+  "coreReference": "3a55432",
+  "hardwareProbes": [
+    "original synthetic SMS: two relative Sports Pads, independent buttons and signed deltas, no repeated movement",
+    "original synthetic SMS: five-phase absolute mode",
+    "native state restores matching RAM and wire output",
+    "movie hard-reset recording, rewind branch and playback: identical native state",
+    "canonical network contribution merge/apply for both logical ports"
+  ],
+  "frontendChecks": [
+    "input_tests: type restrictions, bindings, separate mouse/stick speeds and Pico speed",
+    "debug_menu_tests --controls-layout: Sports Pad and Pico speed fit default dialog",
+    "osd_tests --input-display-only: motion/button indicators and unchanged-frame cache",
+    "lua_runtime_tests --examples-only: Sports Pad included in the shipped input example",
+    "netplay_session_tests --multitap: existing two-process GGPO pad/gun topology regression"
+  ],
+  "realGames": [
+    {
+      "game": "Great Ice Hockey (Japan, USA)",
+      "frames": 2400,
+      "fps": 59.92274340431231,
+      "observed": "rink and live skaters",
+      "stateChecks": {
+        "future_audio_match": true,
+        "future_video_match": true,
+        "rewind_roundtrip": true,
+        "serialize_bytes": 1036288
+      }
+    },
+    {
+      "game": "Sports Pad Football (USA)",
+      "frames": 2400,
+      "fps": 59.92274340431231,
+      "observed": "teams, formations, live play at frame 1200, down/score screen",
+      "stateChecks": {
+        "future_audio_match": true,
+        "future_video_match": true,
+        "rewind_roundtrip": true,
+        "serialize_bytes": 1036288
+      }
+    },
+    {
+      "game": "Sports Pad Soccer (Japan)",
+      "frames": 2400,
+      "fps": 59.92274340431231,
+      "observed": "live pitch and goal kick",
+      "stateChecks": {
+        "future_audio_match": true,
+        "future_video_match": true,
+        "rewind_roundtrip": true,
+        "serialize_bytes": 1036288
+      }
+    }
+  ],
+  "unrelatedCoreComparisons": [
+    {
+      "game": "Sonic The Hedgehog (USA, Europe)",
+      "frames": 1800,
+      "fps": 59.92274340431231,
+      "beforeMs": 951.713943,
+      "afterMs": 948.693901,
+      "videoEqual": true,
+      "audioEqual": true
+    },
+    {
+      "game": "Aladdin (Europe), Master System",
+      "frames": 1800,
+      "fps": 49.7014591857706,
+      "beforeMs": 504.786219,
+      "afterMs": 502.355113,
+      "videoEqual": true,
+      "audioEqual": true
+    }
+  ],
+  "limits": [
+    "Sports Pad network inputs verified through canonical packet merge/apply; no new native Windows interactive or cross-OS match in this batch",
+    "Approximate absolute oscillator and idle-mode selection; physical Control-mode switch not implemented",
+    "Sports Pad Soccer has a documented P2 absolute-mode ROM bug; no game patch included"
+  ]
+}

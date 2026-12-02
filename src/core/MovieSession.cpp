@@ -50,7 +50,7 @@ void applyInput(LibretroHost& host, const MovieInput& input) {
         host.setButtons(p, input.buttons[p]);
     for (unsigned p = 0; p < input.aim.size(); ++p) {
         const quint64 aim = input.aim[p];
-        if(host.controllerKind(p)==ControllerType::Mouse || host.controllerKind(p)==ControllerType::Paddle)
+        if(isAnalogController(host.controllerKind(p)))
             host.setPointer(p,qint16(aim),qint16(aim>>16));
         else host.setGunAim(p, qint16(aim & 0xffff), qint16((aim >> 16) & 0xffff), bool((aim >> 32) & 1));
     }

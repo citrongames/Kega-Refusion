@@ -112,6 +112,7 @@ void ControllerDiagram::updateIllustration() {
     case ControllerType::Menacer: path = QStringLiteral(":/controllers/menacer.png"); break;
     case ControllerType::Justifier: path = QStringLiteral(":/controllers/justifier.png"); break;
     case ControllerType::Mouse: path = QStringLiteral(":/controllers/mouse.png"); break;
+    case ControllerType::SportsPad: path = QStringLiteral(":/controllers/sportspad.png"); break;
     case ControllerType::Paddle: path = QStringLiteral(":/controllers/paddle.png"); break;
     case ControllerType::Pad: break;
     }
@@ -236,6 +237,10 @@ void ControllerDiagram::rebuildTargets() {
         addEllipse(8, QPointF(937, 323), 66, 108);
         addEllipse(3, QPointF(765, 769), 78, 44);
         break;
+    case ControllerType::SportsPad:
+        addCircle(0, QPointF(440, 611), 91);
+        addCircle(8, QPointF(710, 611), 91);
+        break;
     case ControllerType::Paddle:
         // Both physical buttons are electrically the same action.
         addEllipse(0, QPointF(1237, 674), 92, 94);
@@ -355,10 +360,12 @@ QRectF ControllerDiagram::reloadArea() const {
 
 QTransform ControllerDiagram::drawingTransform() const {
     const QRectF area = illustrationArea();
-    const qreal scale = qMin(area.width() / ImageWidth, area.height() / ImageHeight);
+    const QSizeF size = controllerType_ == ControllerType::SportsPad && !illustration_.isNull()
+        ? QSizeF(illustration_.size()) : QSizeF(ImageWidth, ImageHeight);
+    const qreal scale = qMin(area.width() / size.width(), area.height() / size.height());
     QTransform transform;
-    transform.translate(area.center().x() - ImageWidth * scale / 2,
-                        area.center().y() - ImageHeight * scale / 2);
+    transform.translate(area.center().x() - size.width() * scale / 2,
+                        area.center().y() - size.height() * scale / 2);
     transform.scale(scale, scale);
     return transform;
 }
@@ -408,6 +415,7 @@ void ControllerDiagram::paintEvent(QPaintEvent*) {
     case ControllerType::Menacer: name += QStringLiteral(" · Menacer"); break;
     case ControllerType::Justifier: name += QStringLiteral(" · Justifier"); break;
     case ControllerType::Mouse: name += QStringLiteral(" · MD Mouse"); break;
+    case ControllerType::SportsPad: name += QStringLiteral(" · Sports Pad"); break;
     case ControllerType::Paddle: name += QStringLiteral(" · SMS Paddle"); break;
     }
     painter.drawText(QRectF(8, 4, width() - 16, 26), Qt::AlignCenter, name);
@@ -418,7 +426,9 @@ void ControllerDiagram::paintEvent(QPaintEvent*) {
     } else {
         painter.save();
         painter.setTransform(drawingTransform());
-        painter.drawPixmap(QRectF(0, 0, ImageWidth, ImageHeight), illustration_,
+        const QSizeF size = controllerType_ == ControllerType::SportsPad
+            ? QSizeF(illustration_.size()) : QSizeF(ImageWidth, ImageHeight);
+        painter.drawPixmap(QRectF(QPointF(), size), illustration_,
                            QRectF(illustration_.rect()));
         for (const auto& area : areas_)
             drawHighlight(painter, area.target, area.shape);
@@ -438,7 +448,8 @@ void ControllerDiagram::paintEvent(QPaintEvent*) {
         painter.restore();
     }
 
-    if (profile_ == ConsoleProfile::MasterSystem && controllerType_ == ControllerType::Pad && targets_.contains(3)) {
+    if (profile_ == ConsoleProfile::MasterSystem &&
+        (controllerType_ == ControllerType::Pad || controllerType_ == ControllerType::SportsPad) && targets_.contains(3)) {
         const QRectF panel = consolePauseArea();
         const QRectF button(panel.right() - 87, panel.top() + 3, 83, panel.height() - 6);
         painter.setPen(QPen(palette().color(QPalette::Mid), 1));
@@ -523,7 +534,8 @@ void ControllerDiagram::paintEvent(QPaintEvent*) {
 }
 
 int ControllerDiagram::targetAt(const QPointF& point) const {
-    if (profile_ == ConsoleProfile::MasterSystem && controllerType_ == ControllerType::Pad && targets_.contains(3) &&
+    if (profile_ == ConsoleProfile::MasterSystem &&
+        (controllerType_ == ControllerType::Pad || controllerType_ == ControllerType::SportsPad) && targets_.contains(3) &&
         consolePauseArea().contains(point)) return 3;
     if (reloadArea().contains(point)) return 2;
     if (controllerType_ == ControllerType::Menacer) {

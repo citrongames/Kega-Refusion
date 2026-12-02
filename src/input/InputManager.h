@@ -48,7 +48,8 @@ struct PlayerMapping {
     int mouseBinding(ControllerType type, int target, int slot) const { return (slot == 1 ? mouseSecondary : mouse).value(int(type)).value(target, 0); }
     void setMouseBinding(ControllerType type, int target, int slot, int button) { (slot == 1 ? mouseSecondary : mouse)[int(type)][target] = button; }
     int deadzonePercent = 25;
-    int analogSensitivity = 100; // MD Mouse stick speed, percent (25..400).
+    int mouseSensitivity = 100; // Relative mouse speed, percent (25..400), per profile/player.
+    int analogSensitivity = 100; // Relative-device stick speed, percent (25..400).
 };
 class InputManager final : public QObject {
     Q_OBJECT
@@ -83,6 +84,7 @@ public:
     bool sixButton(unsigned player) const;
     ControllerType controllerType(unsigned player) const;
     bool aimWithMouse(unsigned player) const;
+    int mouseSensitivity(unsigned player) const;
     unsigned mouseButtonMask(unsigned player, unsigned qtButtons) const;
     void setNetworkInputSourceEnabled(bool enabled); // transient local P1 pad source for online pad roles
     void setEnabled(bool enabled); // foreground keyboard, pad commands, and mouse input

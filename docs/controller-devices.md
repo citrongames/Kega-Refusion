@@ -9,7 +9,7 @@
 | Mega Drive / Sega CD | Menacer | Порт 2 |
 | Mega Drive / Sega CD | Justifier | Порт 2; второй пистолет в цепочке первого |
 | Master System / Mark III / PBC | Геймпад | Порт 1, порт 2, Master Tap |
-| Master System / Mark III / PBC | Light Phaser, Paddle | Обычный порт 1 или 2 |
+| Master System / Mark III / PBC | Light Phaser, Paddle, Sports Pad | Обычный порт 1 или 2 |
 | Game Gear / SG-1000 | Штатное управление | Без перечисленных дополнительных устройств |
 
 В этой версии при использовании многопортового адаптера интерфейс предлагает только геймпады для всей выбранной схемы. Это ограничение реализации смешанных схем, а не утверждение, что любая такая комбинация невозможна на оригинальном оборудовании.
@@ -65,3 +65,50 @@ until released; a held or drifting axis no longer blocks a new button. A centere
 move directly from one extreme to its opposite between polls without losing that wizard
 step. Axis state is sampled only by the existing capture polling and vectors are reused;
 there are no new timers, file writes or allocations in normal gameplay.
+
+
+## Sports Pad and mouse speed (2026-12-02)
+
+Select **Sports Pad** on either ordinary Master System port in Controls. Movement
+can use the physical mouse (with the existing capture/Esc behaviour) or the left
+stick. Buttons 1/2 default to left/right mouse; console Pause stays a separate
+binding. Two Sports Pads have independent state. Adapters still accept ordinary
+pads only. The settings artwork and compact OSD share the trackball/right,
+buttons/left layout. Lua identifies the device as `sportspad`.
+
+**Mouse speed** is independently configurable for MD Mouse, Sports Pad and the
+Pico profile, 25–400%, default 100%. The existing stick-speed setting remains
+separate. Pico applies it only to relative mouse accessories, not absolute pen
+coordinates. Scaling occurs before input recording/network transmission; peers
+and playback receive the already sampled motion, without scaling it again.
+
+The core now receives relative trackball movement instead of treating a centred
+analog stick as an absolute byte. Relative Sports transactions latch signed X/Y
+motion and clear the accumulated movement on acquisition. The self-clocked
+absolute Sports protocol sends coordinates and button/phase flags. Selection
+follows TH traffic, without ROM names/checksums. This is a high-level protocol
+model, not a dump of the controller MCU: the five absolute phases are approximated
+as equal intervals (~238 us total), and constant-low TH after a three-second idle
+grace selects absolute mode. The mechanical Control/8-way compatibility switch
+is not modelled; select the normal pad for ordinary games.
+
+Protocol reference: [JoppyFurr's physical-controller measurements](https://www.smspower.org/forums/20657-SportsPadInvestigation).
+[MAME's Sports Pad notes](https://github.com/mamedev/mame/blob/master/src/devices/bus/sms_ctrl/sportsjp.cpp)
+describe a separate **ROM bug** in Sports Pad Soccer's player-2 absolute-mode
+routine at $12D1; this implementation does not patch that cartridge.
+
+Both pads and the oscillator occupy 24 previously reserved bytes in the existing
+128-byte input trailer; native save size stays unchanged. There are no additional
+threads, timers, queues or per-frame allocations. Device callbacks only run when
+Sports Pad is connected; controller artwork loads only when the selected device
+changes, while the OSD uses the existing changed-input cache.
+
+Targeted checks: original two-port relative/absolute ROM probes, button routing,
+no repeated relative motion, native restore, movie playback and rewind; Lua input
+example; compact settings and OSD caching; existing two-process multitap/GGPO
+routing regression. Real-game checks reached live play in Great Ice Hockey
+(Japan/USA), Sports Pad Football (USA) and Sports Pad Soccer (Japan), with matching
+video/audio after state restore. These are gameplay samples, not full matches or
+a new Windows/Linux network playthrough. Windows interactive testing remains
+with the user. Details and before/after measurements are in
+[sportspad-verification.json](sportspad-verification.json).

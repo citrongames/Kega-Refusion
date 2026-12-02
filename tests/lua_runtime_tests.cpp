@@ -185,6 +185,10 @@ void checkControllerExample(ScriptRuntime& runtime, LibretroHost& host,
             start();input.aim[0]=quint16(-123);
             require(sample(input).contains("-123"),"Paddle coordinate");
             runtime.stopAll();runtime.takeUpdates();
+            require(host.setControllerKind(0,ControllerType::SportsPad),"Select Sports Pad");
+            start();input.aim[0]=quint16(-23)|(quint64(quint16(17))<<16);
+            require(sample(input).contains("-23"),"Sports Pad relative coordinates");
+            runtime.stopAll();runtime.takeUpdates();
             require(host.setControllerKind(0,ControllerType::LightPhaser),"Select Light Phaser");
             start();input.aim[0]=0;sample(input);
             runtime.stopAll();runtime.takeUpdates();

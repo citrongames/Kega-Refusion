@@ -1294,6 +1294,7 @@ void testAnalogControllers() {
     mouse.deviceKey = keyForId(manager.devices(), mouseStick.id);
     mouse.aimSource = AimSource::LeftStick;
     mouse.analogSensitivity = 400;
+    mouse.mouseSensitivity = 175;
     manager.setMapping(ConsoleProfile::MegaDrive, 0, mouse);
     double mouseDx = 0, mouseDy = 0;
     QObject::connect(&manager, &InputManager::mouseMotion, &manager,
@@ -1309,7 +1310,8 @@ void testAnalogControllers() {
     {
         InputManager reopened(path);
         require(reopened.mapping(ConsoleProfile::MegaDrive, 0).controllerType == ControllerType::Mouse &&
-                reopened.mapping(ConsoleProfile::MegaDrive, 0).analogSensitivity == 400,
+                reopened.mapping(ConsoleProfile::MegaDrive, 0).analogSensitivity == 400 &&
+                reopened.mouseSensitivity(0) == 175,
                 "MD Mouse type or sensitivity did not persist");
     }
 
@@ -1353,6 +1355,16 @@ void testAnalogControllers() {
     manager.setMapping(ConsoleProfile::MasterSystem, 0, paddle);
     require(manager.mouseButtonMask(0, unsigned(Qt::LeftButton)) == 1u,
             "Paddle mouse action did not map to joypad B");
+    auto sports=manager.mapping(ConsoleProfile::MasterSystem,0);
+    sports.controllerType=ControllerType::SportsPad;
+    manager.setMapping(ConsoleProfile::MasterSystem,0,sports);
+    require(manager.controllerType(0)==ControllerType::SportsPad &&
+            manager.mouseButtonMask(0,unsigned(Qt::LeftButton))==1u &&
+            manager.mouseButtonMask(0,unsigned(Qt::RightButton))==(1u<<8),"Sports Pad selection/button defaults");
+    auto pico=manager.mapping(ConsoleProfile::Pico,0);pico.mouseSensitivity=225;
+    manager.setMapping(ConsoleProfile::Pico,0,pico);manager.setProfile(ConsoleProfile::Pico);
+    require(manager.mouseSensitivity(0)==225,"Pico speed is not selected by console profile");
+    manager.setProfile(ConsoleProfile::MasterSystem);
     auto invalidPaddle = manager.mapping(ConsoleProfile::MasterSystem, 2);
     invalidPaddle.controllerType = ControllerType::Paddle;
     manager.setMapping(ConsoleProfile::MasterSystem, 2, invalidPaddle);

@@ -305,6 +305,23 @@ inline void mouse(QPainter& p, const InputDisplaySlot& s) {
     }
 }
 
+inline void sportsPad(QPainter& p, const InputDisplaySlot& s) {
+    QPainterPath shape;
+    shape.moveTo(6,5);shape.lineTo(51,5);shape.quadTo(54,5,55,9);
+    shape.lineTo(57,26);shape.quadTo(57,29,54,29);shape.lineTo(3,29);
+    shape.quadTo(0,29,1,25);shape.lineTo(3,9);shape.quadTo(4,5,6,5);
+    body(p,shape);
+    miniButton(p,QRectF(11,10,5,1.8),false);miniButton(p,QRectF(21,10,5,1.8),false);
+    button(p,12,21,3.2,down(s,0),QColor(146,65,66,245));
+    button(p,22,21,3.2,down(s,8),QColor(146,65,66,245));
+    p.setPen(QPen(rim(),0.7));p.setBrush(QColor(220,182,45));
+    p.drawEllipse(QPointF(41,17.5),7.5,7.5);
+    if(s.x || s.y) {
+        const QPointF delta(qBound(-1,int(s.x),1)*4.0,qBound(-1,int(s.y),1)*4.0);
+        p.setPen(QPen(pressed(),1.4));p.drawLine(QPointF(41,17.5),QPointF(41,17.5)+delta);
+    }
+}
+
 inline void paddle(QPainter& p, const InputDisplaySlot& s) {
     QPainterPath shape;
     shape.addRoundedRect(QRectF(2, 5, 54, 23), 4, 4);
@@ -333,6 +350,7 @@ inline void device(QPainter& p, const InputDisplaySlot& s) {
     case InputDisplayDevice::Justifier: justifier(p, s); break;
     case InputDisplayDevice::Mouse: mouse(p, s); break;
     case InputDisplayDevice::Paddle: paddle(p, s); break;
+    case InputDisplayDevice::SportsPad: sportsPad(p,s); break;
     case InputDisplayDevice::Pico: pico(p,s); break;
     case InputDisplayDevice::None: break;
     }
@@ -348,7 +366,7 @@ struct RowGeometry {
 inline InputDisplayState visualState(InputDisplayState state) {
     for (auto& slot : state.players) {
         if (slot.device == InputDisplayDevice::Paddle) slot.y = 0;
-        else if (slot.device != InputDisplayDevice::Mouse) slot.x = slot.y = 0;
+        else if (slot.device != InputDisplayDevice::Mouse && slot.device != InputDisplayDevice::SportsPad) slot.x = slot.y = 0;
         if (slot.device != InputDisplayDevice::LightPhaser &&
             slot.device != InputDisplayDevice::Menacer &&
             slot.device != InputDisplayDevice::Justifier) slot.offscreen = false;

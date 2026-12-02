@@ -370,7 +370,7 @@ void EmulationSession::setControllerSixButton(unsigned port, bool sixButton) {
 }
 void EmulationSession::setControllerKind(unsigned player, ControllerType type) {
     if (networkMode_.load() == 2) return; // Host snapshots own hardware; local bindings do not send it back.
-    if (player < MaxControllerPlayers && int(type) >= 0 && int(type) <= int(ControllerType::Paddle))
+    if (player < MaxControllerPlayers && int(type) >= 0 && int(type) <= int(ControllerType::SportsPad))
         enqueue({Type::ControllerKind,{},int(player) | (int(type) << 3)});
 }
 void EmulationSession::setGunAim(unsigned player, int x, int y, bool offscreen) {
@@ -1033,7 +1033,7 @@ void EmulationSession::run() {
         for (unsigned player = 0; player < MaxControllerPlayers; ++player)
             input.buttons[player] = quint16(buttons_[player].load());
         for (unsigned player = 0; player < MaxGunPlayers; ++player) {
-            if(host.controllerKind(player)==ControllerType::Mouse || (host.isPico() && ((host.picoProfile()>>9)&3) && player==0)) {
+            if(isRelativeController(host.controllerKind(player)) || (host.isPico() && ((host.picoProfile()>>9)&3) && player==0)) {
                 const auto pending=mouseSnapshots[player]=mouseMotion_[player].load();
                 input.aim[player] = quint16(qint16(std::clamp(int(qint16(pending)),-255,255))) |
                     (quint64(quint16(qint16(std::clamp(int(qint16(pending>>16)),-255,255))))<<16);
@@ -1054,7 +1054,7 @@ void EmulationSession::run() {
             if(picoInput_[19]==input.pico[19])picoInput_[19]=0;
             // Relative Pico mouse motion uses the same generation-aware path below.
         }
-        for(unsigned player=0;player<MaxGunPlayers;++player) if(host.controllerKind(player)==ControllerType::Mouse || (host.isPico() && ((host.picoProfile()>>9)&3) && player==0)) {
+        for(unsigned player=0;player<MaxGunPlayers;++player) if(isRelativeController(host.controllerKind(player)) || (host.isPico() && ((host.picoProfile()>>9)&3) && player==0)) {
             auto& motion=mouseMotion_[player];
             auto previous=motion.load();
             // A focus/topology reset invalidates this sample; never subtract it from new input.

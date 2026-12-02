@@ -134,9 +134,10 @@ constexpr Controller Controllers[] = {
     {"mouse", {"right", "left", nullptr, "middle", nullptr, nullptr, nullptr, nullptr, "wheelDown"},
                AxisX | AxisY},
     {"paddle", {"button"}, AxisX},
-    {"pico", {"red", nullptr,nullptr,nullptr,"up","down","left","right","pen"}}
+    {"pico", {"red", nullptr,nullptr,nullptr,"up","down","left","right","pen"}},
+    {"sportspad", {"button1", nullptr, nullptr, "pause", nullptr, nullptr, nullptr, nullptr, "button2"}, AxisX | AxisY}
 };
-static_assert(std::size(Controllers) == size_t(InputDisplayDevice::Pico) + 1);
+static_assert(std::size(Controllers) == size_t(InputDisplayDevice::SportsPad) + 1);
 
 struct InputOverride {
     InputDisplayDevice device = InputDisplayDevice::None;

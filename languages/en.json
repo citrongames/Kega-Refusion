@@ -1764,6 +1764,8 @@
     "Не удалось сохранить выбор BIOS.": "Could not save the BIOS selection.",
     "Недоступен: %1": "Unavailable: %1",
     "Выбор применяется при следующей загрузке игры или включении питания.": "The selection applies when loading a game or cycling power.",
-    "Invalid Pico zone file": "Invalid Pico zone file"
+    "Invalid Pico zone file": "Invalid Pico zone file",
+    "Скорость мыши": "Mouse speed",
+    "Игрок %1 · Sports Pad (порт %2)": "Player %1 · Sports Pad (port %2)"
   }
 }

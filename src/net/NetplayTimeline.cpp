@@ -49,7 +49,7 @@ unsigned NetplayTimeline::localInputSource(int role,const QJsonObject& configura
     const unsigned target=unsigned(role-1);
     if(target>=unsigned(controllers.size()))return 0;
     const int kind=controllers[int(target)].toObject().value("kind").toInt(-1);
-    if(kind<=int(ControllerType::Pad) || kind>int(ControllerType::Paddle))return 0;
+    if(kind<=int(ControllerType::Pad) || kind>int(ControllerType::SportsPad))return 0;
     for(unsigned source=0;source<MaxGunPlayers && source<unsigned(controllers.size());++source) {
         const auto device=controllers[int(source)].toObject();
         if(device.value("connected").toBool() && device.value("kind").toInt(-1)==kind)return source;
@@ -98,7 +98,7 @@ void NetplayTimeline::apply(LibretroHost& h,const MovieInput& in) {
     for (unsigned p=0;p<MaxGunPlayers;++p) {
         const int x=qint16(in.aim[p]),y=qint16(in.aim[p]>>16);
         const auto kind=h.controllerKind(p);
-        if(kind==ControllerType::Mouse || kind==ControllerType::Paddle) h.setPointer(p,x,y);
+        if(isAnalogController(kind)) h.setPointer(p,x,y);
         else h.setGunAim(p,x,y,bool(in.aim[p]&(quint64(1)<<32)));
     }
 }

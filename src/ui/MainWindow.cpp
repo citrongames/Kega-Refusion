@@ -270,7 +270,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(input_, &InputManager::paddleMoved, this, [this](unsigned player, int position) {
         session_.setPaddlePosition(player, position);
     });
-    connect(view_, &GameView::analogMouseMotion, this, &MainWindow::deliverMouseMotion);
+    connect(view_, &GameView::analogMouseMotion, this, [this](unsigned player,double dx,double dy) {
+        const double scale = input_->mouseSensitivity(player) / 100.0;
+        deliverMouseMotion(player,dx*scale,dy*scale);
+    });
     connect(view_, &GameView::analogPaddleMoved, this, [this](unsigned player, int position) {
         session_.setPaddlePosition(player, position);
     });
@@ -3503,7 +3506,7 @@ void MainWindow::showCheatSearch() {
 void MainWindow::deliverMouseMotion(unsigned player, double dx, double dy) {
     const bool picoMouse=player==0 && picoWindows_ && picoWindows_->hasMouse();
     if (player >= MaxGunPlayers || (!picoMouse && (!input_->isConnected(player) ||
-        input_->controllerType(player) != ControllerType::Mouse)) ||
+        !isRelativeController(input_->controllerType(player)))) ||
         !std::isfinite(dx) || !std::isfinite(dy)) return;
     const QPointF total = mouseMotionRemainder_[player] + QPointF(dx, dy);
     const double boundedX = std::clamp(total.x(), -32767.999, 32767.999);
@@ -3608,7 +3611,7 @@ void MainWindow::updateGunPresentation() {
             if (presentedControllerKinds_[player] != ControllerType::Paddle ||
                 !presentedControllerConnected_[player])
                 session_.setPaddlePosition(player, 0);
-        } else if (!connected || kind != ControllerType::Mouse) {
+        } else if (!connected || !isRelativeController(kind)) {
             session_.setGunAim(player, 0, 0, true);
         }
         presentedControllerKinds_[player] = kind;
