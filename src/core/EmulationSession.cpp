@@ -16,6 +16,7 @@
 #include "AchievementsClient.h"
 #include <QtEndian>
 #include "RewindBuffer.h"
+#include "RewindAudio.h"
 #include "ScriptStateEnvelope.h"
 #include "FramePacer.h"
 #include "PerformanceMetrics.h"
@@ -577,6 +578,7 @@ void EmulationSession::setRewind(bool enabled) {
     } else rewind_.store(enabled);
 }
 void EmulationSession::setRewindEnabled(bool enabled) { rewindEnabled_.store(enabled); }
+void EmulationSession::setRewindAudioEnabled(bool enabled) { rewindAudioEnabled_.store(enabled); }
 void EmulationSession::setRewindSpeed(bool accelerate, int fixedFactor) {
     rewindFactor_.store(accelerate ? 0 : std::clamp(fixedFactor,1,16));
 }
@@ -1128,11 +1130,13 @@ void EmulationSession::run() {
     FrameWaiter waiter;
     pacer.reset(nowNs());
     PlaybackResampler resampler;
+    RewindAudio rewindAudio;
+    bool rewindAudioEnabled = rewindAudioEnabled_.load();
     QByteArray slowAudio;
     qsizetype slowOffset = 0;
     qint64 slowStartNs = 0, slowDeadlineNs = 0;
     auto clearAudio = [&] {
-        slowAudio.clear(); slowDeadlineNs = 0; resampler = {};
+        slowAudio.clear(); slowDeadlineNs = 0; resampler = {}; rewindAudio.reset();
         audioClockAvailable_.store(false); emit audioReset();
     };
     bool networkAchievementTracking=false;
@@ -1450,7 +1454,8 @@ void EmulationSession::run() {
                                         inputDisplayEnabled ? &frameInput : nullptr,scripts.captureTimeline());
     };
     auto restorePreviousFrame = [&](bool exactStep, int steps = 1) {
-        QByteArray state, restoredScriptData;
+        QByteArray state, restoredScriptData, previewAudio;
+        const bool captureAudio = !exactStep && rewindAudioEnabled;
         QImage frame;
         double aspect = 4.0 / 3.0;
         InputDisplayState previousInput;
@@ -1475,10 +1480,11 @@ void EmulationSession::run() {
                 auto runInput = [&](const MovieInput& controls, bool singleField, bool publish) {
                     if (controls.commands & MovieTape::SoftReset) host.reset();
                     NetplayTimeline::apply(host,controls);
-                    host.runRewindPreviewFrame(true,singleField,publish);
+                    host.runRewindPreviewFrame(true,singleField,publish,captureAudio && publish);
                 };
                 if (replay.firstFieldControls) runInput(*replay.firstFieldControls,false,false);
                 runInput(replay.controls,replay.singleFieldFallback,true);
+                if (captureAudio) previewAudio = host.audio();
                 frame = host.frame(); aspect = host.aspectRatio();
                 if(networkMode && host.linkCableEnabled()) {
                     frame=combineLinkPreview(host.frameForLinkRole(1),host.aspectRatioForLinkRole(1),
@@ -1516,6 +1522,10 @@ void EmulationSession::run() {
         scriptEvent(ScriptEvent::Rewind);
         if (!selected.isNull()) presentFrame(selected,aspect,{},host.inputViewport(),scriptOverlay);
         if (networkMode) { networkRewindImage = frame; networkRewindAspect = aspect; }
+        if (captureAudio) {
+            const auto pcm = rewindAudio.convert(previewAudio,host.sampleRate());
+            if (!pcm.isEmpty()) emit audioSamples(pcm,host.sampleRate());
+        }
         movieStatus(exactStep && movie.active());
         refreshMegaLdSide();
         return true;
@@ -3405,6 +3415,10 @@ void EmulationSession::run() {
             } else {rewindStatus(networkRemoteRewinding);networkRewindImage={};networkRewindLinkPreview.clear();}
         }
         if (reverse) {
+            const bool requestedAudio = rewindAudioEnabled_.load();
+            if (rewindAudioEnabled != requestedAudio) {
+                rewindAudioEnabled = requestedAudio; clearAudio();
+            }
             rewindStatus(true);
             int factor = rewindFactor_.load();
             if (factor == 0) {

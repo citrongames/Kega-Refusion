@@ -357,6 +357,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     session_.setFastForwardFactor(fastForwardFactor_);
     session_.setGameSpeedPercent(gameSpeedPercent_);
     session_.setRewindEnabled(rewindEnabled_);
+    session_.setRewindAudioEnabled(settings_.value(QStringLiteral("emulation/rewindAudio"), true).toBool());
     session_.setRewindSpeed(rewindAccelerate_, rewindFixedFactor_);
     session_.setRewindMemoryMiB(settings_.value(QStringLiteral("emulation/rewindMemoryMiB"), 128).toInt());
     view_->setFastForwardFactor(fastForwardFactor_);
@@ -2575,6 +2576,10 @@ void MainWindow::editSettings(int initialPage) {
     recordHistory->setObjectName(QStringLiteral("rewindHistoryEnabled"));
     recordHistory->setChecked(rewindEnabled_);
     rewind->addRow(recordHistory);
+    auto* rewindAudio = new QCheckBox(Localization::text(QStringLiteral("Звук при перемотке назад")), &dialog);
+    rewindAudio->setObjectName(QStringLiteral("rewindAudioEnabled"));
+    rewindAudio->setChecked(settings_.value(QStringLiteral("emulation/rewindAudio"), true).toBool());
+    rewind->addRow(rewindAudio);
     const int memoryMiB = qBound(16, settings_.value(QStringLiteral("emulation/rewindMemoryMiB"), 128).toInt(), 1024);
     auto* rewindMemory = new QSpinBox(&dialog);
     rewindMemory->setObjectName(QStringLiteral("rewindMemoryLimit"));
@@ -3378,6 +3383,10 @@ void MainWindow::editSettings(int initialPage) {
             }
             rewindAction_->setEnabled(session_.hasGame() && rewindEnabled_ && !achievementsHardcore_);
             updateRewind();
+        }
+        if (rewindAudio->isChecked() != settings_.value(QStringLiteral("emulation/rewindAudio"), true).toBool()) {
+            settings_.setValue(QStringLiteral("emulation/rewindAudio"), rewindAudio->isChecked());
+            session_.setRewindAudioEnabled(rewindAudio->isChecked());
         }
         if (rewindMemory->value() != memoryMiB) {
             settings_.setValue(QStringLiteral("emulation/rewindMemoryMiB"), rewindMemory->value());

@@ -1035,7 +1035,7 @@ void LibretroHost::endRewindPreview() {
         rewindPreview_ = rewindPreviewBeforeScope_;
     }
 }
-void LibretroHost::runRewindPreviewFrame(bool renderVideo, bool singleFieldFallback, bool publishVideo) {
+void LibretroHost::runRewindPreviewFrame(bool renderVideo, bool singleFieldFallback, bool publishVideo, bool captureAudio) {
     struct PreviewScope {
         bool& flag; bool previous;
         explicit PreviewScope(bool& value):flag(value),previous(value) {flag=true;}
@@ -1043,8 +1043,8 @@ void LibretroHost::runRewindPreviewFrame(bool renderVideo, bool singleFieldFallb
     } scope(rewindPreview_);
     if(linkPeer_) {
         PreviewScope peerScope(linkPeer_->rewindPreview_);
-        runFrame(renderVideo,false);
-    } else runFrame(renderVideo,false);
+        runFrame(renderVideo,captureAudio);
+    } else runFrame(renderVideo,captureAudio);
     if (renderVideo && publishVideo && loaded_) {
         if (api_->rewind_video) api_->rewind_video(singleFieldFallback ? 4 : 3);
         if (linkPeer_) {

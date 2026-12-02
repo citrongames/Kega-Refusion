@@ -74,7 +74,7 @@ public:
     bool previewLoadedState();
     void beginRewindPreview();
     void endRewindPreview();
-    void runRewindPreviewFrame(bool renderVideo = true, bool singleFieldFallback = false, bool publishVideo = true);
+    void runRewindPreviewFrame(bool renderVideo = true, bool singleFieldFallback = false, bool publishVideo = true, bool captureAudio = false);
     bool frameInputPolled() const;
     bool supportsInputPollMetrics() const;
     void setExpansionDevices(ExpansionMode cd, ExpansionMode x32);

@@ -65,6 +65,7 @@ QByteArray frameBackRom(){
 int main(int argc,char** argv){
  QCoreApplication app(argc,argv);
  try {
+ const bool rewindAudioOnly=argc==3 && QString::fromLocal8Bit(argv[2])==QLatin1String("--rewind-audio");
  const bool achievementsOnly=argc==3 && QString::fromLocal8Bit(argv[2])==QLatin1String("--achievements");
  const bool achievementLoadingOnly=argc==3 && QString::fromLocal8Bit(argv[2])==QLatin1String("--achievements-loading");
  const bool spriteOnly=argc==3 && QString::fromLocal8Bit(argv[2])==QLatin1String("--sprite-ownership");
@@ -76,13 +77,18 @@ int main(int argc,char** argv){
  const bool timerOnly=argc==3 && QString::fromLocal8Bit(argv[2])==QLatin1String("--run-timer");
  const bool rewindResetsOnly=argc==3 && QString::fromLocal8Bit(argv[2])==QLatin1String("--rewind-resets");
  const bool checksumOnly=argc==3 && QString::fromLocal8Bit(argv[2])==QLatin1String("--checksum");
- require(argc==2 || rewindResetsOnly || spriteOnly || fastOnly || checksumOnly || portsOnly || achievementsOnly || achievementLoadingOnly || frameBackOnly || inputDisplayOnly || timerOnly || speedOnly,"core argument required");QTemporaryDir temp;require(temp.isValid(),"temporary directory");
+ require(argc==2 || rewindAudioOnly || rewindResetsOnly || spriteOnly || fastOnly || checksumOnly || portsOnly || achievementsOnly || achievementLoadingOnly || frameBackOnly || inputDisplayOnly || timerOnly || speedOnly,"core argument required");QTemporaryDir temp;require(temp.isValid(),"temporary directory");
  QByteArray rom(32768,'\0');qToBigEndian<quint32>(0xffff00,rom.data());qToBigEndian<quint32>(0x200,rom.data()+4);
  rom.replace(0x100,16,QByteArray("SEGA MEGA DRIVE ",16));rom.replace(0x1f0,3,"USA");rom[0x200]=char(0x60);rom[0x201]=char(0xfe);
- if(frameBackOnly || inputDisplayOnly || rewindResetsOnly || timerOnly)rom=frameBackRom();
+ if(rewindAudioOnly || frameBackOnly || inputDisplayOnly || rewindResetsOnly || timerOnly)rom=frameBackRom();
  if(spriteOnly){
   const auto program=QByteArray::fromHex("33fc800400c0000433fc814400c0000460fe");
   rom.replace(0x200,program.size(),program);
+ }
+ if(rewindAudioOnly) {
+  // Start a real PSG tone, then run the ordinary input-sensitive fixture.
+  const auto sound=QByteArray::fromHex("13fc008000c0001113fc001000c0001113fc009000c000114ef900000200");
+  qToBigEndian<quint32>(0x400,rom.data()+4);rom.replace(0x400,sound.size(),sound);
  }
  const auto path=temp.filePath("original.md");QFile file(path);require(file.open(QIODevice::WriteOnly) && file.write(rom)==rom.size(),"ROM fixture");file.close();
  EmulationSession session(QString::fromLocal8Bit(argv[1]),temp.path());
@@ -92,6 +98,27 @@ int main(int argc,char** argv){
  QObject::connect(&session,&EmulationSession::errorOccurred,&app,[&](const QString& s){++errors;std::fprintf(stderr,"%s\n",qPrintable(s));});
  QObject::connect(&session,&EmulationSession::actionCompleted,&app,[&](const QString&){++actions;});
  QObject::connect(&session,&EmulationSession::effectivePauseChanged,&app,[&](bool p){paused=p;});
+ if(rewindAudioOnly) {
+  std::atomic<int> chunks{0},nonzero{0};std::atomic<bool> reversing{false};
+  QObject::connect(&session,&EmulationSession::audioSamples,&app,[&](const QByteArray& pcm,int){
+   ++chunks;for(char c:pcm)if(c){++nonzero;break;}
+  },Qt::DirectConnection);
+  QObject::connect(&session,&EmulationSession::rewindingChanged,&app,[&](bool enabled){reversing=enabled;},Qt::DirectConnection);
+  const auto settle=[&](int ms){QElapsedTimer t;t.start();while(t.elapsed()<ms){QCoreApplication::processEvents();QThread::msleep(2);}};
+  session.setRewindSpeed(false,1);session.loadGame(path);waitFor([&]{return frames>=80;});
+  session.setRewind(true);waitFor([&]{return reversing.load();});
+  const int begin=chunks.load(),soundBegin=nonzero.load();waitFor([&]{return chunks>=begin+8;});
+  require(nonzero>soundBegin,"rewind emitted silence instead of PSG");
+  session.setRewindAudioEnabled(false);settle(80);const int muted=chunks.load();settle(100);
+  require(chunks==muted && reversing,"disabled rewind audio leaked PCM or stopped rewind");
+  session.setRewindAudioEnabled(true);waitFor([&]{return chunks>muted;});
+  session.setPaused(true);waitFor([&]{return paused;});settle(40);const int atPause=chunks.load();settle(80);
+  require(chunks==atPause,"paused rewind emitted PCM");
+  session.backFrame();settle(80);require(chunks==atPause,"manual frame-back emitted PCM");
+  session.setRewind(false);session.setPaused(false);waitFor([&]{return chunks>=atPause+5;});
+  session.shutdown();require(errors==0,"rewind audio session error");
+  std::puts("PASS: rewind PSG output, live toggle, pause/frame-back silence and forward resume");return 0;
+ }
  if(inputDisplayOnly){
   InputDisplayState shown;
   int changes=0,closed=0;

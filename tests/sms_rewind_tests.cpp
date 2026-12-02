@@ -120,6 +120,15 @@ void replay(const QString& core, const QString& suffix, ControllerType type, boo
             std::fprintf(stderr,"PCM mismatch %s device=%d frame=%d checkpoint=%d bytes=%lld expected=%lld\n",qPrintable(label),int(type),target,predecessor,static_cast<long long>(host.audio().size()),static_cast<long long>(expected.audio.size()));
             check(false,"8-bit replay changed PCM audio");
         }
+        if (!baseline) {
+            host.beginRewindPreview();
+            check(host.restoreRewindState(refs[size_t(target-1)].rewind),"audio preview predecessor");
+            apply(inputs[size_t(target)]);
+            host.runRewindPreviewFrame(true,false,true,true);
+            check(host.audio()==expected.audio,"rewind audio differs from original frame");
+            check(host.restoreRewindState(expected.rewind),"audio preview canonical boundary");
+            host.endRewindPreview();
+        }
         ++comparisons;
     }
     // Restore a held-Pause checkpoint while the discarded future is released,

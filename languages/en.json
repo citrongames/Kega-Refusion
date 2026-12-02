@@ -714,6 +714,7 @@
     "Закрыть игру": "Close game",
     "Записи ввода (*.krm)": "Input recordings (*.krm)",
     "Записи ввода (*.krm);;Все файлы (*)": "Input recordings (*.krm);;All files (*)",
+    "Звук при перемотке назад": "Sound during rewind",
     "Записывать историю перемотки": "Record rewind history",
     "Записывать с этого места в новый файл": "Record from here to a new file",
     "Записывать с этого места…": "Record from here…",
