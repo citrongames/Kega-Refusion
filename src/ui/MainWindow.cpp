@@ -944,20 +944,6 @@ void MainWindow::buildMenus() {
     updateRecentMenu();
     movieMenu_ = fileMenu->addMenu(Localization::text(QStringLiteral("Ввод")));
     movieMenu_->setObjectName(QStringLiteral("movieMenu"));
-    tasAction_=movieMenu_->addAction(Localization::text(QStringLiteral("Редактор ввода (TAS)…")));
-    tasAction_->setObjectName(QStringLiteral("tasEditor"));
-    connect(tasAction_,&QAction::triggered,this,[this] {
-        if(!tasDialog_) {
-            tasDialog_=new TasEditorDialog(this);
-            tasDialog_->setDefaultDirectory(DataFolders::path(dataPath_,QStringLiteral("movies")));
-            connect(tasDialog_,&TasEditorDialog::command,this,[this](const TasCommand& command){
-                if(!session_.tasCommand(command))view_->showOsd(Localization::text(QStringLiteral("Очередь команд TAS заполнена.")),1500,QStringLiteral("tas"));
-                else if(command.kind==TasCommand::Record && command.value){activateWindow();view_->setFocus();updateInputEnabled();}
-            });
-        }
-        tasDialog_->show();tasDialog_->raise();tasDialog_->activateWindow();
-    });
-    movieMenu_->addSeparator();
     movieRecordAction_ = movieMenu_->addAction(Localization::text(QStringLiteral("Начать запись…")));
     movieRecordAction_->setObjectName(QStringLiteral("movieRecord"));
     connect(movieRecordAction_, &QAction::triggered, this, [this] {
@@ -1026,6 +1012,20 @@ void MainWindow::buildMenus() {
         updateMovieActions();
         session_.stopMovie();
         view_->setFocus();
+    });
+    movieMenu_->addSeparator();
+    tasAction_=movieMenu_->addAction(Localization::text(QStringLiteral("Редактор ввода (TAS)…")));
+    tasAction_->setObjectName(QStringLiteral("tasEditor"));
+    connect(tasAction_,&QAction::triggered,this,[this] {
+        if(!tasDialog_) {
+            tasDialog_=new TasEditorDialog(this);
+            tasDialog_->setDefaultDirectory(DataFolders::path(dataPath_,QStringLiteral("movies")));
+            connect(tasDialog_,&TasEditorDialog::command,this,[this](const TasCommand& command){
+                if(!session_.tasCommand(command))view_->showOsd(Localization::text(QStringLiteral("Очередь команд TAS заполнена.")),1500,QStringLiteral("tas"));
+                else if(command.kind==TasCommand::Record && command.value){activateWindow();view_->setFocus();updateInputEnabled();}
+            });
+        }
+        tasDialog_->show();tasDialog_->raise();tasDialog_->activateWindow();
     });
     videoMenu_ = fileMenu->addMenu(Localization::text(QStringLiteral("Видео")));
     videoMenu_->setObjectName(QStringLiteral("videoMenu"));

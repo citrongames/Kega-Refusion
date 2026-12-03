@@ -18,6 +18,7 @@
 #include <QPushButton>
 #include <QScrollBar>
 #include <QShortcut>
+#include <QStyle>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QTableView>
@@ -218,8 +219,14 @@ TasEditorDialog::TasEditorDialog(QWidget* parent):QDialog(parent,Qt::Dialog|Qt::
     players_->setPopupMode(QToolButton::InstantPopup);playersMenu_=new QMenu(players_);players_->setMenu(playersMenu_);
     players_->setToolTip(trt("Показ и запись выбранных игроков"));files->addWidget(players_);layout->addLayout(files);
     auto* transport=new QHBoxLayout;
-    button(transport,"◀",[&]{TasCommand c;c.kind=TasCommand::Step;c.value=-1;emit command(c);});
-    button(transport,"▶|",[&]{TasCommand c;c.kind=TasCommand::Step;c.value=1;emit command(c);});
+    // Real Qt icons avoid font fallback/emoji glyphs in the transport controls.
+    auto frameButton=[&](int direction,const char* label,QStyle::StandardPixmap icon) {
+        auto* b=button(transport,"",[this,direction]{TasCommand c;c.kind=TasCommand::Step;c.value=direction;emit command(c);});
+        b->setIcon(style()->standardIcon(icon));b->setIconSize(QSize(16,16));b->setFixedWidth(32);
+        b->setToolTip(trt(label));b->setAccessibleName(trt(label));
+    };
+    frameButton(-1,"Предыдущий кадр",QStyle::SP_MediaSkipBackward);
+    frameButton(1,"Следующий кадр",QStyle::SP_MediaSkipForward);
     play_=button(transport,"Воспроизвести",[&]{TasCommand c;c.kind=TasCommand::Play;c.value=!snapshot_.playing;emit command(c);});
     record_=button(transport,"Запись поверх",[&]{TasCommand c;c.kind=TasCommand::Record;c.value=!snapshot_.recording;
         c.mask=quint16(playerMask_&availablePlayers_);emit command(c);});
