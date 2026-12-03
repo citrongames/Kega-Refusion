@@ -30,7 +30,7 @@ The usual forward/backward frame hotkeys and their held repeats also work.
   explicitly. A changed input can naturally produce a different later game outcome.
 
 For bounded memory on all supported Qt versions, the table displays an 8,192-row
-window. The arrow buttons below it browse adjacent windows; Go reaches any frame.
+window. Previous section / Next section browse adjacent windows; Go reaches any frame.
 This does not limit project length. Only a small visible range is sent to the GUI.
 
 ## Record over an existing section

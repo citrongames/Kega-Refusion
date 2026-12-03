@@ -278,8 +278,11 @@ TasEditorDialog::TasEditorDialog(QWidget* parent):QDialog(parent,Qt::Dialog|Qt::
         menu.exec(grid_->viewport()->mapToGlobal(point));
     });
     auto* edits=new QHBoxLayout;
-    button(edits,"◀ 8192",[&]{model_->moveWindow(model_->base>TasTableModel::WindowRows?model_->base-TasTableModel::WindowRows:0);follow_->setChecked(false);grid_->scrollToTop();requestRows();});
-    button(edits,"8192 ▶",[&]{if(model_->base+TasTableModel::WindowRows<snapshot_.frames){model_->moveWindow(model_->base+TasTableModel::WindowRows);follow_->setChecked(false);grid_->scrollToTop();requestRows();}});
+    auto* previous=button(edits,"Предыдущий участок",[&]{model_->moveWindow(model_->base>TasTableModel::WindowRows?model_->base-TasTableModel::WindowRows:0);follow_->setChecked(false);grid_->scrollToTop();requestRows();});
+    auto* next=button(edits,"Следующий участок",[&]{if(model_->base+TasTableModel::WindowRows<snapshot_.frames){model_->moveWindow(model_->base+TasTableModel::WindowRows);follow_->setChecked(false);grid_->scrollToTop();requestRows();}});
+    previous->setIcon(style()->standardIcon(QStyle::SP_ArrowLeft));
+    next->setIcon(style()->standardIcon(QStyle::SP_ArrowRight));
+    for(auto* b:{previous,next})b->setToolTip(trt("Переход между участками таблицы по %1 кадров. Длина записи не ограничена размером участка.").arg(TasTableModel::WindowRows));
     button(edits,"Копировать",[&]{editRange(TasCommand::Copy);});button(edits,"Вставить",[&]{editRange(TasCommand::Paste);});
     button(edits,"Вставить кадры…",[&]{editRange(TasCommand::Insert);});button(edits,"Удалить кадры",[&]{editRange(TasCommand::Delete);});
     button(edits,"Очистить ввод",[&]{editRange(TasCommand::Clear);});edits->addStretch();layout->addLayout(edits);
@@ -366,7 +369,7 @@ void TasEditorDialog::saveProject(bool exportMovie) {
 }
 bool TasEditorDialog::confirmDiscard() {
     if(!snapshot_.dirty)return true;
-    return QMessageBox::question(this,trt("Редактор ввода (TAS)"),trt("Закрыть проект без сохранения изменений?"),QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Discard;
+    return QMessageBox::question(this,trt("Редактор ввода (TAS)"),trt("Закрыть проект без сохранения изменений?"),QMessageBox::Yes|QMessageBox::No,QMessageBox::No)==QMessageBox::Yes;
 }
 void TasEditorDialog::reject(){close();}
 void TasEditorDialog::closeEvent(QCloseEvent* e){if(!confirmDiscard()){e->ignore();return;}send(TasCommand::Close);QDialog::closeEvent(e);}

@@ -1862,6 +1862,9 @@
     "Первый кадр": "First frame",
     "Последний кадр": "Last frame",
     "Показ и запись выбранных игроков": "Show and record selected players",
-    "Игроки": "Players"
+    "Игроки": "Players",
+    "Предыдущий участок": "Previous section",
+    "Следующий участок": "Next section",
+    "Переход между участками таблицы по %1 кадров. Длина записи не ограничена размером участка.": "Browse table sections of %1 frames. Section size does not limit the recording length."
   }
 }
