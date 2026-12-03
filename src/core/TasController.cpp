@@ -260,6 +260,7 @@ TasSnapshot TasController::snapshot() const {
     result.frames=input_.size();result.position=state.position;result.target=state.target;
     result.revision=input_.lastChange().revision;result.first=first_;result.viewRequest=viewRequest_;
     result.canUndo=input_.canUndo();result.canRedo=input_.canRedo();result.clipboard=!clipboard_.empty();
+    result.calculatedThrough=state.calculatedThrough;
     result.cacheBytes=state.cacheBytes;result.inputBytes=input_.inputBytesUsed();
     result.topology=host_.inputDisplay(false);
     result.markers=input_.markers();result.branches=input_.branches();

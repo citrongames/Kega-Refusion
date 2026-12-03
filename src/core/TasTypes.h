@@ -25,6 +25,7 @@ struct TasSnapshot {
     bool active=false,busy=false,seeking=false,playing=false,recording=false,dirty=false;
     bool canUndo=false,canRedo=false,clipboard=false,frameValid=false;
     quint64 frames=0,position=0,target=0,revision=0,first=0,viewRequest=0;
+    quint64 calculatedThrough=0;
     qsizetype cacheBytes=0,inputBytes=0;
     double fps=60;
     QString error,path,gameName;

@@ -3,7 +3,7 @@
 #include <QDialog>
 #include <optional>
 class QTableView;
-class QComboBox;
+class QListWidget;
 class QToolButton;
 class QMenu;
 class QLabel;
@@ -41,8 +41,9 @@ private:
     QMenu* playersMenu_;
     unsigned playerMask_=0xff,availablePlayers_=0;
     void updatePlayerSelection();
-    QComboBox* markers_;
-    QComboBox* branches_;
+    QListWidget* markers_;
+    QListWidget* branches_;
+    QLabel* mode_;
     QSpinBox* frame_;
     QLabel* status_;
     QLabel* error_;

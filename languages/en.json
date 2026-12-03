@@ -1865,6 +1865,20 @@
     "Игроки": "Players",
     "Предыдущий участок": "Previous section",
     "Следующий участок": "Next section",
-    "Переход между участками таблицы по %1 кадров. Длина записи не ограничена размером участка.": "Browse table sections of %1 frames. Section size does not limit the recording length."
+    "Переход между участками таблицы по %1 кадров. Длина записи не ограничена размером участка.": "Browse table sections of %1 frames. Section size does not limit the recording length.",
+    "Текущий кадр": "Current frame",
+    "Выделение": "Selection",
+    "Нужен расчёт": "Needs calculation",
+    "Отметки и варианты": "Markers and branches",
+    "Добавить отметку": "Add marker",
+    "Удалить отметку": "Remove marker",
+    "Сохранить вариант": "Save branch",
+    "Удалить вариант": "Remove branch",
+    "Нет проекта": "No project",
+    "Запись поверх — идёт": "Recording over input",
+    "Запись поверх — пауза": "Recording over input — paused",
+    "Пересчёт": "Recalculating",
+    "Воспроизведение": "Playback",
+    "Просмотр — пауза": "Playback — paused"
   }
 }

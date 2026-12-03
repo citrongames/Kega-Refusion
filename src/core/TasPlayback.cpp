@@ -36,7 +36,7 @@ bool TasPlayback::open(QString& error) {
     if(!movie_.beginEditing(input_,error)) return false;
     initial_=input_.initialState();metadata_=input_.metadata();
     revision_=input_.lastChange().revision;
-    target_=0; ++request_; active_=true; seeking_=false; frameValid_=true;
+    target_=calculatedThrough_=0; ++request_; active_=true; seeking_=false; frameValid_=true;
     // Initial recordings start at power-on, before the first rendered frame.
     QImage blank(1,1,QImage::Format_RGB32);blank.fill(Qt::black);
     host_.restoreFramePreview(blank,host_.aspectRatio());
@@ -45,7 +45,7 @@ bool TasPlayback::open(QString& error) {
 bool TasPlayback::close(QString& error,bool unload) {
     error.clear();
     if(active_ && !movie_.finish(unload,error))return false;
-    active_=seeking_=frameValid_=false;initial_.clear();metadata_={};clearCache();++request_;
+    active_=seeking_=frameValid_=false;calculatedThrough_=0;initial_.clear();metadata_={};clearCache();++request_;
     return true;
 }
 void TasPlayback::erase(std::map<quint64,Checkpoint>::iterator it) {
@@ -106,6 +106,7 @@ bool TasPlayback::synchronize(QString& error) {
         return fail(error,"Начало записи TAS изменилось. Откройте её заново.");
     }
     const quint64 boundary=change.revision==revision_+1?change.firstFrame:0;
+    calculatedThrough_=std::min({calculatedThrough_,boundary,input_.size()});
     for(auto it=cache_.upper_bound(boundary);it!=cache_.end();) {auto old=it++;erase(old);}
     seeking_=false;++request_;revision_=change.revision;
     if(movie_.position()>boundary) {
@@ -170,6 +171,7 @@ TasPlayback::Result TasPlayback::advance(QString& error,unsigned frameBudget,qin
             const bool render=i+2>=count;
             host_.runRewindPreviewFrame(render,false,i+1==count,false);
             movie_.afterFrame();++executed;
+            calculatedThrough_=std::max(calculatedThrough_,movie_.position());
             captureCheckpoint();
         }
         frameValid_=true;
@@ -191,7 +193,8 @@ bool TasPlayback::cancel(QString& error) {
 }
 void TasPlayback::observeFrame() {
     if(!active_ || seeking_ || input_.lastChange().revision!=revision_)return;
-    frameValid_=true;target_=movie_.position();captureCheckpoint();
+    frameValid_=true;target_=movie_.position();
+    calculatedThrough_=std::max(calculatedThrough_,movie_.position());captureCheckpoint();
 }
 bool TasPlayback::wantsTimeline() const {
     return active_ && !seeking_ && movie_.position()%interval_==0 && cache_.find(movie_.position())!=cache_.end();
@@ -208,5 +211,5 @@ QByteArray TasPlayback::timelineAtCursor() const {
 TasPlayback::Status TasPlayback::status() const {
     const bool current=active_ && input_.lastChange().revision==revision_;
     return {active_,current && seeking_,current && frameValid_,movie_.position(),target_,
-            revision_,request_,bytes_,cache_.size()};
+            revision_,request_,bytes_,cache_.size(),current?calculatedThrough_:0};
 }

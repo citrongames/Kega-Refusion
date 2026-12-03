@@ -5,7 +5,10 @@
 #include <QAbstractTableModel>
 #include <QApplication>
 #include <QCloseEvent>
-#include <QComboBox>
+#include <QListWidget>
+#include <QSplitter>
+#include <QStyledItemDelegate>
+#include <QPainter>
 #include <QCheckBox>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -33,6 +36,10 @@
 
 namespace {
 QString trt(const char* s){return Localization::text(QString::fromUtf8(s));}
+constexpr int CurrentFrameRole=Qt::UserRole+1;
+constexpr int NeedsCalculationRole=Qt::UserRole+2;
+const QColor CursorColor(24,160,151), PendingColor(206,139,36), PressedColor(36,139,83);
+QVariant selectedId(QListWidget* list) {return list->currentItem()?list->currentItem()->data(Qt::UserRole):QVariant{};}
 struct Column {QString title;unsigned player=0,field=0;quint16 mask=0;bool check=false;};
 }
 class TasTableModel final : public QAbstractTableModel {
@@ -53,7 +60,10 @@ public:
     QVariant headerData(int section,Qt::Orientation orientation,int role) const override {
         if(role!=Qt::DisplayRole)return {};
         if(orientation==Qt::Vertical)return section;
-        return section==0?trt("Кадр"):columns.value(section-1).title;
+        if(section==0)return trt("Кадр");
+        auto title=columns.value(section-1).title;
+        if(title.startsWith(QLatin1Char('P')) && title.size()>2 && title[1].isDigit() && title[2]==QLatin1Char(' '))title[2]=QLatin1Char('\n');
+        return title;
     }
     const MovieInput* row(int index) const {
         if(index<0 || frame(index)<state.first || frame(index)-state.first>=quint64(state.rows.size()))return nullptr;
@@ -80,8 +90,8 @@ public:
     QVariant data(const QModelIndex& index,int role) const override {
         if(!index.isValid())return {};
         if(role==Qt::TextAlignmentRole)return int(Qt::AlignCenter);
-        if(role==Qt::BackgroundRole && frame(index.row())==state.position)
-            return QApplication::palette().highlight().color().lighter(150);
+        if(role==CurrentFrameRole)return frame(index.row())==state.position;
+        if(role==NeedsCalculationRole)return frame(index.row())>=state.calculatedThrough;
         if(index.column()==0) {
             bool marked=false;QStringList names;
             for(const auto& mark:state.markers)if(mark.frame==frame(index.row())){marked=true;if(role==Qt::ToolTipRole)names.push_back(mark.name);}
@@ -92,7 +102,7 @@ public:
         const auto* input=row(index.row());if(!input)return role==Qt::DisplayRole?QVariant(QStringLiteral("…")):QVariant{};
         const auto& col=columns[index.column()-1];const auto v=value(*input,col);
         if(role==Qt::CheckStateRole && col.check)return v?Qt::Checked:Qt::Unchecked;
-        if(role==Qt::DisplayRole)return col.check?QVariant{}:QVariant(v);
+        if(role==Qt::DisplayRole)return col.check?(v?QVariant(col.title.startsWith(QLatin1Char('P')) && col.title.size()>2 && col.title[1].isDigit()?col.title.mid(3):QStringLiteral("●")):QVariant{}):QVariant(v);
         if(role==Qt::EditRole)return v;
         return {};
     }
@@ -164,13 +174,50 @@ public:
     void update(const TasSnapshot& next,unsigned selectedPlayers) {
         const bool reset=state.frames!=next.frames || state.metadata!=next.metadata || !(state.topology==next.topology) || playerMask!=selectedPlayers;
         if(reset)beginResetModel();
-        const auto oldFirst=state.first,oldCount=quint64(state.rows.size()),oldPosition=state.position;
+        const auto oldFirst=state.first,oldCount=quint64(state.rows.size()),oldPosition=state.position,oldCalculated=state.calculatedThrough;
         state=next;playerMask=selectedPlayers;
         if(base>=state.frames)base=0;
         if(reset){rebuildColumns();endResetModel();return;}
         const auto first=std::max(base,std::min(oldFirst,state.first)),last=std::min(base+quint64(rowCount()),std::max(oldFirst+oldCount,state.first+quint64(state.rows.size())));
         if(last>first)emit dataChanged(index(int(first-base),0),index(int(last-1-base),columnCount()-1));
-        for(const auto frame:{oldPosition,state.position})if(frame>=base && frame<base+quint64(rowCount()))emit dataChanged(index(int(frame-base),0),index(int(frame-base),columnCount()-1),{Qt::BackgroundRole});
+        for(const auto frame:{oldPosition,state.position})if(frame>=base && frame<base+quint64(rowCount()))emit dataChanged(index(int(frame-base),0),index(int(frame-base),columnCount()-1));
+        const auto changedFirst=std::max(base,std::min(oldCalculated,state.calculatedThrough));
+        const auto changedLast=std::min(base+quint64(rowCount()),std::max(oldCalculated,state.calculatedThrough));
+        if(changedFirst<changedLast)emit dataChanged(index(int(changedFirst-base),0),index(int(changedLast-1-base),columnCount()-1),{NeedsCalculationRole});
+    }
+};
+// Keep CheckStateRole for keyboard/accessibility and drag editing, but draw a
+// piano roll: blank neutral cells and compact, labelled active buttons.
+class TasCellDelegate final : public QStyledItemDelegate {
+public:
+    using QStyledItemDelegate::QStyledItemDelegate;
+    void paint(QPainter* painter,const QStyleOptionViewItem& option,const QModelIndex& index) const override {
+        QStyleOptionViewItem cell(option);initStyleOption(&cell,index);
+        cell.features&=~QStyleOptionViewItem::HasCheckIndicator;
+        const bool current=index.data(CurrentFrameRole).toBool();
+        const bool pending=index.data(NeedsCalculationRole).toBool();
+        const bool pressed=index.data(Qt::CheckStateRole).toInt()==Qt::Checked;
+        const bool selected=cell.state.testFlag(QStyle::State_Selected);
+        QColor accent=current?CursorColor:PendingColor;
+        if(current || pending) {
+            // Blend with the current palette so both light and dark themes work.
+            const auto base=cell.palette.base().color();const double weight=current?0.27:0.14;
+            cell.backgroundBrush=QColor::fromRgbF(base.redF()*(1-weight)+accent.redF()*weight,
+                base.greenF()*(1-weight)+accent.greenF()*weight,base.blueF()*(1-weight)+accent.blueF()*weight);
+        }
+        if(pressed) {
+            cell.font.setBold(true);
+            if(!selected){cell.backgroundBrush=PressedColor;cell.palette.setColor(QPalette::Text,Qt::white);}
+        }
+        const auto* widget=cell.widget;
+        (widget?widget->style():QApplication::style())->drawControl(QStyle::CE_ItemViewItem,&cell,painter,widget);
+        if(current) {
+            painter->save();painter->setPen(QPen(CursorColor,2));
+            painter->drawLine(cell.rect.topLeft(),cell.rect.topRight());
+            painter->drawLine(cell.rect.bottomLeft(),cell.rect.bottomRight());
+            if(index.column()==0)painter->fillRect(QRect(cell.rect.left(),cell.rect.top(),4,cell.rect.height()),CursorColor);
+            painter->restore();
+        }
     }
 };
 class TasGrid final : public QTableView {
@@ -234,27 +281,56 @@ TasEditorDialog::TasEditorDialog(QWidget* parent):QDialog(parent,Qt::Dialog|Qt::
     button(transport,"Перейти",[&]{follow_->setChecked(true);TasCommand c;c.kind=TasCommand::Seek;c.first=quint64(frame_->value());emit command(c);});
     button(transport,"Отменить переход",[&]{send(TasCommand::Cancel);});
     follow_=new QCheckBox(trt("Следить"),this);follow_->setChecked(true);transport->addWidget(follow_);transport->addStretch();layout->addLayout(transport);
-    auto* locations=new QHBoxLayout;
-    locations->addWidget(new QLabel(trt("Отметки"),this));markers_=new QComboBox(this);markers_->setMinimumContentsLength(12);locations->addWidget(markers_,1);
-    button(locations,"Перейти",[&]{if(markers_->currentIndex()>=0){TasCommand c;c.kind=TasCommand::Seek;c.first=markers_->currentData().toULongLong();emit command(c);}});
-    button(locations,"+",[&]{bool ok=false;const auto name=QInputDialog::getText(this,trt("Отметка"),trt("Название"),QLineEdit::Normal,{},&ok);
+    auto* legend=new QHBoxLayout;
+    mode_=new QLabel(this);mode_->setObjectName("tasMode");legend->addWidget(mode_);legend->addStretch();
+    auto key=[&](const char* title,const QColor& color){
+        auto* label=new QLabel(QStringLiteral("<span style='color:%1'>■</span> %2").arg(color.name(),trt(title).toHtmlEscaped()),this);
+        legend->addWidget(label);
+    };
+    key("Текущий кадр",CursorColor);key("Выделение",palette().highlight().color());key("Нужен расчёт",PendingColor);
+    layout->addLayout(legend);
+    auto* splitter=new QSplitter(Qt::Horizontal,this);splitter->setChildrenCollapsible(false);
+    auto* locations=new QWidget(splitter);locations->setObjectName("tasLocations");locations->setMinimumWidth(210);
+    auto* lists=new QVBoxLayout(locations);lists->setContentsMargins(0,0,0,0);
+    auto* toggle=new QToolButton(this);toggle->setObjectName("tasLocationsToggle");toggle->setText(trt("Отметки и варианты"));
+    toggle->setCheckable(true);toggle->setChecked(true);files->addWidget(toggle);
+    connect(toggle,&QToolButton::toggled,locations,&QWidget::setVisible);
+    connect(toggle,&QToolButton::toggled,this,[this]{requestRows();});
+    lists->addWidget(new QLabel(trt("Отметки"),this));markers_=new QListWidget(this);markers_->setObjectName("tasMarkers");lists->addWidget(markers_,1);
+    auto* markActions=new QHBoxLayout;lists->addLayout(markActions);
+    auto seekMarker=[this]{if(markers_->currentItem()){TasCommand c;c.kind=TasCommand::Seek;c.first=selectedId(markers_).toULongLong();emit command(c);}};
+    button(markActions,"Перейти",seekMarker);
+    connect(markers_,&QListWidget::itemDoubleClicked,this,[seekMarker](QListWidgetItem*){seekMarker();});
+    auto* addMark=button(markActions,"+",[&]{bool ok=false;const auto name=QInputDialog::getText(this,trt("Отметка"),trt("Название"),QLineEdit::Normal,{},&ok);
         if(ok && !name.trimmed().isEmpty()){TasCommand c;c.kind=TasCommand::AddMarker;c.first=selectedRange().first;c.path=name;emit command(c);}});
-    button(locations,"−",[&]{if(markers_->currentIndex()>=0){TasCommand c;c.kind=TasCommand::RemoveMarker;c.first=markers_->currentData().toULongLong();emit command(c);}});
-    locations->addSpacing(12);locations->addWidget(new QLabel(trt("Варианты"),this));branches_=new QComboBox(this);branches_->setMinimumContentsLength(12);locations->addWidget(branches_,1);
-    button(locations,"Применить",[&]{if(branches_->currentIndex()>=0){TasCommand c;c.kind=TasCommand::LoadBranch;c.first=branches_->currentData().toULongLong();emit command(c);}});
-    button(locations,"+",[&]{bool ok=false;const auto name=QInputDialog::getText(this,trt("Вариант"),trt("Название"),QLineEdit::Normal,{},&ok);
+    auto* removeMark=button(markActions,"−",[&]{if(markers_->currentItem()){TasCommand c;c.kind=TasCommand::RemoveMarker;c.first=selectedId(markers_).toULongLong();emit command(c);}});
+    lists->addWidget(new QLabel(trt("Варианты"),this));branches_=new QListWidget(this);branches_->setObjectName("tasBranches");lists->addWidget(branches_,1);
+    auto* branchActions=new QHBoxLayout;lists->addLayout(branchActions);
+    auto loadBranch=[this]{if(branches_->currentItem()){TasCommand c;c.kind=TasCommand::LoadBranch;c.first=selectedId(branches_).toULongLong();emit command(c);}};
+    button(branchActions,"Применить",loadBranch);
+    connect(branches_,&QListWidget::itemDoubleClicked,this,[loadBranch](QListWidgetItem*){loadBranch();});
+    auto* addBranch=button(branchActions,"+",[&]{bool ok=false;const auto name=QInputDialog::getText(this,trt("Вариант"),trt("Название"),QLineEdit::Normal,{},&ok);
         if(ok && !name.trimmed().isEmpty()){TasCommand c;c.kind=TasCommand::SaveBranch;c.path=name;emit command(c);}});
-    button(locations,"−",[&]{if(branches_->currentIndex()>=0){TasCommand c;c.kind=TasCommand::RemoveBranch;c.first=branches_->currentData().toULongLong();emit command(c);}});
-    layout->addLayout(locations);
+    auto* removeBranch=button(branchActions,"−",[&]{if(branches_->currentItem()){TasCommand c;c.kind=TasCommand::RemoveBranch;c.first=selectedId(branches_).toULongLong();emit command(c);}});
+    for(auto* b:{addMark,removeMark,addBranch,removeBranch})b->setFixedWidth(30);
+    addMark->setToolTip(trt("Добавить отметку"));removeMark->setToolTip(trt("Удалить отметку"));
+    addBranch->setToolTip(trt("Сохранить вариант"));removeBranch->setToolTip(trt("Удалить вариант"));
     model_=new TasTableModel(this);auto* grid=new TasGrid(this);grid_=grid;grid_->setObjectName("tasGrid");grid_->setModel(model_);
-    grid_->verticalHeader()->hide();grid_->verticalHeader()->setDefaultSectionSize(24);grid_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);grid_->horizontalHeader()->setDefaultSectionSize(54);
-    grid_->setColumnWidth(0,95);
+    grid_->verticalHeader()->hide();grid_->verticalHeader()->setDefaultSectionSize(22);grid_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);grid_->horizontalHeader()->setDefaultSectionSize(34);
+    grid_->setColumnWidth(0,84);
     grid_->setSelectionMode(QAbstractItemView::ExtendedSelection);grid_->setEditTriggers(QAbstractItemView::DoubleClicked|QAbstractItemView::EditKeyPressed);
-    grid_->setAlternatingRowColors(true);grid_->setContextMenuPolicy(Qt::CustomContextMenu);layout->addWidget(grid_,1);
+    grid_->setAlternatingRowColors(true);grid_->setContextMenuPolicy(Qt::CustomContextMenu);
+    grid_->setItemDelegate(new TasCellDelegate(grid_));
+    splitter->insertWidget(0,grid_);splitter->addWidget(locations);splitter->setStretchFactor(0,1);splitter->setStretchFactor(1,0);
+    splitter->setSizes({740,230});layout->addWidget(splitter,1);
     connect(model_,&QAbstractItemModel::modelReset,this,[this]{
-        grid_->setColumnWidth(0,95);
+        grid_->setColumnWidth(0,84);
         for(int column=1;column<model_->columnCount();++column)
-            grid_->setColumnWidth(column,std::clamp(grid_->fontMetrics().horizontalAdvance(model_->headerData(column,Qt::Horizontal,Qt::DisplayRole).toString())+18,48,180));
+            {
+                const auto lines=model_->headerData(column,Qt::Horizontal,Qt::DisplayRole).toString().split(QLatin1Char('\n'));
+                int width=0;for(const auto& line:lines)width=std::max(width,grid_->fontMetrics().horizontalAdvance(line));
+                grid_->setColumnWidth(column,std::clamp(width+12,model_->columns[column-1].check?30:64,180));
+            }
     });
     model_->edit=[this](const TasCommand& c){emit command(c);};
     grid->group=[this](bool begin){send(begin?TasCommand::BeginGroup:TasCommand::EndGroup);};
@@ -386,13 +462,24 @@ void TasEditorDialog::requestRows() {
 }
 void TasEditorDialog::setSnapshot(const TasSnapshot& next) {
     const auto previousPosition=snapshot_.position;
-    const bool marksChanged=next.revision!=snapshot_.revision || next.active!=snapshot_.active;
+    bool marksChanged=next.markers.size()!=snapshot_.markers.size();
+    if(!marksChanged)for(size_t i=0;i<next.markers.size();++i)marksChanged|=next.markers[i].frame!=snapshot_.markers[i].frame || next.markers[i].name!=snapshot_.markers[i].name;
     bool branchesChanged=next.branches.size()!=snapshot_.branches.size();
     if(!branchesChanged)for(size_t i=0;i<next.branches.size();++i)branchesChanged|=next.branches[i].id!=snapshot_.branches[i].id || next.branches[i].name!=snapshot_.branches[i].name || next.branches[i].frame!=snapshot_.branches[i].frame;
     snapshot_=next;
     setWindowTitle(trt("Редактор ввода (TAS)")+(next.path.isEmpty()?QString():QStringLiteral(" — ")+QFileInfo(next.path).fileName())+(next.dirty?QStringLiteral(" *"):QString()));
-    if(marksChanged){const auto previous=markers_->currentData();markers_->clear();for(const auto& mark:next.markers)markers_->addItem(QString::number(mark.frame)+QStringLiteral(" · ")+mark.name,QVariant::fromValue(mark.frame));const int at=markers_->findData(previous);if(at>=0)markers_->setCurrentIndex(at);}
-    if(branchesChanged){const auto previous=branches_->currentData();branches_->clear();for(const auto& branch:next.branches)branches_->addItem(branch.name+QStringLiteral(" · ")+QString::number(branch.frame),QVariant::fromValue(branch.id));const int at=branches_->findData(previous);if(at>=0)branches_->setCurrentIndex(at);}
+    auto updateList=[](QListWidget* list,const auto& values,auto id,auto text){
+        const auto previous=selectedId(list);const int scroll=list->verticalScrollBar()->value();
+        const QSignalBlocker blocker(list);list->clear();
+        for(const auto& value:values) {
+            auto* item=new QListWidgetItem(text(value),list);item->setData(Qt::UserRole,QVariant::fromValue(id(value)));
+            item->setToolTip(item->text());if(item->data(Qt::UserRole)==previous)list->setCurrentItem(item);
+        }
+        if(!list->currentItem() && list->count())list->setCurrentRow(0);
+        list->verticalScrollBar()->setValue(scroll);
+    };
+    if(marksChanged)updateList(markers_,next.markers,[](const auto& m){return m.frame;},[](const auto& m){return QString::number(m.frame)+QStringLiteral(" · ")+m.name;});
+    if(branchesChanged)updateList(branches_,next.branches,[](const auto& b){return b.id;},[](const auto& b){return QString::number(b.frame)+QStringLiteral(" · ")+b.name;});
     unsigned available=0;
     for(unsigned p=0;p<MaxControllerPlayers;++p)if(next.topology.players[p].device!=InputDisplayDevice::None)available|=1u<<p;
     if(available!=availablePlayers_) {
@@ -411,9 +498,16 @@ void TasEditorDialog::setSnapshot(const TasSnapshot& next) {
         updatePlayerSelection();
     }
     model_->update(next,playerMask_);grid_->setEnabled(next.active && !next.busy);
+    markers_->parentWidget()->setEnabled(next.active && !next.busy);
     undo_->setEnabled(next.canUndo && !next.busy);redo_->setEnabled(next.canRedo && !next.busy);
     play_->setText(trt(next.playing?"Пауза":"Воспроизвести"));record_->setText(trt(next.recording?"Закончить запись":"Запись поверх"));
     play_->setEnabled(next.active && !next.seeking);record_->setEnabled(next.active && (next.recording || (!next.busy && !next.seeking && (playerMask_&availablePlayers_))));
+    const auto modeText=!next.active?trt("Нет проекта"):next.recording?
+        trt(next.playing?"Запись поверх — идёт":"Запись поверх — пауза"):next.seeking?trt("Пересчёт"):
+        trt(next.playing?"Воспроизведение":"Просмотр — пауза");
+    mode_->setText(modeText);
+    auto modePalette=palette();if(next.recording)modePalette.setColor(QPalette::WindowText,palette().base().color().lightness()<128?QColor(255,131,131):QColor(178,34,34));
+    mode_->setPalette(modePalette);auto modeFont=font();modeFont.setBold(true);mode_->setFont(modeFont);
     error_->setText(next.error);status_->setText(next.active?trt("Кадр %1 / %2 · кэш %3 МиБ · ввод %4 МиБ%5")
         .arg(next.position).arg(next.frames).arg(double(next.cacheBytes)/1048576,0,'f',1).arg(double(next.inputBytes)/1048576,0,'f',1)
         .arg(next.seeking?trt(" · переход к %1").arg(next.target):QString()):trt("Создайте проект или импортируйте запись KRM."));

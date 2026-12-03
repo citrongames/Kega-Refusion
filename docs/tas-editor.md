@@ -33,13 +33,21 @@ For bounded memory on all supported Qt versions, the table displays an 8,192-row
 window. Previous section / Next section browse adjacent windows; Go reaches any frame.
 This does not limit project length. Only a small visible range is sent to the GUI.
 
+Pressed buttons are green labelled cells; released buttons are blank. The turquoise
+outline marks the current frame even inside a selection. Selection uses the system
+highlight color. Amber rows have not yet been calculated for the current input;
+edits invalidate the affected suffix. Seeking backwards or evicting cached states
+does not invalidate already calculated input. A reopened project starts without
+calculated results and rebuilds them during replay.
+
 ## Record over an existing section
 
 Seek to the starting boundary, select the players, then choose
 **Record over**. Live input replaces those players only; the remaining players
 and later input stay intact. Recording extends the timeline if it reaches its end.
 Pause keeps recording armed; resume with Play. Stop recording, seek or edit to
-leave this mode. Recorded segments are grouped for Undo.
+leave this mode. Recorded segments are grouped for Undo. The bold mode label above
+the table explicitly shows when recording is armed but paused.
 
 Relative mouse/Sports Pad values are per-frame deltas; gun, pen and paddle values
 are absolute coordinates. Pico page 255 means no page change. Reset, Pico page,
@@ -52,6 +60,10 @@ A `.krtas` project stores input, the initial machine state, configuration, marke
 and up to 32 named branches. Branches share unchanged input blocks. Switching a
 branch restores its input, marker set and cursor; the switch can be undone.
 Markers move with inserted/deleted frames and are included in Undo/Redo.
+
+The right panel lists markers and branches. Select an entry and choose **Go** or
+**Apply**, or double-click it. **Markers and branches** hides the panel to leave
+more space for player columns; dragging the divider changes its width.
 
 **Save project** saves the complete project. **Export KRM** exports the current
 branch as an ordinary input recording. Ctrl+S/Ctrl+O open the project save/open

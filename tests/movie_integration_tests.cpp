@@ -324,6 +324,7 @@ void tasSeeking(const QString& core,bool pal,bool woven=false) {
     const auto editedSamples=samples;samples=originalSamples;require(input.undo(),"TAS prepare original");
     constexpr qsizetype budget=128*1024;
     TasPlayback seek(host,movie,input,budget,10);require(seek.open(error),qPrintable(error));
+    require(seek.status().calculatedThrough==0,"new TAS contains calculated frames");
     auto check=[&](quint64 target) {
         const auto status=seek.status();
         require(status.frameValid && !status.seeking && status.position==target,"TAS seek boundary");
@@ -336,6 +337,7 @@ void tasSeeking(const QString& core,bool pal,bool woven=false) {
         }
         require(host.audio().isEmpty(),"TAS seek emitted intermediate audio");
         require(status.cacheBytes<=budget,"TAS cache exceeded budget");
+        require(status.calculatedThrough>=target,"TAS calculated prefix lost executed frames");
         require(host.flushSaveRam(error),qPrintable(error));
     };
     auto go=[&](quint64 target,unsigned slice=17) {
@@ -364,7 +366,9 @@ void tasSeeking(const QString& core,bool pal,bool woven=false) {
     require(input.setButtons(40,12,0,1u<<RETRO_DEVICE_ID_JOYPAD_RIGHT,true,error),qPrintable(error));
     require(!seek.status().frameValid,"TAS stale revision is visible");
     require(seek.advance(error)==TasPlayback::Result::Cancelled,"TAS edit did not cancel old seek");
+    require(seek.status().calculatedThrough==40,"TAS edited input did not invalidate calculated suffix");
     samples=editedSamples;go(360);go(40);go(80);
+    require(seek.status().calculatedThrough==360,"backward seek invalidated unchanged results");
     require(seek.status().checkpoints>0,"TAS checkpoints not populated");
     // Edit after a populated cache without closing; reference is independent.
     require(input.undo(),"TAS seek undo");
@@ -375,9 +379,9 @@ void tasSeeking(const QString& core,bool pal,bool woven=false) {
     require(input.setButtons(30,2,0,1,true,error),qPrintable(error));
     require(input.setButtons(100,2,0,2,true,error),qPrintable(error));
     require(seek.advance(error)==TasPlayback::Result::Cancelled,"TAS revision gap not cancelled");
-    require(seek.status().checkpoints==0 && seek.status().position==0,"TAS revision gap reused stale cache");
+    require(seek.status().checkpoints==0 && seek.status().position==0 && seek.status().calculatedThrough==0,"TAS revision gap reused stale cache");
     require(input.undo() && input.undo(),"TAS undo multiple edits");go(360);
-    seek.setCacheLimit(0);require(seek.status().cacheBytes==0 && seek.status().checkpoints==0,"TAS cache clear");go(145,1);
+    seek.setCacheLimit(0);require(seek.status().calculatedThrough==360,"cache eviction invalidated calculated input");require(seek.status().cacheBytes==0 && seek.status().checkpoints==0,"TAS cache clear");go(145,1);
     require(seek.close(error),qPrintable(error));require(!movie.active() && !seek.status().cacheBytes,"TAS close leaked session/cache");
     std::printf("TAS seeking/cache/cancel/continuation: %s%s passed\n",pal?"PAL":"NTSC",woven?" interlace":"");
 }

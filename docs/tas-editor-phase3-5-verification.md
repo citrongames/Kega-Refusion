@@ -129,3 +129,30 @@ automated desktop control. No GitHub release requested.
 Disc/side changes and mid-recording hardware changes remain unsupported events.
 No collaborative TAS editing or compatibility with foreign TAS project formats
 is claimed. Cache eviction may make distant seeks slower; it never deletes input.
+
+
+## UI refinement after FCEUX / TAStudio comparison (2026-12-03)
+
+- Piano-roll button cells keep the existing check-state input contract, but render
+  blank when released and labelled green when pressed. Header player/button labels
+  use two lines; numeric coordinates remain editable. A mouse drag still emits a
+  single grouped operation over the painted range.
+- Current-frame turquoise borders remain visible inside system-colored selections.
+  Amber marks input not executed for the current revision. One 64-bit high-water
+  boundary in the existing TAS scheduler tracks this, independently of cache
+  eviction. Edits invalidate the suffix; backwards seeks retain the prefix. No
+  per-frame flags, screenshots, additional disk I/O, or normal-play tracking.
+- A persistent label distinguishes playback, pause, calculation, recording, and
+  recording while paused. The collapsible/resizable right panel lists markers and
+  branches. Lists rebuild only when their displayed contents change, preserving
+  selection and scroll; ordinary frame updates and input edits do not rebuild them.
+- Offscreen UI checks passed in Russian, English, and a dark Fusion palette:
+  virtual billion-frame document, device columns, independent player selection,
+  paused recording label, marker/branch selection, panel hide/show, drag grouping,
+  and no row-request flood across 100 updates. Screenshots visually reviewed.
+- Generated-ROM movie integration passed in NTSC, PAL and interlaced NTSC: exact
+  state/image/continuation checks; calculated prefix advances, invalidates at the
+  first changed input, survives backward seeking and cache eviction, and resets
+  conservatively after skipped revisions. Emulation-session/Lua/debugger integration
+  also passed, including absence of idle publications. Core emulation is unchanged.
+- Linux Release and Windows Release builds; Windows UI is checked by the user.

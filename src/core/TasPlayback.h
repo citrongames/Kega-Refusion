@@ -21,6 +21,7 @@ public:
         quint64 position = 0, target = 0, revision = 0, request = 0;
         qsizetype cacheBytes = 0;
         size_t checkpoints = 0;
+        quint64 calculatedThrough = 0; // Inputs [0, boundary) already executed for this revision.
     };
     TasPlayback(LibretroHost& host, MovieSession& movie, TasInputEditor& input,
                 qsizetype cacheLimit = 64*1024*1024, quint64 checkpointInterval = 60);
@@ -56,6 +57,7 @@ private:
     std::map<quint64,Checkpoint> cache_;
     qsizetype limit_, bytes_ = 0;
     quint64 interval_, revision_ = 0, target_ = 0, request_ = 0;
+    quint64 calculatedThrough_ = 0; // Independent of checkpoint eviction.
     double millisecondsPerFrame_ = 0;
     bool active_ = false, seeking_ = false, frameValid_ = false;
 };
