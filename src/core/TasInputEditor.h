@@ -23,6 +23,8 @@ public:
     bool exportTape(MovieTape& tape, QString& error) const;
     void clear();
     bool valid() const;
+    QJsonObject metadata() const;
+    QByteArray initialState() const;
     quint64 size() const;
     bool inputAt(quint64 frame, MovieInput& input) const;
     bool copyRange(quint64 first, quint64 count, std::vector<Span>& spans, QString& error) const;

@@ -3,6 +3,7 @@
 #include <QImage>
 #include <QString>
 class LibretroHost;
+class TasInputEditor;
 
 // Emulation-thread owner of one movie and its isolated quick-state namespace.
 class MovieSession final {
@@ -12,6 +13,12 @@ public:
     bool startRecording(const QString& path, QString& error, bool persistStart = true);
     bool play(const QString& path, bool resumeRecording, QString& error);
     bool playPrepared(const QString& path, MovieTape candidate, bool resumeRecording, QString& error);
+    // A borrowed editing document replaces only the input source. Configuration,
+    // battery isolation, reset/input application and clock stay in MovieSession.
+    // Owner keeps document alive and services edits/seeks at frame boundaries.
+    bool beginEditing(const TasInputEditor& document, QString& error);
+    bool editing() const { return editor_ != nullptr; }
+    bool restoreEditingState(const QByteArray& state, quint64 frame, QString& error, bool trusted = false);
     bool rerecord(const QString& path, QString& error, bool persistStart = true);
     // Capture the final anchor and take the session live at a frame boundary.
     // The caller owns the detached tape and may serialize it on a worker.
@@ -37,7 +44,7 @@ public:
     bool requiresNewFile() const { return requiresNewFile_; }
     bool readOnly() const { return mode_ == Playback || mode_ == Finished; }
     quint64 position() const { return cursor_; }
-    quint64 length() const { return tape_.size(); }
+    quint64 length() const;
     QString path() const { return path_; }
     QByteArray id() const { return tape_.id(); }
     QByteArray controllers() const;
@@ -51,6 +58,7 @@ private:
     LibretroHost& host_;
     QString path_;
     MovieTape tape_;
+    const TasInputEditor* editor_ = nullptr;
     quint64 cursor_ = 0;
     Mode mode_ = Off;
     bool requiresNewFile_ = false;

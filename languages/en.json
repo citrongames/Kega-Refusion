@@ -1776,6 +1776,11 @@
     "Не удалось прочитать ввод записи.": "Could not read the recorded input.",
     "Некорректный ввод или длина участка TAS.": "Invalid TAS input or segment length.",
     "Некорректный игрок TAS.": "Invalid TAS player.",
-    "Сдвиг выходит за пределы записи TAS.": "The shift goes outside the TAS recording."
+    "Сдвиг выходит за пределы записи TAS.": "The shift goes outside the TAS recording.",
+    "Операция недоступна во время редактирования TAS.": "This operation is unavailable while editing TAS input.",
+    "Завершите текущий кадр отладчика перед открытием TAS.": "Finish the current debugger frame before opening TAS.",
+    "Не удалось восстановить кэш TAS.": "Could not restore a TAS checkpoint.",
+    "Нет активного редактора TAS.": "No TAS editor session is active.",
+    "Начало записи TAS изменилось. Откройте её заново.": "The TAS recording origin has changed. Reopen it."
   }
 }

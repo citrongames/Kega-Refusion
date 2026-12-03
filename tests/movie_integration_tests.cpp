@@ -1,6 +1,7 @@
 #include "core/LibretroHost.h"
 #include "core/MovieSession.h"
 #include "core/TasInputEditor.h"
+#include "core/TasPlayback.h"
 #include "core/RewindBuffer.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -68,7 +69,7 @@ void putLong(QByteArray& data, int at, quint32 value) { qToBigEndian(value, data
 
 // Original 68000 program: sample port A every VBlank, store its value in
 // cartridge SRAM and system RAM, and use it as the next backdrop colour.
-QByteArray makeInputRom() {
+QByteArray makeInputRom(bool interlaced=false) {
     QByteArray rom(64 * 1024, char(0xff));
     putLong(rom,0,0x00ff0000); putLong(rom,4,0x00000200);
     rom.replace(0x100,16,"SEGA GENESIS    ");
@@ -86,6 +87,7 @@ QByteArray makeInputRom() {
     word(0x33fc);word(0x8004);word(0x00c0);word(0x0004);
     word(0x33fc);word(0x8144);word(0x00c0);word(0x0004);
     word(0x33fc);word(0x8700);word(0x00c0);word(0x0004);
+    if(interlaced) {word(0x33fc);word(0x8c87);word(0x00c0);word(0x0004);}
     word(0x13fc);word(0x0040);word(0x00a1);word(0x0009);
     word(0x13fc);word(0x0040);word(0x00a1);word(0x0003);
     word(0x7000);
@@ -196,6 +198,104 @@ void tasEditorPlayback(const QString& core,bool pal) {
     require(restored==original,"TAS undo changed original playback");
     std::printf("TAS edited KRM + undo playback: %s passed\n",pal?"PAL":"NTSC");
 }
+void tasSeeking(const QString& core,bool pal,bool woven=false) {
+    QTemporaryDir temp;require(temp.isValid(),"TAS seek directory");
+    const auto romPath=temp.filePath("tas-seek.md");
+    auto rom=makeInputRom(woven);rom.replace(0x1f0,16,QByteArray(16,' '));rom[0x1f0]=pal?'E':'U';writeFile(romPath,rom);
+    QString error;LibretroHost host(core,temp.filePath("data"));
+    require(host.load(romPath,error),qPrintable(error));
+    MovieSession movie(host,temp.path());
+    require(movie.startRecording(temp.filePath("source.krm"),error,false),qPrintable(error));
+    for(int f=0;f<360;++f) {
+        auto input=inputFor(f);if(f==144 || f==297)input.commands=MovieTape::SoftReset;
+        require(movie.beforeFrame(input,error),qPrintable(error));host.runFrame(true,true);movie.afterFrame();
+    }
+    MovieTape tape;require(movie.detachRecording(tape,error),qPrintable(error));
+    if(woven) {
+        auto metadata=tape.metadata();auto options=metadata.value("options").toObject();
+        options.insert("genesis_plus_gx_render","double field");metadata.insert("options",options);
+        MovieTape full;require(full.create(metadata,tape.initialState(),error),qPrintable(error));
+        require(tape.visitRuns(0,tape.size(),[&](const MovieInput& input,quint64 count){return full.appendRepeated(input,count,error);}),qPrintable(error));
+        tape=std::move(full);
+    }
+    struct Sample {QByteArray state,picture,audio;};std::vector<Sample> samples;
+    const auto hash=[](const QByteArray& b){return QCryptographicHash::hash(b,QCryptographicHash::Sha256);};
+    const auto picture=[&]{const auto& im=host.frame();return hash(QByteArray(reinterpret_cast<const char*>(im.constBits()),im.sizeInBytes()));};
+    auto reference=[&](MovieTape source) {
+        samples.clear();require(movie.playPrepared({},std::move(source),false,error),qPrintable(error));
+        samples.push_back({hash(host.captureMovieState(false)),{}, {}});
+        while(movie.position()<movie.length()) {
+            require(movie.beforeFrame({},error),qPrintable(error));host.runFrame(true,true);movie.afterFrame();
+            samples.push_back({hash(host.captureMovieState(false)),picture(),hash(host.audio())});
+        }
+        require(movie.finish(false,error),qPrintable(error));
+    };
+    reference(tape);const auto originalSamples=samples;
+    if(woven)require(host.frame().height()>400,"TAS interlace fixture did not weave fields");
+    TasInputEditor input;require(input.importTape(tape,error),qPrintable(error));
+    require(input.setButtons(40,12,0,1u<<RETRO_DEVICE_ID_JOYPAD_RIGHT,true,error),qPrintable(error));
+    MovieTape edited;require(input.exportTape(edited,error),qPrintable(error));reference(edited);
+    const auto editedSamples=samples;samples=originalSamples;require(input.undo(),"TAS prepare original");
+    constexpr qsizetype budget=128*1024;
+    TasPlayback seek(host,movie,input,budget,10);require(seek.open(error),qPrintable(error));
+    auto check=[&](quint64 target) {
+        const auto status=seek.status();
+        require(status.frameValid && !status.seeking && status.position==target,"TAS seek boundary");
+        const auto actual=hash(host.captureMovieState(false));
+        if(actual!=samples[target].state)std::fprintf(stderr,"TAS seek state mismatch PAL=%d target=%llu\n",pal,(unsigned long long)target);
+        require(actual==samples[target].state,"TAS seek state differs");
+        if(target && picture()!=samples[target].picture) {
+            std::fprintf(stderr,"TAS seek picture mismatch PAL=%d woven=%d target=%llu size=%dx%d\n",pal,woven,(unsigned long long)target,host.frame().width(),host.frame().height());
+            require(false,"TAS seek picture differs");
+        }
+        require(host.audio().isEmpty(),"TAS seek emitted intermediate audio");
+        require(status.cacheBytes<=budget,"TAS cache exceeded budget");
+        require(host.flushSaveRam(error),qPrintable(error));
+    };
+    auto go=[&](quint64 target,unsigned slice=17) {
+        require(seek.seek(target,error),qPrintable(error));
+        unsigned loops=0;
+        while(seek.status().seeking) {
+            require(seek.advance(error,slice,8)!=TasPlayback::Result::Failed,qPrintable(error));
+            require(++loops<1000,"TAS seek did not finish");
+        }
+        check(target);
+    };
+    for(quint64 frame:{0,1,2,59,60,61,143,144,145,298,360,219,358})go(frame,frame%7+1);
+    // The following live frame must continue with the same sound and state.
+    require(movie.beforeFrame({},error),qPrintable(error));host.runFrame(true,true);movie.afterFrame();
+    require(hash(host.audio())==samples[359].audio,"TAS seek changed subsequent PCM");
+    require(hash(host.captureMovieState(false))==samples[359].state,"TAS seek changed continuation");
+    go(0);require(seek.seek(360,error),qPrintable(error));
+    require(seek.advance(error,7,8)==TasPlayback::Result::Working,"TAS cancel fixture finished too early");
+    require(seek.cancel(error),qPrintable(error));check(movie.position());
+    // Cancel immediately after restoring a cached boundary, before advancing.
+    go(360);require(seek.seek(219,error),qPrintable(error));require(seek.cancel(error),qPrintable(error));check(movie.position());
+    // New requests replace unfinished ones. Stale revision results never publish.
+    require(seek.seek(360,error),qPrintable(error));const auto request=seek.status().request;
+    go(33);require(seek.status().request>request,"TAS request identity did not change");
+    require(seek.seek(360,error),qPrintable(error));
+    require(input.setButtons(40,12,0,1u<<RETRO_DEVICE_ID_JOYPAD_RIGHT,true,error),qPrintable(error));
+    require(!seek.status().frameValid,"TAS stale revision is visible");
+    require(seek.advance(error)==TasPlayback::Result::Cancelled,"TAS edit did not cancel old seek");
+    samples=editedSamples;go(360);go(40);go(80);
+    require(seek.status().checkpoints>0,"TAS checkpoints not populated");
+    // Edit after a populated cache without closing; reference is independent.
+    require(input.undo(),"TAS seek undo");
+    require(seek.advance(error)==TasPlayback::Result::Cancelled,"TAS undo did not invalidate");
+    require(seek.status().frameValid,"TAS undo left a stale image");
+    samples=originalSamples;go(360);go(80);go(360);
+    // Missed multiple edits conservatively invalidate all cached states.
+    require(input.setButtons(30,2,0,1,true,error),qPrintable(error));
+    require(input.setButtons(100,2,0,2,true,error),qPrintable(error));
+    require(seek.advance(error)==TasPlayback::Result::Cancelled,"TAS revision gap not cancelled");
+    require(seek.status().checkpoints==0 && seek.status().position==0,"TAS revision gap reused stale cache");
+    require(input.undo() && input.undo(),"TAS undo multiple edits");go(360);
+    seek.setCacheLimit(0);require(seek.status().cacheBytes==0 && seek.status().checkpoints==0,"TAS cache clear");go(145,1);
+    require(seek.close(error),qPrintable(error));require(!movie.active() && !seek.status().cacheBytes,"TAS close leaked session/cache");
+    std::printf("TAS seeking/cache/cancel/continuation: %s%s passed\n",pal?"PAL":"NTSC",woven?" interlace":"");
+}
+
 void temporaryMovieStates(const QString& core) {
     QTemporaryDir temp;
     require(temp.isValid(), "temporary movie fixture directory failed");
@@ -925,6 +1025,9 @@ int main(int argc, char** argv) {
             integration(QString::fromLocal8Bit(argv[1]));
             tasEditorPlayback(QString::fromLocal8Bit(argv[1]),false);
             tasEditorPlayback(QString::fromLocal8Bit(argv[1]),true);
+            tasSeeking(QString::fromLocal8Bit(argv[1]),false);
+            tasSeeking(QString::fromLocal8Bit(argv[1]),true);
+            tasSeeking(QString::fromLocal8Bit(argv[1]),false,true);
             multitapRecording(QString::fromLocal8Bit(argv[1]));
             temporaryMovieStates(QString::fromLocal8Bit(argv[1]));
             movieScriptStateFiles(QString::fromLocal8Bit(argv[1]));

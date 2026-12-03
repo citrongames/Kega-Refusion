@@ -189,6 +189,8 @@ struct TasInputEditor::Impl {
 };
 TasInputEditor::TasInputEditor(qsizetype limit,size_t steps) : impl_(std::make_unique<Impl>(limit,steps)) {}
 TasInputEditor::~TasInputEditor()=default;
+QJsonObject TasInputEditor::metadata() const { return impl_->metadata; }
+QByteArray TasInputEditor::initialState() const { return impl_->initial; }
 bool TasInputEditor::valid() const { return bool(impl_->state); }
 quint64 TasInputEditor::size() const { return valid()?impl_->state->frames:0; }
 void TasInputEditor::clear() {

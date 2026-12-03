@@ -178,7 +178,7 @@ public:
     // Network snapshots retain the movie payload but use an OS-independent core contract.
     QByteArray captureNetworkState(bool checksum = true) const;
     QByteArray networkCompatibility() const;
-    // trusted is only for snapshots retained inside RewindBuffer, never files.
+    // trusted is only for checksum-free internal rewind/TAS snapshots, never files.
     bool restoreMovieState(const QByteArray& state, QString& error, bool trusted = false, bool* restoredClock = nullptr);
     QJsonObject movieConfiguration(bool forPowerReset = false) const;
     bool prepareNetwork(const QJsonObject& configuration, QString& error);

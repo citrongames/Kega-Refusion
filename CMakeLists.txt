@@ -63,6 +63,8 @@ add_library(core_host STATIC src/script/ScriptRuntime.cpp src/script/ScriptRunti
     src/core/Sega32xBios.cpp src/core/Sega32xBios.h
     src/core/SegaLdBios.cpp src/core/SegaLdBios.h
     src/core/RewindBuffer.cpp src/core/RewindBuffer.h
+    src/core/StatePatch.cpp src/core/StatePatch.h
+    src/core/TasPlayback.cpp src/core/TasPlayback.h
     src/core/MovieTape.cpp src/core/MovieTape.h
     src/core/TasInputEditor.cpp src/core/TasInputEditor.h
     src/core/MovieSession.cpp src/core/MovieSession.h
@@ -386,6 +388,8 @@ if(BUILD_TESTING)
     add_executable(movie_tape_tests tests/movie_tape_tests.cpp)
     target_link_libraries(movie_tape_tests PRIVATE core_host)
     add_test(NAME movie_tape_tests COMMAND movie_tape_tests)
+    add_executable(tas_seek_probe tools/tas-seek-probe.cpp)
+    target_link_libraries(tas_seek_probe PRIVATE core_host)
     add_executable(reset_replay_probe tools/reset-replay-probe.cpp)
     target_link_libraries(reset_replay_probe PRIVATE core_host)
     add_executable(tas_input_tests tests/tas_input_tests.cpp)

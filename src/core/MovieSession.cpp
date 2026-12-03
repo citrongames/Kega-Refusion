@@ -1,5 +1,6 @@
 #include "i18n/Localization.h"
 #include "MovieSession.h"
+#include "TasInputEditor.h"
 #include "LibretroHost.h"
 #include "VideoFrameGeometry.h"
 #include "StateFile.h"
@@ -125,7 +126,31 @@ bool MovieSession::playPrepared(const QString& path, MovieTape candidate, bool r
     return true;
 }
 
+quint64 MovieSession::length() const { return editor_ ? editor_->size() : tape_.size(); }
+bool MovieSession::beginEditing(const TasInputEditor& document, QString& error) {
+    MovieTape initial;
+    if (!document.valid() || !initial.create(document.metadata(),document.initialState(),error)) return false;
+    if (!playPrepared({},std::move(initial),false,error)) return false;
+    editor_ = &document;
+    path_.clear();
+    mode_ = length() ? Playback : Finished;
+    return true;
+}
+bool MovieSession::restoreEditingState(const QByteArray& state, quint64 frame, QString& error, bool trusted) {
+    if (!editor_ || frame > length()) return false;
+    // Native power-on snapshots omit transient startup raster geometry. Rebuild
+    // it exactly as normal movie playback when seeking to the initial anchor.
+    if(frame==0 && !host_.prepareMovie(tape_.metadata(),error))return false;
+    bool restoredClock = false;
+    if (!host_.restoreMovieState(state,error,trusted,&restoredClock)) return false;
+    if (!restoredClock && frame==0) host_.setRunClock({});
+    cursor_ = frame;
+    mode_ = cursor_ == length() ? Finished : Playback;
+    return true;
+}
+
 bool MovieSession::rerecord(const QString& path, QString& error, bool persistStart) {
+    if (editor_) { error = Localization::text(QStringLiteral("Операция недоступна во время редактирования TAS.")); return false; }
     if (!readOnly()) { error = Localization::text(QStringLiteral("Сначала включите воспроизведение записи.")); return false; }
     if (QFileInfo(path).absoluteFilePath() == QFileInfo(path_).absoluteFilePath()) {
         error = Localization::text(QStringLiteral("Выберите новое имя: исходная запись останется без изменений.")); return false;
@@ -158,7 +183,7 @@ bool MovieSession::leaveMovie(bool unload, QString& error) {
     if (unload) host_.unload(); // Keep the read-only battery guard until after unloading.
     if (active() && !host_.restoreMovieConfiguration(error,!unload)) return false;
     host_.setMoviePlayback(false);
-    mode_ = Off; cursor_ = 0; path_.clear();
+    mode_ = Off; cursor_ = 0; path_.clear(); editor_ = nullptr;
     requiresNewFile_ = false;
     return true;
 }
@@ -183,13 +208,14 @@ bool MovieSession::beforeFrame(const MovieInput& live, QString& error, MovieInpu
         if (applied) *applied = live;
         return true;
     }
+    if (editor_) mode_ = cursor_ < length() ? Playback : Finished;
     if (mode_ == Finished) return false;
     MovieInput input;
     if (recording()) {
         if (cursor_ < tape_.size()) tape_.truncate(cursor_);
         if (!tape_.append(live, error)) return false;
         input = live;
-    } else if (!tape_.inputAt(cursor_, input)) {
+    } else if (!(editor_ ? editor_->inputAt(cursor_,input) : tape_.inputAt(cursor_, input))) {
         error = Localization::text(QStringLiteral("Запись не содержит ожидаемый кадр.")); return false;
     }
     applyInput(host_, input);
@@ -199,7 +225,7 @@ bool MovieSession::beforeFrame(const MovieInput& live, QString& error, MovieInpu
 void MovieSession::afterFrame() {
     if (!active() || mode_ == Finished) return;
     ++cursor_;
-    if (mode_ == Playback && cursor_ == tape_.size()) mode_ = Finished;
+    if (mode_ == Playback && cursor_ == length()) mode_ = Finished;
 }
 double MovieSession::frameRate() const {
     return active() ? tape_.metadata().value(QStringLiteral("frameRate")).toDouble(host_.fps()) : host_.fps();
@@ -237,6 +263,7 @@ bool MovieSession::saveFile(const QString& path, QString& error) {
     return saveSlotFile(path, error, false);
 }
 bool MovieSession::saveSlotFile(const QString& path, QString& error, bool keepPrevious) {
+    if (editor_) { error = Localization::text(QStringLiteral("Операция недоступна во время редактирования TAS.")); return false; }
     if (!active() || path.isEmpty()) { error = Localization::text(QStringLiteral("Нет активной записи или не выбран файл сохранения.")); return false; }
     auto state = host_.captureMovieState();
     const auto prefix = tape_.checkpoint(cursor_, error);
@@ -278,6 +305,7 @@ bool MovieSession::loadSlot(int slot, QImage& frame, double& aspect, bool& missi
     return loaded;
 }
 bool MovieSession::loadFile(const QString& path, QImage& frame, double& aspect, bool& missing, QString& error) {
+    if (editor_) { missing=false; error = Localization::text(QStringLiteral("Операция недоступна во время редактирования TAS.")); return false; }
     missing = false;
     if (!active() || path.isEmpty()) { error = Localization::text(QStringLiteral("Нет активной записи или не выбран файл сохранения.")); return false; }
     QFile file(path);
@@ -336,11 +364,12 @@ bool MovieSession::restoreCheckpoint(const QByteArray& state, const QByteArray& 
     })) return false;
     if (!restoredClock) restoreLegacyClock(host_,tape_,target);
     cursor_ = target;
-    if (readOnly()) mode_ = cursor_ == tape_.size() ? Finished : Playback;
+    if (readOnly()) mode_ = cursor_ == length() ? Finished : Playback;
     return true;
 }
 
 QByteArray MovieSession::captureTemporaryState(QString& error, qsizetype maxBytes) const {
+    if (editor_) { error = Localization::text(QStringLiteral("Операция недоступна во время редактирования TAS.")); return {}; }
     error.clear();
     if (!active()) {
         error = Localization::text(QStringLiteral("Нет активной записи."));
@@ -362,6 +391,7 @@ QByteArray MovieSession::captureTemporaryState(QString& error, qsizetype maxByte
 }
 
 bool MovieSession::restoreTemporaryState(const QByteArray& bytes, QString& error) {
+    if (editor_) { error = Localization::text(QStringLiteral("Операция недоступна во время редактирования TAS.")); return false; }
     constexpr qsizetype lengthBytes = sizeof(quint32);
     if (!active() || bytes.size() <= lengthBytes || bytes.size() > MaxSnapshot+MaxPrefix+lengthBytes) {
         error = Localization::text(QStringLiteral("Сохранение записи повреждено или несовместимо."));
@@ -387,14 +417,14 @@ QByteArray MovieSession::captureRewind() const {
 bool MovieSession::restoreRewind(const QByteArray& state, QString& error) {
     if (!active() || state.size() < 8) return false;
     const quint64 cursor = qFromBigEndian<quint64>(state.constData() + state.size() - 8);
-    if (cursor > tape_.size() || !restoreRewindCore(state,error)) return false;
+    if (cursor > length() || !restoreRewindCore(state,error)) return false;
     cursor_ = cursor;
-    if (readOnly()) mode_ = cursor == tape_.size() ? Finished : Playback;
+    if (readOnly()) mode_ = cursor == length() ? Finished : Playback;
     return true;
 }
 
 bool MovieSession::restoreRewindCore(const QByteArray& state, QString& error) {
     if (!active() || state.size() < 8) return false;
     const quint64 cursor = qFromBigEndian<quint64>(state.constData() + state.size() - 8);
-    return cursor <= tape_.size() && host_.restoreMovieState(state.left(state.size()-8),error,true);
+    return cursor <= length() && host_.restoreMovieState(state.left(state.size()-8),error,true);
 }

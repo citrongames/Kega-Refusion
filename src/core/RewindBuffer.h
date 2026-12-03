@@ -1,10 +1,12 @@
 #pragma once
 #include "InputDisplay.h"
 #include "MovieTape.h"
+#include "StatePatch.h"
 #include <optional>
 #include <QByteArray>
 #include <QImage>
 #include <deque>
+#include <utility>
 
 // Worker-owned reverse deltas. The current raw checkpoint anchors the chain.
 class RewindBuffer final {
@@ -35,12 +37,12 @@ public:
     // allocator overhead are outside this retained-storage budget.
     qsizetype bytesUsed() const { return bytesUsed_; }
 private:
-    struct Patch { QByteArray bytes; qsizetype restoredSize = 0; bool delta = false; };
+    using Patch = StatePatch;
     struct Entry { Patch state, pixels; QSize size, nativeSize; double aspect; std::optional<MovieInput> controls; bool twoFields; };
     struct InputRun { InputDisplayState state; size_t count; };
     struct AuxiliaryChange { Patch patch; size_t checkpoint; };
-    static Patch encode(const QByteArray& older, const QByteArray& newer);
-    static QByteArray decode(const Patch& patch, QByteArray newer);
+    static Patch encode(const QByteArray& older, const QByteArray& newer) { return Patch::encode(older,newer); }
+    static QByteArray decode(const Patch& patch, QByteArray newer) { return Patch::decode(patch,std::move(newer)); }
     static qsizetype entryBytes(const Entry& entry);
     bool append(const QByteArray& state, const QByteArray& pixels, QSize size, QSize nativeSize,
                 double aspect, std::optional<MovieInput> controls, const InputDisplayState* input,
