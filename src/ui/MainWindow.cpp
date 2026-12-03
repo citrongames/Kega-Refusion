@@ -1390,9 +1390,9 @@ void MainWindow::buildMenus() {
     session_.setRunTimerEnabled(osdAction_->isChecked() && runTimerMode_ != 0);
     picoSeparator_=viewMenu->addSeparator();picoSeparator_->setVisible(false);
     picoMenu_=viewMenu->addMenu(QStringLiteral("Sega Pico"));picoMenu_->menuAction()->setVisible(false);
-    picoMenu_->addAction(Localization::text(QStringLiteral("Книга Pico")),this,[this]{picoWindows_->showBook();});
-    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет Pico")),this,[this]{picoWindows_->showTablet();});
-    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства Pico")),this,[this]{picoWindows_->showDevices();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Книга")),this,[this]{picoWindows_->showBook();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет")),this,[this]{picoWindows_->showTablet();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства")),this,[this]{picoWindows_->showDevices();});
     viewMenu->addSeparator();
     fullscreenAction_ = viewMenu->addAction(Localization::text(QStringLiteral("Полный экран")));
     fullscreenAction_->setAutoRepeat(false);
