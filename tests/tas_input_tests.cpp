@@ -196,6 +196,19 @@ void pinnedSnapshotBudget() {
     }
     editor.endEditGroup();frozen.reset();require(editor.undo(),"undo pinned edits");compare(editor,original);
 }
+void releasedSnapshotBudget() {
+    QString error;TasInputEditor saved(80*1024,256),control(80*1024,256);
+    const auto tape=tapeFrom(std::vector<MovieInput>(2000,value(1)));
+    require(saved.importTape(tape,error) && control.importTape(tape,error),qPrintable(error));
+    for(unsigned n=0;n<1000;++n) {
+        // A finished save must release its budget reservation even while undo
+        // still owns the same old version of the input.
+        if(n%20==0){auto snapshot=saved.freeze();require(bool(snapshot),"freeze input");}
+        const bool a=saved.setInput(n,value(n+10),error);
+        const bool b=control.setInput(n,value(n+10),error);
+        require(a==b,"finished save prevented pruning undo memory");
+    }
+}
 void boundsAndPerformance() {
     QString error;MovieTape longTape;
     require(longTape.create({},"initial",error),qPrintable(error));
@@ -236,6 +249,6 @@ void boundsAndPerformance() {
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
-    try {differential();boundariesAndClipboard();groupedEdits();projectsAndBranches();pinnedSnapshotBudget();boundsAndPerformance();std::puts("TAS input tests passed");return 0;}
+    try {differential();boundariesAndClipboard();groupedEdits();projectsAndBranches();pinnedSnapshotBudget();releasedSnapshotBudget();boundsAndPerformance();std::puts("TAS input tests passed");return 0;}
     catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
 }

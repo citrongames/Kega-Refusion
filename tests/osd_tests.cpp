@@ -807,7 +807,15 @@ void testVideoRecordingOsd() {
     require(render(view) == recording, "live MOV recording was not restored with OSD");
     view.showOsd(QStringLiteral("Temporary action"), 500);
     waitMs(800);
-    require(render(view) == recording, "live MOV recording expired with a timed notice");
+    const QImage afterNotice=render(view);
+    // The dot intentionally blinks every 650 ms. Everything outside its small
+    // bounds (caption, border and cleared temporary notice) must stay identical.
+    const QRect blink=colorBounds(recording,QColor(232,56,62)).adjusted(-1,-1,1,1);
+    require(!colorBounds(afterNotice,QColor(232,56,62)).isEmpty() ||
+            !colorBounds(afterNotice,QColor(149,43,48)).isEmpty(),"MOV recording dot disappeared");
+    for(int y=0;y<recording.height();++y)for(int x=0;x<recording.width();++x)
+        if(!blink.contains(x,y))require(afterNotice.pixel(x,y)==recording.pixel(x,y),
+                                      "live MOV recording expired with a timed notice");
     view.setMovieStatus(1, 60, 0, 60.0);
     const QImage inputAndVideo = render(view);
     view.setVideoRecordingStatus(false);

@@ -102,6 +102,7 @@ bool TasController::command(const TasCommand& c,QString& error) {
     if(playing_ || recording_)stopTransport();
     if(c.kind==TasCommand::BeginGroup){input_.beginEditGroup();return true;}
     if(c.kind==TasCommand::EndGroup){input_.endEditGroup();return true;}
+    const auto revision=input_.lastChange().revision;
     bool changed=false;
     switch(c.kind) {
     case TasCommand::Buttons:
@@ -198,6 +199,8 @@ bool TasController::command(const TasCommand& c,QString& error) {
     default:return fail(error,"Неизвестная команда TAS.");
     }
     if(!changed)return error.isEmpty();
+    // Successful no-op edits do not change the document or require replay.
+    if(input_.lastChange().revision==revision)return true;
     return edited(error);
 }
 bool TasController::tick(QString& error) {

@@ -180,7 +180,7 @@ int main(int argc, char** argv) {
         session.setControllerConnected(0, !input->isConnected(0));
         waitFor([&] { return notices == 1 || errors; }, "genuine protected edit did not warn");
         session.stopMovie();
-        waitFor([&] { return mode == 0 || errors; }, "input recording did not finish");
+        waitFor([&] { return (mode == 0 && !session.movieFileOperationPending()) || errors; }, "input recording did not finish");
         barrier();
         snapshot.clear();
         session.startMovieRecording(data.filePath(QStringLiteral("second.krm")));
@@ -190,7 +190,7 @@ int main(int argc, char** argv) {
                 "empty controller snapshot did not reapply the local profile");
         require(notices == 1, "authoritative synchronization generated another warning");
         session.stopMovie();
-        waitFor([&] { return mode == 0 || errors; }, "second recording did not finish");
+        waitFor([&] { return (mode == 0 && !session.movieFileOperationPending()) || errors; }, "second recording did not finish");
         require(!errors, "recording synchronization caused a session error");
         session.shutdown();
         std::puts("Video menu availability and authoritative controller synchronization passed");

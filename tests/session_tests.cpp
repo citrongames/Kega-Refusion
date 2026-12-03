@@ -123,6 +123,7 @@ int main(int argc,char** argv){
   InputDisplayState shown;
   int changes=0,closed=0;
   std::atomic<int> movieMode{0};
+  std::atomic<quint64> movieFrames{0};
   std::atomic<unsigned> movieLocalMask{0};
   std::atomic<bool> pauseNext{false};
   QObject::connect(&session,&EmulationSession::inputDisplayChanged,&app,[&]{
@@ -130,8 +131,8 @@ int main(int argc,char** argv){
   });
   QObject::connect(&session,&EmulationSession::gameClosed,&app,[&]{++closed;});
   QObject::connect(&session,&EmulationSession::movieStatusChanged,&app,
-   [&](int mode,const QString&,quint64,quint64,double){
-    movieMode=mode;
+   [&](int mode,const QString&,quint64 frame,quint64,double){
+    movieMode=mode;movieFrames=frame;
     if ((mode==1 || mode==2) && movieLocalMask.load())
      session.setButtons(1,movieLocalMask.load());
    },Qt::DirectConnection);
@@ -178,12 +179,11 @@ int main(int argc,char** argv){
   // Playback must display the recorded P2 input, not the local live mask.
   const auto moviePath=temp.filePath("input-display.krm");
   movieLocalMask=face;
-  const int start=frames.load();
   session.startMovieRecording(moviePath);
-  waitFor([&]{return movieMode.load()==1 && frames.load()>=start+8;},
+  waitFor([&]{return movieMode.load()==1 && movieFrames.load()>=8;},
           "input display movie recording");
   session.stopMovie();session.setPaused(true);
-  waitFor([&]{return movieMode.load()==0 && paused && QFile::exists(moviePath);},
+  waitFor([&]{return movieMode.load()==0 && paused && !session.movieFileOperationPending() && QFile::exists(moviePath);},
           "input display movie stop");
   MovieTape tape;QString error;require(tape.load(moviePath,error),qPrintable(error));
   require(tape.size()>=8,"input display movie too short");
@@ -647,7 +647,7 @@ int main(int argc,char** argv){
   session.setButtons(0,1u<<6);step(false);
   const auto branch=state();
   require(cursor(branch)==initialCursor+2 && branch!=movie[2].state,"movie backward branch cursor or input mismatch");
-  session.stopMovie();waitFor([&]{return movieMode.load()==0;},"frame-back movie stop");
+  session.stopMovie();waitFor([&]{return movieMode.load()==0 && !session.movieFileOperationPending();},"frame-back movie stop");
   MovieTape tape;QString error;require(tape.load(moviePath,error),qPrintable(error));
   require(tape.size()==initialCursor+2 && tape.resumeFrame()==tape.size(),"movie retained the discarded future");
   MovieInput input;require(tape.inputAt(tape.size()-1,input) && input.buttons[0]==(1u<<6),
@@ -713,8 +713,11 @@ int main(int argc,char** argv){
   std::atomic<bool> reversed{false};
   QObject::connect(&session,&EmulationSession::rewindingChanged,&app,[&](bool value){reversed=value;},Qt::DirectConnection);
   session.setPaused(true);waitFor([&]{return paused;});
-  session.setRewind(true);waitFor([&]{return reversed.load();});
-  session.setControllerConnected(1,true);waitFor([&]{return !reversed.load();});
+  // Pause takes priority over rewind: unpause to exercise a live port change.
+  session.setRewind(true);session.setPaused(false);
+  waitFor([&]{return reversed.load();},"active rewind before port change");
+  session.setControllerConnected(1,true);session.setPaused(true);
+  waitFor([&]{return !reversed.load() && paused;},"port change stopped rewind");
   const int frozen=frames;
   session.setRewind(true);QThread::msleep(80);QCoreApplication::processEvents();
   require(!reversed && frames==frozen,"live port change retained mismatched rewind history");

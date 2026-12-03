@@ -139,7 +139,7 @@ int main(int argc,char** argv) {
         require(!snapshot.canEdit, "recording cannot edit RAM while paused");
         submit(edit(snapshot), false);
         session.stopMovie();
-        waitFor([&] { return movieMode == MovieSession::Off; }, "stop recording timeout");
+        waitFor([&] { return movieMode == MovieSession::Off && !session.movieFileOperationPending(); }, "stop recording timeout");
 
         session.playMovie(moviePath);
         waitFor([&] { return movieMode == MovieSession::Playback; }, "playback timeout");

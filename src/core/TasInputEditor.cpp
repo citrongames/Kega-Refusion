@@ -158,15 +158,24 @@ bool equalRange(const Snapshot& state,quint64 first,quint64 count,const std::vec
 }
 }
 
+struct TasInputEditor::Frozen {
+    struct SavedBranch { quint64 id,frame; QString name; State state; };
+    QJsonObject metadata;
+    QByteArray initial;
+    State state;
+    std::vector<SavedBranch> branches;
+    quint64 cursor=0;
+};
+
 struct TasInputEditor::Impl {
     struct Edit { State before,after; Change change; };
     explicit Impl(qsizetype limit,size_t steps) : memoryLimit(std::max(qsizetype(0),limit)),undoLimit(steps) {}
     std::shared_ptr<Accounting> account=std::make_shared<Accounting>();
     State state;
-    struct SavedBranch { quint64 id,frame; QString name; State state; };
+    using SavedBranch=Frozen::SavedBranch;
     std::vector<SavedBranch> branches;
     quint64 nextBranch=1;
-    mutable std::vector<std::weak_ptr<const Snapshot>> pins;
+    mutable std::vector<std::weak_ptr<const Frozen>> pins;
     QJsonObject metadata;
     QByteArray initial;
     std::deque<Edit> undo,redo;
@@ -211,7 +220,13 @@ struct TasInputEditor::Impl {
                 for(const auto& ref:root->blocks)if(blocks.insert(ref.block.get()).second)pair+=sizeof(Block)+AllocationOverhead;
             };
             count(candidate);count(before);for(const auto& branch:branches)count(branch.state);
-            for(const auto& pin:pins)if(auto state=pin.lock())count(state);
+            for(auto it=pins.begin();it!=pins.end();) {
+                if(auto frozen=it->lock()) {
+                    count(frozen->state);
+                    for(const auto& branch:frozen->branches)count(branch.state);
+                    ++it;
+                } else it=pins.erase(it);
+            }
         }
         if(!undoLimit || pair+qsizetype(sizeof(Edit)+16)>memoryLimit)
             return fail(error,"Недостаточно памяти для правки TAS и её отмены.");
@@ -379,19 +394,14 @@ bool TasInputEditor::shiftButtons(quint64 first,quint64 count,qint64 delta,unsig
 }
 
 
-struct TasInputEditor::Frozen {
-    QJsonObject metadata;
-    QByteArray initial;
-    State state;
-    std::vector<Impl::SavedBranch> branches;
-    quint64 cursor=0;
-};
 TasInputEditor::FrozenPtr TasInputEditor::freeze(quint64 cursor) const {
     if(!valid())return {};
     auto frozen=std::make_shared<Frozen>();frozen->metadata=impl_->metadata;frozen->initial=impl_->initial;
     frozen->state=impl_->state;frozen->branches=impl_->branches;frozen->cursor=std::min(cursor,size());
     auto& pins=impl_->pins;pins.erase(std::remove_if(pins.begin(),pins.end(),[](const auto& pin){return pin.expired();}),pins.end());
-    pins.push_back(frozen->state);for(const auto& branch:frozen->branches)pins.push_back(branch.state);
+    // Reserve only snapshots held by an in-flight save, not old states that
+    // happen to remain alive in undo history after that save has completed.
+    pins.push_back(frozen);
     return frozen;
 }
 void TasInputEditor::swap(TasInputEditor& other){endEditGroup();other.endEditGroup();impl_.swap(other.impl_);}

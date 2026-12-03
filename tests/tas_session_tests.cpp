@@ -98,6 +98,19 @@ emu.on('loadstate',function() print('seek-complete');drawCount() end)
         send(TasCommand::SaveBranch,0,1,0,"before");waitFor([&]{return state.branches.size()==1;},"branch");
         const auto project=temp.filePath("test.krtas");send(TasCommand::SaveProject,0,1,0,project);
         waitFor([&]{return !state.busy && !state.dirty;},"project save");require(QFile::exists(project),"project absent");
+        // Clearing already-neutral input must not dirty a saved project or seek.
+        const auto cleanRevision=state.revision;
+        for(auto kind:{TasCommand::Clear,TasCommand::Buttons,TasCommand::Shift,
+                       TasCommand::RemoveMarker,TasCommand::Paste}) {
+            const auto cleanNotices=notices;
+            TasCommand noOp;noOp.kind=kind;noOp.first=0;noOp.count=10;noOp.mask=0x40;
+            noOp.value=kind==TasCommand::Shift?1:0;
+            require(session.tasCommand(noOp),"enqueue no-op");
+            waitFor([&]{return notices>cleanNotices;},"no-op response");
+            require(state.error.isEmpty(),qPrintable(state.error));
+            require(!state.dirty && !state.seeking && state.position==240 && state.revision==cleanRevision,
+                    "no-op edit dirtied project or replayed input");
+        }
         send(TasCommand::Insert,100,10);waitFor([&]{return state.frames==310 && !state.seeking;},"insert");
         send(TasCommand::LoadBranch,state.branches[0].id);waitFor([&]{return state.frames==300 && state.position==240 && !state.seeking;},"restore branch");
         send(TasCommand::Close);waitFor([&]{return !state.active;},"close editor");

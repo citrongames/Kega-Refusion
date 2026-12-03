@@ -170,11 +170,11 @@ static void delayTransmission(int localQueue,int initialDelay) {
 }
 
 int main() {
-    static_assert(GAMEINPUT_MAX_BYTES * GAMEINPUT_MAX_PLAYERS * 8 <
+    static_assert(GAMEINPUT_MAX_TOTAL_BYTES * 8 <
                   (1 << BITVECTOR_NIBBLE_SIZE), "button index encoding");
-    static_assert(GAMEINPUT_MAX_BYTES * GAMEINPUT_MAX_PLAYERS * 8 *
+    static_assert(GAMEINPUT_MAX_TOTAL_BYTES * 8 *
                       (BITVECTOR_NIBBLE_SIZE + 2) + 1 <= MAX_COMPRESSED_BITS,
-                  "one full 32-player frame must fit");
+                  "one full aggregate input frame must fit");
     static_assert(sizeof(UdpMsg) <= 8192, "transport datagram limit");
 
     delayTransmission(0,0);delayTransmission(1,0);
@@ -210,7 +210,7 @@ int main() {
 
     // Two maximum-size all-bit-flip frames cannot fit one packet. The sender
     // must stop after the first complete frame and leave the rest pending.
-    uint8_t on[GAMEINPUT_MAX_BYTES * GAMEINPUT_MAX_PLAYERS];
+    uint8_t on[GAMEINPUT_MAX_TOTAL_BYTES];
     uint8_t off[sizeof(on)]{};
     std::memset(on, 0xff, sizeof(on));
     GameInput first, second;
