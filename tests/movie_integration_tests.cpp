@@ -1,6 +1,8 @@
 #include "core/LibretroHost.h"
 #include "core/MovieSession.h"
 #include "core/TasInputEditor.h"
+#include "core/TasController.h"
+#include <QThread>
 #include "core/TasPlayback.h"
 #include "core/RewindBuffer.h"
 #include <QCoreApplication>
@@ -197,6 +199,90 @@ void tasEditorPlayback(const QString& core,bool pal) {
             restored[f].left(32)==original[f].left(32),restored[f].mid(32)==original[f].mid(32));break;}
     require(restored==original,"TAS undo changed original playback");
     std::printf("TAS edited KRM + undo playback: %s passed\n",pal?"PAL":"NTSC");
+}
+void tasController(const QString& core) {
+    QTemporaryDir temp;require(temp.isValid(),"TAS controller directory");
+    const auto rom=temp.filePath("controller.md");writeFile(rom,makeInputRom());
+    QString error;LibretroHost host(core,temp.filePath("data"));require(host.load(rom,error),qPrintable(error));
+    MovieSession movie(host,temp.path());TasController tas(host,movie);
+    auto command=[&](TasCommand::Kind kind,quint64 first=0,quint64 count=1,qint64 value=0) {
+        TasCommand c;c.kind=kind;c.first=first;c.count=count;c.value=value;
+        require(tas.command(c,error),qPrintable(error));
+    };
+    auto settle=[&] {for(int i=0;tas.seeking() && i<10000;++i){tas.tick(error);require(error.isEmpty(),qPrintable(error));}
+        require(!tas.seeking(),"controller seek stuck");};
+    command(TasCommand::New);require(tas.active() && tas.snapshot().frames==300,"controller new");
+    TasCommand button;button.kind=TasCommand::Buttons;button.player=1;button.mask=1;button.first=10;button.count=100;button.value=1;
+    require(tas.command(button,error),qPrintable(error));settle();
+    command(TasCommand::Seek,20);settle();
+    TasCommand record;record.kind=TasCommand::Record;record.mask=1;record.value=1;require(tas.command(record,error),qPrintable(error));
+    for(int f=0;f<50;++f) {
+        if(f==10) {TasCommand save;save.kind=TasCommand::AutoSave;save.path=temp.filePath("recovery.krtas");require(tas.command(save,error),qPrintable(error));require(tas.recording(),"autosave stopped recording");}
+        tas.tick(error);require(error.isEmpty(),qPrintable(error));
+        MovieInput live;live.buttons[0]=1u<<8;MovieInput actual;
+        require(tas.beforeFrame(live,error,&actual),qPrintable(error));
+        require(actual.buttons[0]==live.buttons[0] && actual.buttons[1]==1,"record overwrote other player");
+        host.runFrame(true,true);tas.afterFrame();
+    }
+    command(TasCommand::Play,0,1,0);
+    for(int i=0;tas.busy() && i<10000;++i){tas.tick(error);require(error.isEmpty(),qPrintable(error));QThread::msleep(1);}
+    require(!tas.busy(),"autosave stuck");
+    {TasCommand save;save.kind=TasCommand::AutoSave;save.path=temp.filePath("recovery.krtas");require(tas.command(save,error),qPrintable(error));
+        for(int i=0;tas.busy() && i<10000;++i){tas.tick(error);require(error.isEmpty(),qPrintable(error));QThread::msleep(1);}
+        require(!tas.busy(),"second autosave stuck");
+        TasInputEditor backup;quint64 cursor=0;require(backup.loadProject(save.path+".bak",cursor,error),qPrintable(error));
+        require(cursor==30,"automatic backup did not preserve the previous project");}
+    require(tas.snapshot().frames==300 && tas.snapshot().position==70,"record trimmed suffix");
+    command(TasCommand::Rows,0,300);auto after=tas.snapshot();
+    require(after.rows[19].buttons[0]==0 && after.rows[20].buttons[0]==256 && after.rows[69].buttons[0]==256 && after.rows[70].buttons[0]==0,"record range boundary");
+    command(TasCommand::Undo);settle();auto undone=tas.snapshot();
+    require(undone.rows[20].buttons[0]==0 && undone.rows[20].buttons[1]==1,"record group undo");
+    command(TasCommand::Redo);settle();
+    const auto reference=host.captureMovieState(false);
+    command(TasCommand::Seek,0);settle();command(TasCommand::Play,0,1,1);
+    for(int f=0;f<70;++f){require(tas.beforeFrame({},error),qPrintable(error));host.runFrame(true,true);tas.afterFrame();}
+    require(reference==host.captureMovieState(false),"controller live and replay differ");
+    command(TasCommand::Seek,298);settle();require(tas.command(record,error),qPrintable(error));
+    for(int f=0;f<10;++f){MovieInput live;live.buttons[0]=1;require(tas.beforeFrame(live,error),qPrintable(error));host.runFrame(true,true);tas.afterFrame();}
+    require(tas.snapshot().frames==308 && tas.snapshot().position==308,"record did not extend past previous end");
+    command(TasCommand::Play,0,1,0);require(tas.recording() && !tas.playing(),"pause disarmed recording");
+    command(TasCommand::Play,0,1,1);require(tas.beforeFrame({},error),qPrintable(error));host.runFrame(true,true);tas.afterFrame();
+    require(tas.snapshot().frames==309,"resume recording at end");
+    command(TasCommand::Close);require(!tas.active() && tas.snapshot().inputBytes==0 && tas.snapshot().cacheBytes==0,"controller close retained data");
+    {auto metadata=host.movieConfiguration();metadata.insert("gameIdentity",QString(64,QLatin1Char('0')));
+        MovieTape wrongGame;require(wrongGame.create(metadata,host.captureMovieState(),error),qPrintable(error));
+        require(wrongGame.appendRepeated({},300,error),qPrintable(error));
+        const auto path=temp.filePath("wrong-game.krm");require(wrongGame.save(path,error),qPrintable(error));
+        TasCommand load;load.kind=TasCommand::Import;load.path=path;require(tas.command(load,error),qPrintable(error));
+        bool rejected=false;
+        for(int i=0;tas.busy() && i<10000;++i){tas.tick(error);rejected|=!error.isEmpty();QThread::msleep(1);}
+        require(rejected && !tas.busy() && !tas.active() && !movie.active() && tas.snapshot().inputBytes==0 && tas.snapshot().cacheBytes==0,
+            "rejected game retained editor data or session");}
+    std::puts("TAS controller recording/undo/replay passed");
+}
+void tasPicoValues(const QString& core) {
+    QTemporaryDir temp;auto rom=makeInputRom();rom.replace(0x100,16,QByteArray("SEGA PICO       ",16));
+    const auto path=temp.filePath("tas.pco");writeFile(path,rom);
+    QString error;LibretroHost host(core,temp.filePath("data"));require(host.load(path,error) && host.isPico(),"TAS Pico fixture");
+    MovieSession movie(host,temp.path());TasController tas(host,movie);TasCommand c;c.kind=TasCommand::New;require(tas.command(c,error),qPrintable(error));
+    auto value=[&](unsigned field,qint64 value,unsigned bit=0,bool accepted=true){TasCommand edit;edit.kind=TasCommand::Value;edit.first=10;edit.field=field;edit.value=value;edit.player=bit;
+        require(tas.command(edit,error)==accepted,"Pico value validation");};
+    value(17,4);value(40,1023);value(41,513);value(42,-320);value(43,32767);
+    value(44,1,0);value(44,1,3);value(45,1,2);value(46,1,20);value(47,1,1);
+    value(33,0x1c);value(34,1);value(35,3);value(36,1);
+    value(40,1024,0,false);value(42,-32769,0,false);value(17,8,0,false);value(46,1,21,false);
+    c.kind=TasCommand::Rows;c.first=10;c.count=1;require(tas.command(c,error),qPrintable(error));
+    const auto input=tas.snapshot().rows[0];require(kr_pico_input_valid(input.pico.data()),"invalid Pico canonical input");
+    require(input.pico[0]==1 && input.pico[1]==4 && input.pico[2]==9 && input.pico[3]==4,"Pico page/contact/direction fields");
+    require(input.pico[4]==255 && input.pico[5]==3 && input.pico[6]==1 && input.pico[7]==2,"Pico coordinates");
+    require(qint16(quint16(input.pico[12])|quint16(input.pico[13])<<8)==-320 && input.pico[10]==16 && input.pico[16]==2,"Pico mouse/accessory fields");
+    c.kind=TasCommand::Seek;c.first=30;require(tas.command(c,error),qPrintable(error));while(tas.seeking()){tas.tick(error);require(error.isEmpty(),qPrintable(error));}
+    const auto reference=host.captureMovieState(false);
+    c.first=0;require(tas.command(c,error),qPrintable(error));while(tas.seeking()){tas.tick(error);require(error.isEmpty(),qPrintable(error));}
+    c.kind=TasCommand::Play;c.value=1;require(tas.command(c,error),qPrintable(error));
+    for(int i=0;i<30;++i){require(tas.beforeFrame({},error),qPrintable(error));host.runFrame(true,true);tas.afterFrame();}
+    require(reference==host.captureMovieState(false),"Pico editor seek differs from playback");
+    require(tas.close(error),qPrintable(error));std::puts("TAS Pico fields/validation/replay passed");
 }
 void tasSeeking(const QString& core,bool pal,bool woven=false) {
     QTemporaryDir temp;require(temp.isValid(),"TAS seek directory");
@@ -1025,6 +1111,8 @@ int main(int argc, char** argv) {
             integration(QString::fromLocal8Bit(argv[1]));
             tasEditorPlayback(QString::fromLocal8Bit(argv[1]),false);
             tasEditorPlayback(QString::fromLocal8Bit(argv[1]),true);
+            tasController(QString::fromLocal8Bit(argv[1]));
+            tasPicoValues(QString::fromLocal8Bit(argv[1]));
             tasSeeking(QString::fromLocal8Bit(argv[1]),false);
             tasSeeking(QString::fromLocal8Bit(argv[1]),true);
             tasSeeking(QString::fromLocal8Bit(argv[1]),false,true);

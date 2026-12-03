@@ -1,5 +1,6 @@
 #include "i18n/Localization.h"
 #include "EmulationSession.h"
+#include "TasController.h"
 #include "script/ScriptRuntime.h"
 #include "LibretroHost.h"
 #include "CheatSearch.h"
@@ -194,6 +195,21 @@ EmulationSession::EmulationSession(QString corePath, QString dataPath, QObject* 
     qRegisterMetaType<AchievementNotice>(); qRegisterMetaType<AchievementHttpRequest>(); start();
 }
 EmulationSession::~EmulationSession() { shutdown(); }
+bool EmulationSession::tasCommand(const TasCommand& request) {
+    if(request.path.size()>4096 || request.first>MovieTape::MaxFrames || request.count>MovieTape::MaxFrames)return false;
+    Command command{Type::Tas,{}};command.tas=std::make_shared<TasCommand>(request);
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(!commands_.empty() && commands_.back().type==Type::Tas && commands_.back().tas &&
+       commands_.back().tas->kind==request.kind && (request.kind==TasCommand::Rows || request.kind==TasCommand::Seek))
+        commands_.pop_back();
+    if(commands_.size()>=512)return false;
+    commands_.push_back(std::move(command));return true;
+}
+bool EmulationSession::takeTasSnapshot(TasSnapshot& snapshot) {
+    std::lock_guard<std::mutex> lock(tasMutex_);
+    if(!tasSnapshotPending_)return false;
+    snapshot=std::move(tasSnapshot_);tasSnapshot_={};tasSnapshotPending_=false;return true;
+}
 void EmulationSession::enqueue(Command command) {
     if(command.type==Type::Load&&networkMode_.load())emit networkGameLoading(command.path,command.value);
     if (networkMode_.load() && !command.networkAuthorized && networkShared(command.type)) {
@@ -872,6 +888,10 @@ void EmulationSession::run() {
     };
     host.message = [this](const QString& message) { emit notification(message); };
     MovieSession movie(host, dataPath_);
+    TasController tas(host,movie,DataFolders::path(dataPath_,QStringLiteral("movies")));
+    qint64 nextTasStatus=0;
+    QString tasError;
+    bool tasStatusDirty=false;
     QThreadPool movieFilePool;
     movieFilePool.setMaxThreadCount(1);
     movieFilePool.setExpiryTimeout(-1); // Reuse the lazy worker; no per-save thread teardown.
@@ -915,7 +935,7 @@ void EmulationSession::run() {
     QString achievementStatusOverride;
     auto scriptPolicy = [&] {
         const bool local = !networkMode && !achievementHardcore && !videoExport;
-        scripts.setHostPolicy(local && !movie.readOnly(), local, local,
+        scripts.setHostPolicy(local && !movie.readOnly(), local && !tas.active(), local && !tas.active(),
                               local && !movie.active(), local);
     };
     const auto syncScriptAccess = [&] {
@@ -1315,12 +1335,13 @@ void EmulationSession::run() {
             publishScriptUpdates();
         }
         // Consume physical mouse motion, never a scripted replacement delta.
-        if (movie.beforeFrame(effective, error, &frameControls)) {
+        if (tas.active() ? tas.beforeFrame(effective,error,&frameControls) : movie.beforeFrame(effective, error, &frameControls)) {
             consumeMouseInput(local);
             syncScriptAccess();
             if (scripts.hasScripts()) scripts.beginAccessFrame(host,host.runClock().frames+1);
             return true;
         }
+        if(tas.active()){tasError=error;tasStatusDirty=true;}
         paused = true; frameAdvanceHeld_.store(false);
         clearAudio(); emit pausedChanged(true);
         if (movie.recording() && !error.isEmpty()) {
@@ -1348,8 +1369,9 @@ void EmulationSession::run() {
             if (networkReady) networkTimeline.processConfirmedAchievements(evaluateConfirmedAchievements);
             ++networkPosition;return;
         }
-        movie.afterFrame();
-        if (movie.mode() == MovieSession::Finished) {
+        if(tas.active()) {tas.afterFrame();tasStatusDirty=true;}
+        else movie.afterFrame();
+        if (movie.mode() == MovieSession::Finished && !tas.recording()) {
             paused = true; frameAdvanceHeld_.store(false);
             clearAudio(); emit pausedChanged(true); movieStatus(true);
             emit actionNotice(Localization::text(QStringLiteral("Воспроизведение завершено")));
@@ -1709,6 +1731,7 @@ void EmulationSession::run() {
             scriptPolicy();
             scriptOverlay=scripts.event(ScriptEvent::Frame,host,scriptGeneration,
                 host.runClock().frames,int(host.inspectionPresentedInstance()),context.present,&frameControls);
+            if(tas.active() && scripts.hasTimelineData() && tas.wantsTimeline())tas.rememberTimeline(scripts.captureTimeline());
             publishScriptUpdates();
         };
         if (context.manual) {
@@ -1767,6 +1790,10 @@ void EmulationSession::run() {
         } else pacer.reset(nowNs());
     };
     auto stoppedInDebugger = [&] {
+        if(tas.active()) {
+            TasCommand pause;pause.kind=TasCommand::Play;pause.value=0;
+            tas.command(pause,tasError);tasStatusDirty=true;
+        }
         paused=true;emit pausedChanged(true);
         if (!effectivePaused) {effectivePaused=true;emit effectivePauseChanged(true);}
         clearAudio();pacer.reset(nowNs());
@@ -1827,7 +1854,7 @@ void EmulationSession::run() {
         publishScriptUpdates();
     };
     const auto rejectMovie = [&](ScriptMovieAction action) -> const char* {
-        if (!host.loaded() || networkMode || achievementHardcore || videoExport)
+        if (!host.loaded() || networkMode || achievementHardcore || videoExport || tas.active())
             return "Movie control is unavailable in this session";
         if (movieFile) return "A movie operation is pending";
         if (detachedMovie.tape)
@@ -1984,7 +2011,7 @@ void EmulationSession::run() {
         for (const auto& control : scripts.takeControls()) {
             if (!scripts.ownsControl(control) || (repositionedBy && control.run!=repositionedBy)) continue;
             QString error;
-            if (!host.loaded() || networkMode || achievementHardcore || videoExport ||
+            if (!host.loaded() || networkMode || achievementHardcore || videoExport || tas.active() ||
                 host.debuggerFramePending()) {
                 scripts.controlFailed(control,QStringLiteral("Script control is unavailable in this context"));
                 failed=true;
@@ -2175,7 +2202,42 @@ void EmulationSession::run() {
         syncScriptAccess();
         publishScriptUpdates();
     };
+    auto publishTas = [&](bool force=false) {
+        if(!force && nowNs()<nextTasStatus)return;
+        auto snapshot=tas.snapshot();snapshot.error=tasError;
+        tasActive_.store(snapshot.active);tasDirty_.store(snapshot.dirty);
+        bool notify=false;{
+            std::lock_guard<std::mutex> lock(tasMutex_);
+            tasSnapshot_=std::move(snapshot);notify=!tasSnapshotPending_;tasSnapshotPending_=true;
+        }
+        if(notify)emit tasReady();
+        nextTasStatus=nowNs()+100000000;tasStatusDirty=false;
+    };
+    auto presentTasBoundary = [&] {
+        scripts.invalidateTimeline(true);scripts.restoreTimeline(tas.timelineAtCursor());++scriptGeneration;
+        scriptEvent(ScriptEvent::LoadState);scriptMachineRevision_.fetch_add(1);emit scriptsContextChanged();
+        presentHostFrame();publishClock(true);
+    };
+    auto applyTasCommand = [&](const TasCommand& request) {
+        const auto before=tas.playbackStatus();
+        const bool ok=tas.command(request,tasError);
+        const auto after=tas.playbackStatus();
+        // A seek to power-on can complete during the command itself, without an
+        // advance slice. Publish that boundary just like an asynchronous seek.
+        if(before.active && after.active && !after.seeking && after.frameValid &&
+            (before.seeking || before.position!=after.position || before.revision!=after.revision ||
+             request.kind==TasCommand::Seek || request.kind==TasCommand::Step))presentTasBoundary();
+        return ok;
+    };
+    auto finishTas = [&](bool unload=false) {
+        if(!tas.active() && !tas.busy())return true;
+        QString error;if(!tas.close(error,unload)){tasError=error;publishTas(true);return false;}
+        achievementSuppressed=false;achievements.reset();achievements.refresh();clearHistory();clearAudio();movieStatus(true);
+        emit movieHardwareChanged(movie.controllers());
+        paused=true;emit pausedChanged(true);publishTas(true);return true;
+    };
     while (!quitting_.load()) {
+        if(tasStatusDirty)publishTas();
         std::deque<Command> pending;
         {
             std::lock_guard<std::mutex> lock(mutex_);
@@ -2191,7 +2253,9 @@ void EmulationSession::run() {
         // A suspended retro_run retains its entire CPU/device stack. Complete
         // that frame before state changes; never serialize an in-flight stack.
         const bool boundaryRequested=std::any_of(pending.begin(),pending.end(),
-            [](const Command& command) { return command.type!=Type::Lua; }) ||
+            [](const Command& command) {
+                return command.type!=Type::Lua && !(command.type==Type::Tas && command.tas && command.tas->kind==TasCommand::Rows);
+            }) ||
             rewind_.load() || frameBackHeld_.load();
         if (host.debuggerAttached() && boundaryRequested) {
             host.finishDebugFrame();finishFramePipeline();
@@ -2241,6 +2305,12 @@ void EmulationSession::run() {
                 if(attached)host.debuggerAttach(error);
                 publishDebugger(error);continue;
             }
+            if(tas.active() && (command.kind==DebuggerCommand::Continue || command.kind==DebuggerCommand::Pause ||
+               command.kind==DebuggerCommand::StepInto || command.kind==DebuggerCommand::StepOver || command.kind==DebuggerCommand::StepOut)) {
+                TasCommand play;play.kind=TasCommand::Play;play.value=1;
+                if(!applyTasCommand(play)){publishDebugger(tasError);publishTas(true);continue;}
+                tasStatusDirty=true;
+            }
             if (!host.debuggerCommand(command,error)) {publishDebugger(error);continue;}
             if ((command.kind==DebuggerCommand::Configure || command.kind==DebuggerCommand::Validate) && command.configureRequestId)
                 configureReplyAccepted=true;
@@ -2268,6 +2338,9 @@ void EmulationSession::run() {
                 // not resume a stopped CPU just to inspect it. Stops need no
                 // core access and can free their environments immediately.
                 for (auto& command : pending) {
+                    if(command.type==Type::Tas && command.tas && command.tas->kind==TasCommand::Rows) {
+                        tas.command(*command.tas,tasError);publishTas(true);continue;
+                    }
                     if (command.type!=Type::Lua || !command.script) continue;
                     if (command.script->action==ScriptAction::Run) continue;
                     const auto stop=command.script;
@@ -2338,6 +2411,56 @@ void EmulationSession::run() {
                 if (prohibited) {
                     achievementStatusOverride = Localization::text(QStringLiteral("Это действие недоступно в Hardcore. Переключите режим в настройках достижений."));
                     achievements.refresh(); continue;
+                }
+            }
+            if(command.type==Type::Tas && command.tas) {
+                const auto& request=*command.tas;
+                tasError.clear();const bool wasActive=tas.active();
+                if(request.kind==TasCommand::Rows) {
+                    tas.command(request,tasError);publishTas(true);continue;
+                }
+                if(networkMode || achievementHardcore || videoExport || videoPending || movieFile || detachedMovie.tape) {
+                    tasError=Localization::text(QStringLiteral("TAS недоступен в сети, Hardcore и во время файловых операций или видеозаписи."));
+                } else if(request.kind==TasCommand::Close) {
+                    finishTas();
+                } else {
+                    host.finishDebugFrame();finishFramePipeline();
+                    if(!applyTasCommand(request)) { /* publish the actual error below */ }
+                    if(tas.active()) {
+                        achievementSuppressed=true;
+                        const bool nextPause=!tas.playing();
+                        if(nextPause!=paused || tas.seeking() || !wasActive)clearAudio();
+                        if(nextPause!=paused) {paused=nextPause;emit pausedChanged(paused);}
+                        if(!wasActive) {
+                            clearHistory();rewind_.store(false);emit rewindingChanged(false);
+                            presentHostFrame();publishClock(true);
+                            releaseButtons();scripts.invalidateTimeline(true);scripts.restoreTimeline({});scriptOverlay.reset();++scriptGeneration;
+                            movieStatus(true);emit movieHardwareChanged(movie.controllers());publishMovieTopology();
+                            if(!host.movieCompatibilityWarning().isEmpty())emit movieCompatibilityWarning(host.movieCompatibilityWarning());
+                        }
+                    }
+                }
+                publishTas(true);continue;
+            }
+            if(tas.active() || tas.busy()) {
+                if(command.type==Type::Load || command.type==Type::Close || command.type==Type::NetMode) {
+                    if(!finishTas())continue;
+                } else if(tas.active()) {
+                    TasCommand request;bool handled=true;
+                    if(command.type==Type::Pause) {request.kind=TasCommand::Play;request.value=!command.value;}
+                    else if(command.type==Type::FrameAdvance) {request.kind=TasCommand::Step;request.value=1;}
+                    else if(command.type==Type::FrameBack) {request.kind=TasCommand::Step;request.value=-1;}
+                    else if(command.type==Type::MovieStop || command.type==Type::MovieTakeOver) {finishTas();continue;}
+                    else if(command.type==Type::Save || command.type==Type::Restore || command.type==Type::SaveFile ||
+                        command.type==Type::RestoreFile || command.type==Type::MovieRecord || command.type==Type::MoviePlay ||
+                        command.type==Type::MovieResume || command.type==Type::MovieFork || command.type==Type::VideoStart ||
+                        command.type==Type::VideoExport) {
+                        tasError=Localization::text(QStringLiteral("Сначала закройте текущий проект TAS."));publishTas(true);continue;
+                    } else handled=false;
+                    if(handled) {
+                        tasError.clear();applyTasCommand(request);paused=!tas.playing();emit pausedChanged(paused);
+                        clearAudio();publishTas(true);continue;
+                    }
                 }
             }
             if (movie.active()) {
@@ -2431,6 +2554,7 @@ void EmulationSession::run() {
             default: break;
             }
             switch (command.type) {
+            case Type::Tas: break; // Already dispatched above.
             case Type::Lua: {
                 if (!command.script) break;
                 const auto& request=*command.script;
@@ -3218,6 +3342,30 @@ void EmulationSession::run() {
             if (host.loaded() && !host.frame().isNull()) presentHostFrame();
         }
         processMovieFile();
+        if(tas.active() || tas.busy()) {
+            const bool wasActive=tas.active(),wasSeeking=tas.seeking();
+            QString error;const bool changed=tas.tick(error);
+            if(!error.isEmpty())tasError=error;
+            if(tas.active()) {
+                achievementSuppressed=true;
+                if(!wasActive) {
+                    paused=true;emit pausedChanged(true);movieStatus(true);emit movieHardwareChanged(movie.controllers());
+                    clearHistory();rewind_.store(false);emit rewindingChanged(false);
+                    clearAudio();presentHostFrame();publishClock(true);publishMovieTopology();scripts.invalidateTimeline(true);scripts.restoreTimeline({});
+                    scriptOverlay.reset();++scriptGeneration;
+                    if(!host.movieCompatibilityWarning().isEmpty())emit movieCompatibilityWarning(host.movieCompatibilityWarning());
+                }
+                const auto status=tas.playbackStatus();
+                if(wasSeeking && !status.seeking && status.frameValid) {
+                    presentTasBoundary();
+                }
+                if(wasSeeking && status.seeking && status.frameValid) {
+                    if(nowNs()>=nextTasStatus) {presentHostFrame();publishClock();}
+                }
+                if(changed)publishTas(!status.seeking);
+                if(status.seeking){std::this_thread::yield();continue;}
+            } else if(changed)publishTas(true);
+        }
         processScriptControls();
         bool scriptUiChanged=false;
         if (scriptUiEventsPending_.load() && !networkRemoteRewinding &&
@@ -3351,7 +3499,7 @@ void EmulationSession::run() {
                 if (!host.loaded()) { achievements.unloadGame(); emit gameClosed(); }
             }
         }
-        const bool requestedHistoryEnabled = rewindEnabled_.load() && !achievementHardcore && networkMode!=2;
+        const bool requestedHistoryEnabled = rewindEnabled_.load() && !achievementHardcore && networkMode!=2 && !tas.active();
         const int requestedHistoryMemoryMiB = rewindMemoryMiB_.load();
         if (historyEnabled != requestedHistoryEnabled) {
             historyEnabled = requestedHistoryEnabled;
@@ -3451,7 +3599,15 @@ void EmulationSession::run() {
             if (!host.pollSaveRam(milliseconds, error)) emit notification(error);
             lastBatteryCheck = batteryNow;
         }
-        const bool backHeld = frameBackHeld_.load() && !networkMode && paused && host.loaded() &&
+        if(tas.active()) {
+            const bool forwardHeld=frameAdvanceHeld_.load(),reverseHeld=frameBackHeld_.load();
+            if(paused && !background && (forwardHeld || reverseHeld) && nowNs()>=nextHeldFrameNs) {
+                TasCommand request;request.kind=TasCommand::Step;request.value=reverseHeld?-1:1;
+                applyTasCommand(request);publishTas(true);nextHeldFrameNs=nowNs()+33333333;continue;
+            }
+            if(!forwardHeld && !reverseHeld)nextHeldFrameNs=nowNs()+350000000;
+        }
+        const bool backHeld = !tas.active() && frameBackHeld_.load() && !networkMode && paused && host.loaded() &&
             !background && !achievementHardcore && !optionsPending;
         if (backHeld && !backHeldLatched) nextBackFrameNs = nowNs() + 350000000;
         if (backHeld && backHeldLatched && nowNs() >= nextBackFrameNs) {
@@ -3459,7 +3615,7 @@ void EmulationSession::run() {
             nextBackFrameNs = nowNs() + 33333333;
         }
         backHeldLatched = backHeld;
-        const bool stepHeld = networkMode!=2 && frameAdvanceHeld_.load() && host.loaded() && paused && !background && !achievementHardcore;
+        const bool stepHeld = !tas.active() && networkMode!=2 && frameAdvanceHeld_.load() && host.loaded() && paused && !background && !achievementHardcore;
         if (stepHeld && !stepHeldLatched) nextHeldFrameNs = nowNs() + 350000000;
         if (stepHeld && stepHeldLatched && nowNs() >= nextHeldFrameNs) {
             frameRequested = true; nextHeldFrameNs = nowNs() + 33333333;
@@ -3550,6 +3706,7 @@ void EmulationSession::run() {
     if (detachedMovie.tape && !scriptMovieError.isEmpty()) emit errorOccurred(scriptMovieError);
     // The encoder drains its bounded queue in its own destructor, after core shutdown.
     QString movieError;
+    if(tas.active() || tas.busy())tas.close(movieError,true);
     if (movie.active()) {
         if (!movie.finish(true,movieError)) emit errorOccurred(movieError);
     }

@@ -10,7 +10,7 @@ namespace {
 constexpr qsizetype MaximumState = 32*1024*1024;
 constexpr size_t MaximumCheckpoints = 4096;
 // Includes map linkage/allocator allowance, in addition to QByteArray capacity.
-constexpr qsizetype EntryOverhead = sizeof(StatePatch)+sizeof(quint64)+64;
+constexpr qsizetype EntryOverhead = sizeof(StatePatch)+sizeof(QByteArray)+sizeof(quint64)+64;
 struct PreviewScope {
     LibretroHost& host;
     explicit PreviewScope(LibretroHost& h):host(h) { host.beginRewindPreview(); }
@@ -49,7 +49,7 @@ bool TasPlayback::close(QString& error,bool unload) {
     return true;
 }
 void TasPlayback::erase(std::map<quint64,Checkpoint>::iterator it) {
-    bytes_-=it->second.state.bytes.capacity()+EntryOverhead;cache_.erase(it);
+    bytes_-=it->second.state.bytes.capacity()+it->second.timeline.capacity()+EntryOverhead;cache_.erase(it);
 }
 void TasPlayback::clearCache() { cache_.clear();bytes_=0; }
 void TasPlayback::setCacheLimit(qsizetype bytes) {
@@ -77,7 +77,7 @@ void TasPlayback::captureCheckpoint() {
     auto state=StatePatch::encode(raw,{});
     const auto cost=state.bytes.capacity()+EntryOverhead;
     if(cost>limit_)return;
-    bytes_+=cost;cache_.emplace(frame,Checkpoint{std::move(state)});
+    bytes_+=cost;cache_.emplace(frame,Checkpoint{std::move(state),{}});
     trimCache(target_);
 }
 bool TasPlayback::restoreAtOrBefore(quint64 frame,QString& error) {
@@ -188,6 +188,22 @@ bool TasPlayback::cancel(QString& error) {
         if(advance(error,2,1)==Result::Failed)return false;
     }
     ++request_;seeking_=false;target_=movie_.position();return true;
+}
+void TasPlayback::observeFrame() {
+    if(!active_ || seeking_ || input_.lastChange().revision!=revision_)return;
+    frameValid_=true;target_=movie_.position();captureCheckpoint();
+}
+bool TasPlayback::wantsTimeline() const {
+    return active_ && !seeking_ && movie_.position()%interval_==0 && cache_.find(movie_.position())!=cache_.end();
+}
+void TasPlayback::rememberTimeline(const QByteArray& data) {
+    if(!wantsTimeline())return;
+    auto& checkpoint=cache_.find(movie_.position())->second;
+    bytes_-=checkpoint.timeline.capacity();checkpoint.timeline=data;bytes_+=checkpoint.timeline.capacity();trimCache(target_);
+}
+QByteArray TasPlayback::timelineAtCursor() const {
+    if(!active_ || seeking_ || input_.lastChange().revision!=revision_)return {};
+    const auto at=cache_.find(movie_.position());return at==cache_.end()?QByteArray():at->second.timeline;
 }
 TasPlayback::Status TasPlayback::status() const {
     const bool current=active_ && input_.lastChange().revision==revision_;

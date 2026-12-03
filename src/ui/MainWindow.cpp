@@ -2,6 +2,7 @@
 #include "i18n/Localization.h"
 #include "MainWindow.h"
 #include "CpuDebuggerDialog.h"
+#include "TasEditorDialog.h"
 #include "TraceDialog.h"
 #include "CoverageDialog.h"
 #include "DebugDialogs.h"
@@ -537,6 +538,12 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         const QScopedValueRollback<bool> applying(applyingSessionControllers_, !controllersJson.isEmpty());
         input_->setMovieControllers(controllersJson);
     });
+    connect(&session_, &EmulationSession::tasReady,this,[this] {
+        TasSnapshot snapshot;if(!session_.takeTasSnapshot(snapshot))return;
+        if(tasDialog_)tasDialog_->setSnapshot(snapshot);
+        if(snapshot.active)view_->setMovieStatus(0,0,0,60);
+        updateMovieActions();
+    });
     connect(&session_, &EmulationSession::movieStatusChanged, this,
             [this](int mode, const QString& path, quint64 frame, quint64 length, double fps) {
         const bool completed = moviePending_ && (mode == moviePendingMode_ ||
@@ -545,7 +552,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         if (completed) moviePending_ = false;
         movieMode_ = mode;
         moviePath_ = path;
-        view_->setMovieStatus(mode, frame, length, fps);
+        view_->setMovieStatus(session_.tasActive()?0:mode, frame, length, fps);
         if (completed || changed) updateMovieActions();
         if (closeAfterMovie_ && mode == 0 && !session_.hasUnsavedMovie() &&
             !session_.movieFileOperationPending()) {
@@ -926,6 +933,7 @@ void MainWindow::buildMenus() {
     closeGameAction_->setEnabled(false);
     connect(closeGameAction_, &QAction::triggered, this, [this] {
         if (!session_.hasGame() || loading_ || videoExporting_) return;
+        if(tasDialog_ && !tasDialog_->confirmDiscard())return;
         releaseInput();
         loading_ = true; // Block new opens until the worker has flushed and unloaded.
         updateMovieActions();
@@ -936,6 +944,20 @@ void MainWindow::buildMenus() {
     updateRecentMenu();
     movieMenu_ = fileMenu->addMenu(Localization::text(QStringLiteral("Ввод")));
     movieMenu_->setObjectName(QStringLiteral("movieMenu"));
+    tasAction_=movieMenu_->addAction(Localization::text(QStringLiteral("Редактор ввода (TAS)…")));
+    tasAction_->setObjectName(QStringLiteral("tasEditor"));
+    connect(tasAction_,&QAction::triggered,this,[this] {
+        if(!tasDialog_) {
+            tasDialog_=new TasEditorDialog(this);
+            tasDialog_->setDefaultDirectory(DataFolders::path(dataPath_,QStringLiteral("movies")));
+            connect(tasDialog_,&TasEditorDialog::command,this,[this](const TasCommand& command){
+                if(!session_.tasCommand(command))view_->showOsd(Localization::text(QStringLiteral("Очередь команд TAS заполнена.")),1500,QStringLiteral("tas"));
+                else if(command.kind==TasCommand::Record && command.value){activateWindow();view_->setFocus();updateInputEnabled();}
+            });
+        }
+        tasDialog_->show();tasDialog_->raise();tasDialog_->activateWindow();
+    });
+    movieMenu_->addSeparator();
     movieRecordAction_ = movieMenu_->addAction(Localization::text(QStringLiteral("Начать запись…")));
     movieRecordAction_->setObjectName(QStringLiteral("movieRecord"));
     connect(movieRecordAction_, &QAction::triggered, this, [this] {
@@ -1445,10 +1467,16 @@ void MainWindow::buildMenus() {
     onlineMenu->setObjectName(QStringLiteral("onlineMenu"));
     QAction* createSessionAction = onlineMenu->addAction(Localization::text(QStringLiteral("Создать сеанс…")));
     createSessionAction->setObjectName(QStringLiteral("netplayCreateAction"));
-    connect(createSessionAction, &QAction::triggered, netplay_, &NetplayController::createSession);
+    connect(createSessionAction, &QAction::triggered, this,[this]{
+        if(session_.tasActive()){view_->showOsd(Localization::text(QStringLiteral("Сначала закройте текущий проект TAS.")),1800,QStringLiteral("tas"));return;}
+        netplay_->createSession();
+    });
     QAction* joinSessionAction = onlineMenu->addAction(Localization::text(QStringLiteral("Присоединиться…")));
     joinSessionAction->setObjectName(QStringLiteral("netplayJoinAction"));
-    connect(joinSessionAction, &QAction::triggered, netplay_, &NetplayController::joinSession);
+    connect(joinSessionAction, &QAction::triggered, this,[this]{
+        if(session_.tasActive()){view_->showOsd(Localization::text(QStringLiteral("Сначала закройте текущий проект TAS.")),1800,QStringLiteral("tas"));return;}
+        netplay_->joinSession();
+    });
     createSessionAction->setEnabled(!netplay_->active());
     joinSessionAction->setEnabled(!netplay_->active());
     connect(netplay_, &NetplayController::activeChanged, this,
@@ -2266,6 +2294,7 @@ void MainWindow::openGameDialog() {
 }
 
 void MainWindow::openRom(const QString& path, bool allowPatches) {
+    if(tasDialog_ && !tasDialog_->confirmDiscard())return;
     if (loading_ || videoExporting_) return;
     const QFileInfo file(path);
     if (!file.exists() || !file.isFile()) {
@@ -3823,13 +3852,15 @@ void MainWindow::updateMovieActions() {
     const bool filePending = session_.movieFileOperationPending();
     const bool ready = game && !moviePending_ && !filePending && !unsaved;
     movieMenu_->setEnabled(game || unsaved);
+    if(tasAction_)tasAction_->setEnabled(game && !achievementsHardcore_ && !session_.networkActive() &&
+        !netplay_->active() && !videoActive_ && !videoPending_ && !filePending && !unsaved && (movieMode_==0 || session_.tasActive()));
     movieRecordAction_->setEnabled(ready && movieMode_ == 0);
     movieResumeAction_->setEnabled(ready && movieMode_ == 0 && !achievementsHardcore_);
     moviePlayAction_->setEnabled(ready && movieMode_ == 0 && !achievementsHardcore_);
-    movieTakeoverAction_->setEnabled(ready && (movieMode_ == 2 || movieMode_ == 3));
-    movieRerecordAction_->setEnabled(ready && !achievementsHardcore_ &&
+    movieTakeoverAction_->setEnabled(ready && !session_.tasActive() && (movieMode_ == 2 || movieMode_ == 3));
+    movieRerecordAction_->setEnabled(ready && !session_.tasActive() && !achievementsHardcore_ &&
                                      (movieMode_ == 2 || movieMode_ == 3));
-    movieStopAction_->setEnabled(!moviePending_ && !filePending &&
+    movieStopAction_->setEnabled(!session_.tasActive() && !moviePending_ && !filePending &&
                                  ((game && protectedMovie) || unsaved));
     const QString stopLabel = movieMode_ == 1 || unsaved
         ? Localization::text(QStringLiteral("Сохранить и закончить запись"))
@@ -3841,12 +3872,12 @@ void MainWindow::updateMovieActions() {
     if (hardResetAction_) hardResetAction_->setEnabled(game && !protectedMovie && !moviePending_);
     if (cheatsAction_) cheatsAction_->setEnabled(game && cheatsSupported_ && !protectedMovie &&
                                                 !moviePending_ && !achievementsHardcore_);
-    if (saveAction_) saveAction_->setEnabled(game && !moviePending_);
-    if (loadAction_) loadAction_->setEnabled(game && !moviePending_ && !achievementsHardcore_);
-    const bool namedStateAvailable = game && !moviePending_ && !session_.networkClient();
+    if (saveAction_) saveAction_->setEnabled(game && !session_.tasActive() && !moviePending_);
+    if (loadAction_) loadAction_->setEnabled(game && !session_.tasActive() && !moviePending_ && !achievementsHardcore_);
+    const bool namedStateAvailable = game && !session_.tasActive() && !moviePending_ && !session_.networkClient();
     if (saveFileAction_) saveFileAction_->setEnabled(namedStateAvailable);
     if (loadFileAction_) loadFileAction_->setEnabled(namedStateAvailable && !achievementsHardcore_);
-    if (rewindAction_) rewindAction_->setEnabled(game && rewindEnabled_ &&
+    if (rewindAction_) rewindAction_->setEnabled(game && !session_.tasActive() && rewindEnabled_ &&
                                                 !moviePending_ && !achievementsHardcore_);
     if (changeDiscAction_) changeDiscAction_->setEnabled(!discSides_ && !discPaths_.isEmpty() && !protectedMovie && !moviePending_ && !videoExporting_);
     if (ejectDiscAction_) ejectDiscAction_->setEnabled(!discSides_ && !discPaths_.isEmpty() && !protectedMovie && !moviePending_ && !videoExporting_);
@@ -3931,7 +3962,7 @@ void MainWindow::updateInputEnabled() {
     for (QWidget* active = QApplication::activeWindow(); active; active = active->parentWidget()) {
         if (active == debugGraphicsDialog_ || active == debugAudioDialog_ ||
             active == debugMemoryDialog_ || active == cpuDebuggerDialog_ || active == traceDialog_ ||
-            active == coverageDialog_ || active == debugWatchDialog_ || active == luaScriptsDialog_ ||
+            active == coverageDialog_ || active == debugWatchDialog_ || active == luaScriptsDialog_ || active == tasDialog_ ||
             (scriptPanels_ && scriptPanels_->ownsWindow(active)) ||
             (picoWindows_ && picoWindows_->ownsWindow(active))) {
             debugWindowActive = true;
@@ -4414,6 +4445,7 @@ void MainWindow::changeEvent(QEvent* event) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if(tasDialog_ && !tasDialog_->confirmDiscard()){event->ignore();return;}
     releaseInput();
     if (videoActive_ || videoPending_ || videoExporting_) {
         event->ignore();

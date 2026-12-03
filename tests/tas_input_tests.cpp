@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include <QElapsedTimer>
 #include <QTemporaryDir>
+#include <QFile>
 #include <algorithm>
 #include <cstdio>
 #include <limits>
@@ -130,6 +131,71 @@ void boundariesAndClipboard() {
     bool visited=false;
     require(!tape.visitRuns(2,2,[&](const MovieInput&,quint64){visited=true;return true;}) && !visited,"invalid visit invoked callback");
 }
+void groupedEdits() {
+    QString error;TasInputEditor editor(48000,3);
+    const std::vector<MovieInput> original(200,value(1));
+    require(editor.importTape(tapeFrom(original),error),qPrintable(error));
+    editor.beginEditGroup();
+    for(unsigned i=0;i<200;++i)require(editor.setInput(i,value(i+20),error),qPrintable(error));
+    editor.endEditGroup();
+    require(editor.inputBytesUsed()<=48000,"group exceeded memory budget");
+    require(editor.undo(),"group undo");compare(editor,original);
+    require(!editor.canUndo(),"group split into individual undo steps");
+    require(editor.redo(),"group redo");
+    editor.beginEditGroup();
+    require(editor.splice(0,200,{},error),qPrintable(error));
+    require(editor.splice(0,0,{{value(99),10}},error),qPrintable(error));
+    editor.endEditGroup();
+    require(editor.undo() && editor.size()==200,"group splice undo");
+    require(editor.redo() && editor.size()==10,"group splice redo");
+    editor.beginEditGroup();editor.endEditGroup();
+    require(editor.undo() && editor.size()==200,"empty group changed undo");
+}
+void projectsAndBranches() {
+    QString error;TasInputEditor editor;QTemporaryDir temp;
+    std::vector<MovieInput> original;for(unsigned i=0;i<1000;++i)original.push_back(value(i%3));
+    require(editor.importTape(tapeFrom(original),error),qPrintable(error));
+    require(editor.setMarker(120,"Jump",error),qPrintable(error));
+    const auto baseline=editor.inputBytesUsed();
+    require(editor.saveBranch("Original",120,error),qPrintable(error));
+    require(editor.inputBytesUsed()-baseline<1024,"branch copied timeline");
+    require(editor.splice(100,0,{{value(99),30}},error),qPrintable(error));
+    require(editor.markers()[0].frame==150,"insert did not move mark");
+    require(editor.undo() && editor.markers()[0].frame==120,"undo did not restore mark");
+    require(editor.redo() && editor.markers()[0].frame==150,"redo did not restore mark");
+    require(editor.saveBranch("Alternative",150,error),qPrintable(error));
+    const auto frozen=editor.freeze(321);const auto path=temp.filePath("project.krtas");
+    require(TasInputEditor::saveProject(frozen,path,error),qPrintable(error));
+    TasInputEditor restored;quint64 cursor=0;
+    require(restored.loadProject(path,cursor,error),qPrintable(error));
+    require(cursor==321 && restored.size()==1030 && restored.markers()[0].frame==150 && restored.branches().size()==2,"project roundtrip");
+    auto modified=original;modified.insert(modified.begin()+100,30,value(99));compare(restored,modified);
+    require(restored.loadBranch(restored.branches()[0].id,cursor,error),qPrintable(error));
+    require(cursor==120 && restored.markers()[0].frame==120,"branch mark/cursor");compare(restored,original);
+    require(restored.undo(),"branch undo");compare(restored,modified);
+    require(restored.removeBranch(restored.branches()[1].id) && restored.branches().size()==1,"branch removal");
+    // Frozen input remains immutable if the live project is changed or closed.
+    editor.clear();const auto exported=temp.filePath("export.krm");require(TasInputEditor::exportFrozen(frozen,exported,error),qPrintable(error));
+    MovieTape tape;require(tape.load(exported,error),qPrintable(error));require(tape.size()==1030,"frozen export changed");
+    require(TasInputEditor::exportFrozen(frozen,exported,error),"explicit export could not replace prior export");
+    QFile corrupt(path);require(corrupt.open(QIODevice::ReadWrite),"corrupt project open");require(corrupt.seek(corrupt.size()-1),"corrupt seek");corrupt.write("x",1);corrupt.close();
+    const auto revision=restored.lastChange().revision;
+    require(!restored.loadProject(path,cursor,error) && restored.lastChange().revision==revision,"corrupt project replaced document");compare(restored,modified);
+    require(!QFile::exists(path+".bak"),"manual save created backup");
+    std::puts("TAS projects/branches/markers passed");
+}
+void pinnedSnapshotBudget() {
+    QString error;TasInputEditor editor(80*1024,256);std::vector<MovieInput> original(2000,value(1));
+    require(editor.importTape(tapeFrom(original),error),qPrintable(error));
+    TasInputEditor::FrozenPtr frozen;editor.beginEditGroup();
+    for(unsigned n=0;n<2000;++n) {
+        if(n==100)frozen=editor.freeze();
+        const auto revision=editor.lastChange().revision;
+        if(!editor.setInput(n,value(n+10),error))require(editor.lastChange().revision==revision,"rejected pinned edit changed document");
+        require(editor.inputBytesUsed()<=80*1024,"frozen export let edit exceed budget");
+    }
+    editor.endEditGroup();frozen.reset();require(editor.undo(),"undo pinned edits");compare(editor,original);
+}
 void boundsAndPerformance() {
     QString error;MovieTape longTape;
     require(longTape.create({},"initial",error),qPrintable(error));
@@ -170,6 +236,6 @@ void boundsAndPerformance() {
 }
 int main(int argc,char** argv) {
     QCoreApplication app(argc,argv);
-    try {differential();boundariesAndClipboard();boundsAndPerformance();std::puts("TAS input tests passed");return 0;}
+    try {differential();boundariesAndClipboard();groupedEdits();projectsAndBranches();pinnedSnapshotBudget();boundsAndPerformance();std::puts("TAS input tests passed");return 0;}
     catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}
 }

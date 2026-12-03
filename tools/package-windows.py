@@ -128,7 +128,7 @@ def main() -> None:
     shutil.copytree(root / "assets/scripts/games", stage / "scripts/games")
     docs = stage / "docs"
     docs.mkdir()
-    for name in ("lua-api.md", "lua-api.ru.md", "lua-examples.md", "lua-examples.ru.md", "sega-pico.md", "sega-pico.ru.md", "pico-zones.md", "pico-zones.ru.md"):
+    for name in ("lua-api.md", "lua-api.ru.md", "lua-examples.md", "lua-examples.ru.md", "sega-pico.md", "sega-pico.ru.md", "pico-zones.md", "pico-zones.ru.md", "tas-editor.md", "tas-editor.ru.md"):
         shutil.copy2(root / "docs" / name, docs / name)
     qtbase_ru = qt_root / "translations/qtbase_ru.qm"
     if not qtbase_ru.is_file():

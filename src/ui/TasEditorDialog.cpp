@@ -1,0 +1,417 @@
+#include "TasEditorDialog.h"
+#include "i18n/Localization.h"
+#include "input/ControllerType.h"
+#include "pico/accessory_port.h"
+#include <QAbstractTableModel>
+#include <QApplication>
+#include <QCloseEvent>
+#include <QComboBox>
+#include <QCheckBox>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QLabel>
+#include <QMenu>
+#include <QMessageBox>
+#include <QMouseEvent>
+#include <QPushButton>
+#include <QScrollBar>
+#include <QShortcut>
+#include <QSignalBlocker>
+#include <QSpinBox>
+#include <QTableView>
+#include <QTimer>
+#include <QToolButton>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QVBoxLayout>
+#include <QJsonArray>
+#include <functional>
+#include <algorithm>
+
+namespace {
+QString trt(const char* s){return Localization::text(QString::fromUtf8(s));}
+struct Column {QString title;unsigned player=0,field=0;quint16 mask=0;bool check=false;};
+}
+class TasTableModel final : public QAbstractTableModel {
+public:
+    explicit TasTableModel(QObject* parent):QAbstractTableModel(parent) {}
+    TasSnapshot state;QVector<Column> columns;unsigned playerMask=0xff;
+    quint64 base=0;
+    static constexpr quint64 WindowRows=8192;
+    quint64 frame(int row) const {return base+quint64(std::max(0,row));}
+    void showFrame(quint64 frame) {
+        if(frame>=base && frame<base+WindowRows)return;
+        beginResetModel();base=frame>WindowRows/2?frame-WindowRows/2:0;endResetModel();
+    }
+    void moveWindow(quint64 first){beginResetModel();base=std::min(first,state.frames);endResetModel();}
+    std::function<void(const TasCommand&)> edit;
+    int rowCount(const QModelIndex& parent={}) const override {return parent.isValid()?0:int(std::min(WindowRows,state.frames-std::min(base,state.frames)));}
+    int columnCount(const QModelIndex& parent={}) const override{return parent.isValid()?0:columns.size()+1;}
+    QVariant headerData(int section,Qt::Orientation orientation,int role) const override {
+        if(role!=Qt::DisplayRole)return {};
+        if(orientation==Qt::Vertical)return section;
+        return section==0?trt("Кадр"):columns.value(section-1).title;
+    }
+    const MovieInput* row(int index) const {
+        if(index<0 || frame(index)<state.first || frame(index)-state.first>=quint64(state.rows.size()))return nullptr;
+        return &state.rows[int(frame(index)-state.first)];
+    }
+    qint64 value(const MovieInput& input,const Column& col) const {
+        if(col.field==0)return col.mask?bool(input.buttons[col.player]&col.mask):input.buttons[col.player];
+        if(col.field==1)return qint16(input.aim[col.player]);
+        if(col.field==2)return qint16(input.aim[col.player]>>16);
+        if(col.field==3)return (input.aim[col.player]>>32)&1;
+        if(col.field==4)return bool(input.commands&MovieTape::SoftReset);
+        if(col.field>=16 && col.field<=36)return input.pico[col.field-16];
+        if(col.field>=40 && col.field<=43) {
+            const unsigned at=col.field>=42?12+(col.field-42)*2:4+(col.field-40)*2;
+            const quint16 word=quint16(input.pico[at])|(quint16(input.pico[at+1])<<8);
+            return col.field>=42?qint16(word):word;
+        }
+        if(col.field>=44 && col.field<=47) {
+            const unsigned at=col.field==44?2:col.field==45?3:col.field==46?8+col.player/8:16;
+            return bool(input.pico[at]&(1u<<(col.field==46?col.player%8:col.player)));
+        }
+        return 0;
+    }
+    QVariant data(const QModelIndex& index,int role) const override {
+        if(!index.isValid())return {};
+        if(role==Qt::TextAlignmentRole)return int(Qt::AlignCenter);
+        if(role==Qt::BackgroundRole && frame(index.row())==state.position)
+            return QApplication::palette().highlight().color().lighter(150);
+        if(index.column()==0) {
+            bool marked=false;QStringList names;
+            for(const auto& mark:state.markers)if(mark.frame==frame(index.row())){marked=true;if(role==Qt::ToolTipRole)names.push_back(mark.name);}
+            if(role==Qt::ToolTipRole)return names.join(QStringLiteral("\n"));
+            if(role==Qt::DisplayRole)return (frame(index.row())==state.position?QStringLiteral("▶ "):QString())+QString::number(frame(index.row()))+(marked?QStringLiteral(" •"):QString());
+            return {};
+        }
+        const auto* input=row(index.row());if(!input)return role==Qt::DisplayRole?QVariant(QStringLiteral("…")):QVariant{};
+        const auto& col=columns[index.column()-1];const auto v=value(*input,col);
+        if(role==Qt::CheckStateRole && col.check)return v?Qt::Checked:Qt::Unchecked;
+        if(role==Qt::DisplayRole)return col.check?QVariant{}:QVariant(v);
+        if(role==Qt::EditRole)return v;
+        return {};
+    }
+    Qt::ItemFlags flags(const QModelIndex& index) const override {
+        auto flags=Qt::ItemIsSelectable|Qt::ItemIsEnabled;
+        if(index.column() && row(index.row()) && !state.busy)
+            return flags|(columns[index.column()-1].check?Qt::ItemIsUserCheckable:Qt::ItemIsEditable);
+        return flags;
+    }
+    bool setData(const QModelIndex& index,const QVariant& value,int role) override {
+        if(!index.column() || !row(index.row()) || (role!=Qt::EditRole && role!=Qt::CheckStateRole))return false;
+        const auto& col=columns[index.column()-1];TasCommand c;
+        c.kind=col.mask?TasCommand::Buttons:TasCommand::Value;c.first=frame(index.row());c.player=col.player;c.field=col.field;c.mask=col.mask;
+        bool ok=true;c.value=role==Qt::CheckStateRole?value.toInt()==Qt::Checked:value.toLongLong(&ok);
+        if(!ok)return false;
+        if(edit)edit(c);
+        return true;
+    }
+    void rebuildColumns() {
+        columns.clear();
+        const bool pico=state.metadata.contains("picoProfile");
+        for(unsigned p=0;p<MaxControllerPlayers;++p) {
+            if(!(playerMask&(1u<<p)))continue;
+            const auto device=state.topology.players[p].device;
+            if(device==InputDisplayDevice::None || device==InputDisplayDevice::Pico)continue;
+            const auto prefix=QString("P%1 ").arg(p+1);
+            auto button=[&](const char* title,int bit){columns.append({prefix+trt(title),p,0,quint16(1u<<bit),true});};
+            const bool pad=device>=InputDisplayDevice::MegaDrive3 && device<=InputDisplayDevice::SG1000;
+            if(pad) {
+                button("↑",4);button("↓",5);button("←",6);button("→",7);
+                if(device==InputDisplayDevice::MegaDrive3 || device==InputDisplayDevice::MegaDrive6) {
+                    button("A",1);button("B",0);button("C",8);
+                    if(device==InputDisplayDevice::MegaDrive6){button("X",10);button("Y",9);button("Z",11);button("Mode",2);}
+                    button("Start",3);
+                } else {button("1",0);button("2",8);if(device!=InputDisplayDevice::SG1000)button(device==InputDisplayDevice::GameGear?"Start":"Пауза",3);}
+            } else {
+                switch(device) {
+                case InputDisplayDevice::LightPhaser:button("Курок",1);button("Перезарядка",2);break;
+                case InputDisplayDevice::Menacer:button("Курок",1);button("B",0);button("C",8);button("Start",3);button("Перезарядка",2);break;
+                case InputDisplayDevice::Justifier:button("Курок",1);button("Start",3);button("Перезарядка",2);break;
+                case InputDisplayDevice::Mouse:button("Левая",1);button("Правая",0);button("Средняя",8);button("Start",3);break;
+                case InputDisplayDevice::Paddle:button("1",0);break;
+                case InputDisplayDevice::SportsPad:button("1",0);button("2",8);button("Пауза",3);break;
+                default:break;
+                }
+                if(p<MaxGunPlayers) {
+                    const bool relative=device==InputDisplayDevice::Mouse || device==InputDisplayDevice::SportsPad;
+                    columns.append({prefix+(relative?QStringLiteral("ΔX"):QStringLiteral("X")),p,1,0,false});
+                    if(device!=InputDisplayDevice::Paddle)columns.append({prefix+(relative?QStringLiteral("ΔY"):QStringLiteral("Y")),p,2,0,false});
+                    if(device==InputDisplayDevice::LightPhaser || device==InputDisplayDevice::Menacer || device==InputDisplayDevice::Justifier)
+                        columns.append({prefix+trt("Вне экрана"),p,3,0,true});
+                }
+            }
+        }
+        if(pico && (playerMask&1u)) {
+            auto field=[&](const char* title,unsigned f,bool check=false,unsigned bit=0){columns.append({trt(title),bit,f,0,check});};
+            field("Pico: активен",16,true);field("Страница",17);field("Перо X",40);field("Перо Y",41);
+            const char* flags[]={"Касание","Перо рядом","Планшет","Красная кнопка","Микрофон"};
+            for(unsigned i=0;i<5;++i)field(flags[i],44,true,i);
+            const char* directions[]={"↑","↓","←","→"};for(unsigned i=0;i<4;++i)field(directions[i],45,true,i);
+            const unsigned mask=spe_accessory_port_button_mask(SPEAccessoryTransport(int(state.metadata.value("picoProfile").toDouble())&255));
+            for(unsigned i=0;i<21;++i)if(mask&(1u<<i))columns.append({trt("Устройство %1").arg(i+1),i,46,0,true});
+            field("Мышь ΔX",42);field("Мышь ΔY",43);
+            for(unsigned i=0;i<3;++i)columns.append({trt("Мышь %1").arg(i+1),i,47,0,true});
+            field("Клавиша",33);field("Shift",34);field("Слово",35);field("Клавиатура",36,true);
+        }
+        columns.append({trt("Сброс"),0,4,0,true});
+    }
+    void update(const TasSnapshot& next,unsigned selectedPlayers) {
+        const bool reset=state.frames!=next.frames || state.metadata!=next.metadata || !(state.topology==next.topology) || playerMask!=selectedPlayers;
+        if(reset)beginResetModel();
+        const auto oldFirst=state.first,oldCount=quint64(state.rows.size()),oldPosition=state.position;
+        state=next;playerMask=selectedPlayers;
+        if(base>=state.frames)base=0;
+        if(reset){rebuildColumns();endResetModel();return;}
+        const auto first=std::max(base,std::min(oldFirst,state.first)),last=std::min(base+quint64(rowCount()),std::max(oldFirst+oldCount,state.first+quint64(state.rows.size())));
+        if(last>first)emit dataChanged(index(int(first-base),0),index(int(last-1-base),columnCount()-1));
+        for(const auto frame:{oldPosition,state.position})if(frame>=base && frame<base+quint64(rowCount()))emit dataChanged(index(int(frame-base),0),index(int(frame-base),columnCount()-1),{Qt::BackgroundRole});
+    }
+};
+class TasGrid final : public QTableView {
+public:
+    explicit TasGrid(QWidget* parent):QTableView(parent) {}
+    std::function<void(bool)> group;
+    std::function<void(int,int,int,bool)> paint;
+protected:
+    void mousePressEvent(QMouseEvent* e) override {
+        const auto idx=indexAt(e->pos());
+        if(e->button()==Qt::LeftButton && idx.column()>0 && idx.flags().testFlag(Qt::ItemIsUserCheckable)) {
+            painting_=true;column_=idx.column();last_=idx.row();checked_=idx.data(Qt::CheckStateRole).toInt()!=Qt::Checked;
+            setCurrentIndex(idx);if(group)group(true);if(paint)paint(last_,last_,column_,checked_);e->accept();return;
+        }
+        QTableView::mousePressEvent(e);
+    }
+    void mouseMoveEvent(QMouseEvent* e) override {
+        if(painting_) {
+            const auto idx=indexAt(e->pos());if(idx.isValid() && idx.row()!=last_) {
+                if(paint)paint(std::min(last_,idx.row()),std::max(last_,idx.row()),column_,checked_);
+                last_=idx.row();
+            }
+            e->accept();return;
+        }
+        QTableView::mouseMoveEvent(e);
+    }
+    void mouseReleaseEvent(QMouseEvent* e) override {
+        if(painting_ && e->button()==Qt::LeftButton){painting_=false;if(group)group(false);e->accept();return;}
+        QTableView::mouseReleaseEvent(e);
+    }
+private:
+    bool painting_=false,checked_=false;int column_=0,last_=0;
+};
+TasEditorDialog::TasEditorDialog(QWidget* parent):QDialog(parent,Qt::Dialog|Qt::CustomizeWindowHint|Qt::WindowTitleHint|Qt::WindowCloseButtonHint) {
+    setObjectName("tasEditorDialog");setWindowTitle(trt("Редактор ввода (TAS)"));resize(1000,620);setWindowModality(Qt::NonModal);
+    auto* layout=new QVBoxLayout(this);auto* files=new QHBoxLayout;
+    auto button=[&](QHBoxLayout* row,const char* label,auto action){auto* b=new QPushButton(trt(label),this);row->addWidget(b);connect(b,&QPushButton::clicked,this,action);return b;};
+    auto* project=new QToolButton(this);project->setText(trt("Проект"));project->setPopupMode(QToolButton::InstantPopup);
+    auto* projectMenu=new QMenu(project);project->setMenu(projectMenu);files->addWidget(project);
+    auto action=[&](const char* title,auto fn){auto* a=projectMenu->addAction(trt(title));connect(a,&QAction::triggered,this,fn);};
+    action("Новый",[&]{if(confirmDiscard()){if(snapshot_.active)send(TasCommand::Close);send(TasCommand::New);}});
+    action("Открыть проект…",[&]{openProject(false);});action("Сохранить проект…",[&]{saveProject();});
+    projectMenu->addSeparator();action("Импорт KRM…",[&]{openProject(true);});action("Экспорт KRM…",[&]{saveProject(true);});
+    undo_=button(files,"Отменить",[&]{send(TasCommand::Undo);});redo_=button(files,"Повторить",[&]{send(TasCommand::Redo);});
+    files->addStretch();players_=new QToolButton(this);players_->setObjectName("tasPlayers");
+    players_->setPopupMode(QToolButton::InstantPopup);playersMenu_=new QMenu(players_);players_->setMenu(playersMenu_);
+    players_->setToolTip(trt("Показ и запись выбранных игроков"));files->addWidget(players_);layout->addLayout(files);
+    auto* transport=new QHBoxLayout;
+    button(transport,"◀",[&]{TasCommand c;c.kind=TasCommand::Step;c.value=-1;emit command(c);});
+    button(transport,"▶|",[&]{TasCommand c;c.kind=TasCommand::Step;c.value=1;emit command(c);});
+    play_=button(transport,"Воспроизвести",[&]{TasCommand c;c.kind=TasCommand::Play;c.value=!snapshot_.playing;emit command(c);});
+    record_=button(transport,"Запись поверх",[&]{TasCommand c;c.kind=TasCommand::Record;c.value=!snapshot_.recording;
+        c.mask=quint16(playerMask_&availablePlayers_);emit command(c);});
+    frame_=new QSpinBox(this);frame_->setRange(0,int(MovieTape::MaxFrames));frame_->setPrefix(trt("Кадр")+QStringLiteral(": "));transport->addWidget(frame_);
+    button(transport,"Перейти",[&]{follow_->setChecked(true);TasCommand c;c.kind=TasCommand::Seek;c.first=quint64(frame_->value());emit command(c);});
+    button(transport,"Отменить переход",[&]{send(TasCommand::Cancel);});
+    follow_=new QCheckBox(trt("Следить"),this);follow_->setChecked(true);transport->addWidget(follow_);transport->addStretch();layout->addLayout(transport);
+    auto* locations=new QHBoxLayout;
+    locations->addWidget(new QLabel(trt("Отметки"),this));markers_=new QComboBox(this);markers_->setMinimumContentsLength(12);locations->addWidget(markers_,1);
+    button(locations,"Перейти",[&]{if(markers_->currentIndex()>=0){TasCommand c;c.kind=TasCommand::Seek;c.first=markers_->currentData().toULongLong();emit command(c);}});
+    button(locations,"+",[&]{bool ok=false;const auto name=QInputDialog::getText(this,trt("Отметка"),trt("Название"),QLineEdit::Normal,{},&ok);
+        if(ok && !name.trimmed().isEmpty()){TasCommand c;c.kind=TasCommand::AddMarker;c.first=selectedRange().first;c.path=name;emit command(c);}});
+    button(locations,"−",[&]{if(markers_->currentIndex()>=0){TasCommand c;c.kind=TasCommand::RemoveMarker;c.first=markers_->currentData().toULongLong();emit command(c);}});
+    locations->addSpacing(12);locations->addWidget(new QLabel(trt("Варианты"),this));branches_=new QComboBox(this);branches_->setMinimumContentsLength(12);locations->addWidget(branches_,1);
+    button(locations,"Применить",[&]{if(branches_->currentIndex()>=0){TasCommand c;c.kind=TasCommand::LoadBranch;c.first=branches_->currentData().toULongLong();emit command(c);}});
+    button(locations,"+",[&]{bool ok=false;const auto name=QInputDialog::getText(this,trt("Вариант"),trt("Название"),QLineEdit::Normal,{},&ok);
+        if(ok && !name.trimmed().isEmpty()){TasCommand c;c.kind=TasCommand::SaveBranch;c.path=name;emit command(c);}});
+    button(locations,"−",[&]{if(branches_->currentIndex()>=0){TasCommand c;c.kind=TasCommand::RemoveBranch;c.first=branches_->currentData().toULongLong();emit command(c);}});
+    layout->addLayout(locations);
+    model_=new TasTableModel(this);auto* grid=new TasGrid(this);grid_=grid;grid_->setObjectName("tasGrid");grid_->setModel(model_);
+    grid_->verticalHeader()->hide();grid_->verticalHeader()->setDefaultSectionSize(24);grid_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);grid_->horizontalHeader()->setDefaultSectionSize(54);
+    grid_->setColumnWidth(0,95);
+    grid_->setSelectionMode(QAbstractItemView::ExtendedSelection);grid_->setEditTriggers(QAbstractItemView::DoubleClicked|QAbstractItemView::EditKeyPressed);
+    grid_->setAlternatingRowColors(true);grid_->setContextMenuPolicy(Qt::CustomContextMenu);layout->addWidget(grid_,1);
+    connect(model_,&QAbstractItemModel::modelReset,this,[this]{
+        grid_->setColumnWidth(0,95);
+        for(int column=1;column<model_->columnCount();++column)
+            grid_->setColumnWidth(column,std::clamp(grid_->fontMetrics().horizontalAdvance(model_->headerData(column,Qt::Horizontal,Qt::DisplayRole).toString())+18,48,180));
+    });
+    model_->edit=[this](const TasCommand& c){emit command(c);};
+    grid->group=[this](bool begin){send(begin?TasCommand::BeginGroup:TasCommand::EndGroup);};
+    grid->paint=[this](int first,int last,int column,bool checked){
+        const auto& col=model_->columns[column-1];TasCommand c;c.kind=col.mask?TasCommand::Buttons:TasCommand::Value;
+        c.first=model_->frame(first);c.count=last-first+1;c.player=col.player;c.mask=col.mask;c.field=col.field;c.value=checked;
+        // Reset and one-shot device events are edited one row at a time.
+        if(!col.mask && (col.field==4 || col.field==17 || col.field==33 || col.field==35))c.count=1;
+        emit command(c);
+    };
+    connect(grid_,&QTableView::doubleClicked,this,[this](const QModelIndex& index){if(index.column()==0){TasCommand c;c.kind=TasCommand::Seek;c.first=model_->frame(index.row());emit command(c);}});
+    connect(grid_->verticalScrollBar(),&QScrollBar::valueChanged,this,[this]{requestRows();});
+    connect(grid_,&QWidget::customContextMenuRequested,this,[this](const QPoint& point){
+        QMenu menu(this);auto* range=menu.addAction(trt("Выделить диапазон…"));connect(range,&QAction::triggered,this,&TasEditorDialog::selectRange);
+        menu.addSeparator();for(const auto& item:std::initializer_list<std::pair<const char*,TasCommand::Kind>>{
+            {"Копировать",TasCommand::Copy},{"Вставить",TasCommand::Paste},{"Вставить кадры…",TasCommand::Insert},
+            {"Удалить кадры",TasCommand::Delete},{"Очистить ввод",TasCommand::Clear},{"Сдвинуть кнопки…",TasCommand::Shift},
+            {"Повторить участок…",TasCommand::Repeat},{"Удалить всё после кадра",TasCommand::Truncate}}) {
+            auto* action=menu.addAction(trt(item.first));connect(action,&QAction::triggered,this,[this,kind=item.second]{editRange(kind);});
+        }
+        menu.exec(grid_->viewport()->mapToGlobal(point));
+    });
+    auto* edits=new QHBoxLayout;
+    button(edits,"◀ 8192",[&]{model_->moveWindow(model_->base>TasTableModel::WindowRows?model_->base-TasTableModel::WindowRows:0);follow_->setChecked(false);grid_->scrollToTop();requestRows();});
+    button(edits,"8192 ▶",[&]{if(model_->base+TasTableModel::WindowRows<snapshot_.frames){model_->moveWindow(model_->base+TasTableModel::WindowRows);follow_->setChecked(false);grid_->scrollToTop();requestRows();}});
+    button(edits,"Копировать",[&]{editRange(TasCommand::Copy);});button(edits,"Вставить",[&]{editRange(TasCommand::Paste);});
+    button(edits,"Вставить кадры…",[&]{editRange(TasCommand::Insert);});button(edits,"Удалить кадры",[&]{editRange(TasCommand::Delete);});
+    button(edits,"Очистить ввод",[&]{editRange(TasCommand::Clear);});edits->addStretch();layout->addLayout(edits);
+    rangeLabel_=new QLabel(this);rangeLabel_->hide();layout->addWidget(rangeLabel_);
+    connect(grid_->selectionModel(),&QItemSelectionModel::selectionChanged,this,[this]{range_.reset();rangeLabel_->hide();});
+    status_=new QLabel(this);error_=new QLabel(this);error_->setWordWrap(true);error_->setStyleSheet(QStringLiteral("color: #c45050"));layout->addWidget(status_);layout->addWidget(error_);
+    auto shortcut=[&](QKeySequence key,auto fn){auto* s=new QShortcut(key,this);s->setContext(Qt::WidgetWithChildrenShortcut);connect(s,&QShortcut::activated,this,fn);};
+    shortcut(QKeySequence::SelectAll,[&]{if(snapshot_.active && snapshot_.frames){range_=std::make_pair(quint64(0),snapshot_.frames);rangeLabel_->setText(trt("Выделены кадры %1–%2").arg(0).arg(snapshot_.frames-1));rangeLabel_->show();}});
+    shortcut(QKeySequence::Save,[&]{saveProject();});
+    shortcut(QKeySequence::Open,[&]{openProject(false);});
+    shortcut(QKeySequence::Undo,[&]{send(TasCommand::Undo);});shortcut(QKeySequence::Redo,[&]{send(TasCommand::Redo);});
+    shortcut(QKeySequence::Copy,[&]{editRange(TasCommand::Copy);});shortcut(QKeySequence::Paste,[&]{editRange(TasCommand::Paste);});
+    shortcut(QKeySequence(Qt::Key_Delete),[&]{editRange(TasCommand::Clear);});
+}
+void TasEditorDialog::updatePlayerSelection() {
+    QStringList names;
+    for(auto* action:playersMenu_->actions())if(action->isCheckable()) {
+        const bool checked=bool(playerMask_&(1u<<action->data().toUInt()));
+        action->setChecked(checked);if(checked)names.push_back(action->text());
+    }
+    players_->setText((playerMask_&availablePlayers_)==availablePlayers_?trt("Все игроки"):
+        names.isEmpty()?trt("Игроки"):names.join(QStringLiteral(", ")));
+    model_->update(snapshot_,playerMask_);requestRows();
+    record_->setEnabled(snapshot_.active && (snapshot_.recording || (!snapshot_.busy && !snapshot_.seeking && (playerMask_&availablePlayers_))));
+}
+void TasEditorDialog::send(TasCommand::Kind kind){TasCommand c;c.kind=kind;emit command(c);}
+std::pair<quint64,quint64> TasEditorDialog::selectedRange() const {
+    if(range_)return *range_;
+    const auto selection=grid_->selectionModel()->selection();
+    if(selection.isEmpty())return {model_->frame(grid_->currentIndex().row()),1};
+    int first=int(MovieTape::MaxFrames),last=0;for(const auto& range:selection){first=std::min(first,range.top());last=std::max(last,range.bottom());}
+    return {model_->frame(first),quint64(last-first+1)};
+}
+void TasEditorDialog::selectRange() {
+    if(!snapshot_.active || !snapshot_.frames)return;
+    QDialog dialog(this);dialog.setWindowTitle(trt("Выделить диапазон"));auto* layout=new QFormLayout(&dialog);
+    QSpinBox first,last;first.setRange(0,int(snapshot_.frames-1));last.setRange(0,int(snapshot_.frames-1));
+    const auto current=selectedRange();first.setValue(int(current.first));last.setValue(int(current.first+current.second-1));
+    layout->addRow(trt("Первый кадр"),&first);layout->addRow(trt("Последний кадр"),&last);
+    QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);layout->addRow(&buttons);
+    connect(&buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+    if(dialog.exec()!=QDialog::Accepted)return;
+    const quint64 begin=quint64(std::min(first.value(),last.value())),end=quint64(std::max(first.value(),last.value()));
+    model_->showFrame(begin);grid_->scrollTo(model_->index(int(begin-model_->base),0));requestRows();follow_->setChecked(false);
+    range_=std::make_pair(begin,end-begin+1);rangeLabel_->setText(trt("Выделены кадры %1–%2").arg(begin).arg(end));rangeLabel_->show();
+}
+void TasEditorDialog::editRange(TasCommand::Kind kind) {
+    if(!snapshot_.active)return;
+    const auto range=selectedRange();TasCommand c;c.kind=kind;c.first=range.first;c.count=range.second;
+    if(kind==TasCommand::Insert){bool ok=false;c.count=quint64(QInputDialog::getInt(this,trt("Вставить кадры"),trt("Количество"),int(range.second),1,1000000000,1,&ok));if(!ok)return;}
+    if(kind==TasCommand::Shift){bool ok=false;c.value=QInputDialog::getInt(this,trt("Сдвинуть кнопки"),trt("Кадры: минус — раньше, плюс — позже"),1,-1000000000,1000000000,1,&ok);if(!ok)return;
+        std::array<quint16,MaxControllerPlayers> masks{};
+        for(const auto& selected:grid_->selectionModel()->selection())for(int column=std::max(1,selected.left());column<=selected.right();++column) {
+            const auto& col=model_->columns[column-1];if(col.mask)masks[col.player]|=col.mask;
+        }
+        if(std::none_of(masks.begin(),masks.end(),[](quint16 mask){return mask!=0;})) {error_->setText(trt("Выберите столбцы кнопок для сдвига."));return;}
+        send(TasCommand::BeginGroup);
+        for(unsigned p=0;p<MaxControllerPlayers;++p)if(masks[p]){c.player=p;c.mask=masks[p];emit command(c);}
+        send(TasCommand::EndGroup);return;
+    }
+    if(kind==TasCommand::Repeat){bool ok=false;c.value=QInputDialog::getInt(this,trt("Повторить участок"),trt("Количество копий"),1,1,10000,1,&ok);if(!ok)return;}
+    if(kind==TasCommand::Truncate)c.first=std::min(snapshot_.frames,c.first+1);
+    emit command(c);
+}
+void TasEditorDialog::openProject(bool import) {
+    if(snapshot_.busy || !confirmDiscard())return;
+    const auto path=QFileDialog::getOpenFileName(this,trt(import?"Импорт записи ввода":"Открыть проект TAS"),directory_,
+        import?QStringLiteral("Kega input (*.krm)"):QStringLiteral("Kega TAS (*.krtas)"));
+    if(path.isEmpty())return;
+    if(snapshot_.active)send(TasCommand::Close);
+    TasCommand c;c.kind=import?TasCommand::Import:TasCommand::LoadProject;c.path=path;emit command(c);
+}
+void TasEditorDialog::saveProject(bool exportMovie) {
+    if(!snapshot_.active || snapshot_.busy)return;
+    QString proposed=snapshot_.path;
+    if(proposed.isEmpty())proposed=directory_+QStringLiteral("/")+(snapshot_.gameName.isEmpty()?QStringLiteral("edited"):snapshot_.gameName)+QStringLiteral(".krtas");
+    if(exportMovie)proposed=proposed.left(proposed.size()-6)+QStringLiteral(".krm");
+    auto path=QFileDialog::getSaveFileName(this,trt(exportMovie?"Экспорт записи ввода":"Сохранить проект TAS"),proposed,
+        exportMovie?QStringLiteral("Kega input (*.krm)"):QStringLiteral("Kega TAS (*.krtas)"));
+    if(path.isEmpty())return;
+    const auto suffix=exportMovie?QStringLiteral(".krm"):QStringLiteral(".krtas");
+    if(!path.endsWith(suffix,Qt::CaseInsensitive))path+=suffix;
+    TasCommand c;c.kind=exportMovie?TasCommand::Export:TasCommand::SaveProject;c.path=path;emit command(c);
+}
+bool TasEditorDialog::confirmDiscard() {
+    if(!snapshot_.dirty)return true;
+    return QMessageBox::question(this,trt("Редактор ввода (TAS)"),trt("Закрыть проект без сохранения изменений?"),QMessageBox::Discard|QMessageBox::Cancel,QMessageBox::Cancel)==QMessageBox::Discard;
+}
+void TasEditorDialog::reject(){close();}
+void TasEditorDialog::closeEvent(QCloseEvent* e){if(!confirmDiscard()){e->ignore();return;}send(TasCommand::Close);QDialog::closeEvent(e);}
+void TasEditorDialog::showEvent(QShowEvent* e){QDialog::showEvent(e);requestRows();}
+void TasEditorDialog::resizeEvent(QResizeEvent* e){QDialog::resizeEvent(e);requestRows();}
+void TasEditorDialog::requestRows() {
+    if(rowsQueued_)return;
+    rowsQueued_=true;QTimer::singleShot(0,this,[this]{rowsQueued_=false;
+        const int top=std::max(0,grid_->rowAt(0)),bottom=grid_->rowAt(grid_->viewport()->height()-1);
+        const quint64 first=model_->frame(top),last=std::min(snapshot_.frames,model_->frame(bottom>=top?bottom:top+64)+1);
+        if(snapshot_.active && first>=snapshot_.first && last<=snapshot_.first+quint64(snapshot_.rows.size()))return;
+        TasCommand c;c.kind=TasCommand::Rows;c.first=model_->base+quint64(std::max(0,top-32));c.count=quint64(std::clamp((bottom>=top?bottom-top:64)+96,128,512));c.request=++request_;emit command(c);
+    });
+}
+void TasEditorDialog::setSnapshot(const TasSnapshot& next) {
+    const auto previousPosition=snapshot_.position;
+    const bool marksChanged=next.revision!=snapshot_.revision || next.active!=snapshot_.active;
+    bool branchesChanged=next.branches.size()!=snapshot_.branches.size();
+    if(!branchesChanged)for(size_t i=0;i<next.branches.size();++i)branchesChanged|=next.branches[i].id!=snapshot_.branches[i].id || next.branches[i].name!=snapshot_.branches[i].name || next.branches[i].frame!=snapshot_.branches[i].frame;
+    snapshot_=next;
+    setWindowTitle(trt("Редактор ввода (TAS)")+(next.path.isEmpty()?QString():QStringLiteral(" — ")+QFileInfo(next.path).fileName())+(next.dirty?QStringLiteral(" *"):QString()));
+    if(marksChanged){const auto previous=markers_->currentData();markers_->clear();for(const auto& mark:next.markers)markers_->addItem(QString::number(mark.frame)+QStringLiteral(" · ")+mark.name,QVariant::fromValue(mark.frame));const int at=markers_->findData(previous);if(at>=0)markers_->setCurrentIndex(at);}
+    if(branchesChanged){const auto previous=branches_->currentData();branches_->clear();for(const auto& branch:next.branches)branches_->addItem(branch.name+QStringLiteral(" · ")+QString::number(branch.frame),QVariant::fromValue(branch.id));const int at=branches_->findData(previous);if(at>=0)branches_->setCurrentIndex(at);}
+    unsigned available=0;
+    for(unsigned p=0;p<MaxControllerPlayers;++p)if(next.topology.players[p].device!=InputDisplayDevice::None)available|=1u<<p;
+    if(available!=availablePlayers_) {
+        const bool all=(playerMask_&availablePlayers_)==availablePlayers_;
+        availablePlayers_=available;if(all)playerMask_=available;
+        playersMenu_->clear();auto* allPlayers=playersMenu_->addAction(trt("Все игроки"));
+        connect(allPlayers,&QAction::triggered,this,[this]{playerMask_=availablePlayers_;updatePlayerSelection();});
+        playersMenu_->addSeparator();
+        for(unsigned p=0;p<MaxControllerPlayers;++p)if(available&(1u<<p)) {
+            auto* action=playersMenu_->addAction(QStringLiteral("P%1").arg(p+1));action->setCheckable(true);action->setData(p);
+            action->setObjectName(QStringLiteral("tasPlayer%1").arg(p+1));
+            connect(action,&QAction::triggered,this,[this,p](bool checked){
+                if(checked)playerMask_|=1u<<p;else playerMask_&=~(1u<<p);updatePlayerSelection();
+            });
+        }
+        updatePlayerSelection();
+    }
+    model_->update(next,playerMask_);grid_->setEnabled(next.active && !next.busy);
+    undo_->setEnabled(next.canUndo && !next.busy);redo_->setEnabled(next.canRedo && !next.busy);
+    play_->setText(trt(next.playing?"Пауза":"Воспроизвести"));record_->setText(trt(next.recording?"Закончить запись":"Запись поверх"));
+    play_->setEnabled(next.active && !next.seeking);record_->setEnabled(next.active && (next.recording || (!next.busy && !next.seeking && (playerMask_&availablePlayers_))));
+    error_->setText(next.error);status_->setText(next.active?trt("Кадр %1 / %2 · кэш %3 МиБ · ввод %4 МиБ%5")
+        .arg(next.position).arg(next.frames).arg(double(next.cacheBytes)/1048576,0,'f',1).arg(double(next.inputBytes)/1048576,0,'f',1)
+        .arg(next.seeking?trt(" · переход к %1").arg(next.target):QString()):trt("Создайте проект или импортируйте запись KRM."));
+    if(next.busy)status_->setText(trt("Операция с файлом…"));
+    if(follow_->isChecked() && next.position<next.frames) {
+        model_->showFrame(next.position);
+        if(next.playing || next.seeking || next.position!=previousPosition)
+            grid_->scrollTo(model_->index(int(next.position-model_->base),0),QAbstractItemView::EnsureVisible);
+    }
+    if(next.active && next.viewRequest>=request_ && model_->row(std::max(0,grid_->rowAt(0)))==nullptr && next.frames)requestRows();
+}

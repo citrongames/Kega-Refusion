@@ -9,6 +9,23 @@
 class TasInputEditor final {
 public:
     struct Span { MovieInput input; quint64 frames = 0; };
+    struct Marker { quint64 frame=0; QString name; };
+    struct Branch { quint64 id=0,frame=0,frames=0; QString name; };
+    struct Frozen;
+    using FrozenPtr=std::shared_ptr<const Frozen>;
+    // Immutable shared blocks for background I/O; no core access.
+    FrozenPtr freeze(quint64 cursor=0) const;
+    static bool saveProject(const FrozenPtr&,const QString& path,QString& error);
+    static bool exportFrozen(const FrozenPtr&,const QString& path,QString& error);
+    bool loadProject(const QString& path,quint64& cursor,QString& error);
+    void swap(TasInputEditor& other);
+    std::vector<Marker> markers() const;
+    std::vector<Branch> branches() const;
+    bool setMarker(quint64 frame,const QString& name,QString& error);
+    bool removeMarker(quint64 frame,QString& error);
+    bool saveBranch(const QString& name,quint64 frame,QString& error);
+    bool loadBranch(quint64 id,quint64& frame,QString& error);
+    bool removeBranch(quint64 id);
     struct Change {
         quint64 revision = 0;
         quint64 firstFrame = 0; // states through this boundary remain valid
@@ -34,6 +51,8 @@ public:
     // Shift only the selected button columns; overlap uses the original input.
     bool shiftButtons(quint64 first, quint64 count, qint64 delta, unsigned player,
                       quint16 mask, QString& error);
+    void beginEditGroup();
+    void endEditGroup();
     bool undo();
     bool redo();
     bool canUndo() const;

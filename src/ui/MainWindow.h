@@ -33,6 +33,7 @@ class AudioOutput;
 class AchievementNetwork;
 class EmulationSession;
 class CpuDebuggerDialog;
+class TasEditorDialog;
 class TraceDialog;
 class CoverageDialog;
 class DebugGraphicsDialog;
@@ -198,6 +199,8 @@ private:
     QTimer* volumeSaveTimer_ = nullptr;
     QMenu* recentMenu_ = nullptr;
     QMenu* movieMenu_ = nullptr;
+    QAction* tasAction_ = nullptr;
+    TasEditorDialog* tasDialog_ = nullptr;
     QMenu* videoMenu_ = nullptr;
     QVector<QMenu*> exportBlockedMenus_;
     QMenu* regionMenu_ = nullptr;

@@ -3,11 +3,19 @@
 #include <algorithm>
 #include <deque>
 #include <utility>
+#include <atomic>
+#include <unordered_set>
+#include <unordered_map>
+#include <QDataStream>
+#include <QFile>
+#include <QSaveFile>
+#include <QJsonDocument>
+#include <QCryptographicHash>
 
 namespace {
 constexpr size_t BlockRuns = 128;
 constexpr qsizetype AllocationOverhead = 32; // conservative shared allocation accounting
-struct Accounting { qsizetype bytes = 0; };
+struct Accounting { std::atomic<qsizetype> bytes{0}; };
 using Span = TasInputEditor::Span;
 struct Block {
     explicit Block(std::shared_ptr<Accounting> a) : account(std::move(a)) {
@@ -29,7 +37,8 @@ struct Snapshot {
             runs += ref.block->count;
             ref.end = frames;
         }
-        charged = sizeof(Snapshot)+AllocationOverhead+qsizetype(blocks.capacity()*sizeof(Reference));
+        charged = sizeof(Snapshot)+AllocationOverhead+qsizetype(blocks.capacity()*sizeof(Reference))+qsizetype(markers.capacity()*sizeof(TasInputEditor::Marker));
+        for(const auto& marker:markers)charged+=marker.name.capacity()*sizeof(QChar);
         account->bytes += charged;
     }
     std::shared_ptr<Accounting> account;
@@ -37,6 +46,7 @@ struct Snapshot {
     quint64 frames = 0;
     size_t runs = 0;
     qsizetype charged = 0;
+    std::vector<TasInputEditor::Marker> markers;
 };
 using State = std::shared_ptr<const Snapshot>;
 struct Builder {
@@ -153,35 +163,67 @@ struct TasInputEditor::Impl {
     explicit Impl(qsizetype limit,size_t steps) : memoryLimit(std::max(qsizetype(0),limit)),undoLimit(steps) {}
     std::shared_ptr<Accounting> account=std::make_shared<Accounting>();
     State state;
+    struct SavedBranch { quint64 id,frame; QString name; State state; };
+    std::vector<SavedBranch> branches;
+    quint64 nextBranch=1;
+    mutable std::vector<std::weak_ptr<const Snapshot>> pins;
     QJsonObject metadata;
     QByteArray initial;
     std::deque<Edit> undo,redo;
     Change change;
     qsizetype memoryLimit;
     size_t undoLimit;
+    bool grouping=false,groupHasEdit=false;
     bool range(quint64 first,quint64 count,QString& error) const {
         if(!state || first>state->frames || count>state->frames-first)
             return fail(error,"Некорректный диапазон кадров TAS.");
         return true;
     }
-    qsizetype bytes() const { return account->bytes+qsizetype(undo.size()+redo.size())*(sizeof(Edit)+16); }
-    bool commit(State candidate,quint64 first,quint64 removed,quint64 inserted,QString& error) {
+    qsizetype bytes() const { return account->bytes.load()+qsizetype(undo.size()+redo.size())*(sizeof(Edit)+16); }
+    bool commit(State candidate,quint64 first,quint64 removed,quint64 inserted,QString& error,bool explicitMarkers=false) {
+        if(!explicitMarkers && !state->markers.empty()) {
+            auto marked=std::make_shared<Snapshot>(account);marked->blocks=candidate->blocks;marked->markers=state->markers;
+            if(removed!=inserted)for(auto& marker:marked->markers) {
+                if(marker.frame>=first+removed)marker.frame=marker.frame-removed+inserted;
+                else if(marker.frame>=first)marker.frame=first;
+            }
+            // Deletion can collapse marks onto the same boundary. Keep each label.
+            marked->seal();candidate=std::move(marked);
+        }
         if(candidate->runs>size_t(MovieTape::maxInputRuns()) || standaloneBytes(candidate)>MovieTape::MaxRunBytes)
             return fail(error,"Достигнут предел памяти ввода TAS.");
         // The newest operation must remain undoable. Count shared blocks only once.
-        qsizetype pair=standaloneBytes(candidate)+state->charged;
-        std::vector<const Block*> shared;
-        shared.reserve(candidate->blocks.size());
-        for(const auto& ref:candidate->blocks) shared.push_back(ref.block.get());
-        std::sort(shared.begin(),shared.end(),std::less<const Block*>());
-        for(const auto& old:state->blocks)
-            if(!std::binary_search(shared.begin(),shared.end(),old.block.get(),std::less<const Block*>()))
-                pair+=sizeof(Block)+AllocationOverhead;
+        const State before=grouping && groupHasEdit ? undo.back().before : state;
+        qsizetype pair=0;
+        if(bytes()+qsizetype(sizeof(Edit)+16)<=memoryLimit)pair=bytes();
+        else if(branches.empty() && pins.empty()) {
+            pair=standaloneBytes(candidate)+before->charged;
+            std::vector<const Block*> shared;shared.reserve(candidate->blocks.size());
+            for(const auto& ref:candidate->blocks)shared.push_back(ref.block.get());
+            std::sort(shared.begin(),shared.end(),std::less<const Block*>());
+            for(const auto& old:before->blocks)
+                if(!std::binary_search(shared.begin(),shared.end(),old.block.get(),std::less<const Block*>()))pair+=sizeof(Block)+AllocationOverhead;
+        } else {
+            std::unordered_set<const Snapshot*> states;std::unordered_set<const Block*> blocks;
+            auto count=[&](const State& root) {
+                if(!states.insert(root.get()).second)return;
+                pair+=root->charged;
+                for(const auto& ref:root->blocks)if(blocks.insert(ref.block.get()).second)pair+=sizeof(Block)+AllocationOverhead;
+            };
+            count(candidate);count(before);for(const auto& branch:branches)count(branch.state);
+            for(const auto& pin:pins)if(auto state=pin.lock())count(state);
+        }
         if(!undoLimit || pair+qsizetype(sizeof(Edit)+16)>memoryLimit)
             return fail(error,"Недостаточно памяти для правки TAS и её отмены.");
         Change next{change.revision+1,first,removed,inserted};
         redo.clear();
-        undo.push_back({state,candidate,next});
+        if(grouping && groupHasEdit) {
+            auto& edit=undo.back();const auto begin=std::min(first,edit.change.firstFrame);
+            edit.after=candidate;edit.change={next.revision,begin,before->frames-begin,candidate->frames-begin};
+        } else {
+            undo.push_back({state,candidate,next});
+            groupHasEdit=grouping;
+        }
         state=std::move(candidate); change=next;
         while(undo.size()>1 && (undo.size()>undoLimit || bytes()>memoryLimit)) undo.pop_front();
         return true;
@@ -279,7 +321,10 @@ qsizetype TasInputEditor::initialBytesUsed() const { return impl_->initial.capac
 bool TasInputEditor::canUndo() const { return !impl_->undo.empty(); }
 bool TasInputEditor::canRedo() const { return !impl_->redo.empty(); }
 TasInputEditor::Change TasInputEditor::lastChange() const { return impl_->change; }
+void TasInputEditor::beginEditGroup() { if(!impl_->grouping){impl_->grouping=true;impl_->groupHasEdit=false;} }
+void TasInputEditor::endEditGroup() { impl_->grouping=impl_->groupHasEdit=false; }
 bool TasInputEditor::undo() {
+    endEditGroup();
     if(!canUndo())return false;
     auto edit=std::move(impl_->undo.back());impl_->undo.pop_back();
     impl_->state=edit.before;
@@ -287,6 +332,7 @@ bool TasInputEditor::undo() {
     impl_->redo.push_back(std::move(edit));return true;
 }
 bool TasInputEditor::redo() {
+    endEditGroup();
     if(!canRedo())return false;
     auto edit=std::move(impl_->redo.back());impl_->redo.pop_back();
     impl_->state=edit.after;
@@ -330,4 +376,165 @@ bool TasInputEditor::shiftButtons(quint64 first,quint64 count,qint64 delta,unsig
     if(!changed)return true;
     appendRange(build,*impl_->state,end,size()-end);
     return impl_->commit(build.finish(),begin,end-begin,end-begin,error);
+}
+
+
+struct TasInputEditor::Frozen {
+    QJsonObject metadata;
+    QByteArray initial;
+    State state;
+    std::vector<Impl::SavedBranch> branches;
+    quint64 cursor=0;
+};
+TasInputEditor::FrozenPtr TasInputEditor::freeze(quint64 cursor) const {
+    if(!valid())return {};
+    auto frozen=std::make_shared<Frozen>();frozen->metadata=impl_->metadata;frozen->initial=impl_->initial;
+    frozen->state=impl_->state;frozen->branches=impl_->branches;frozen->cursor=std::min(cursor,size());
+    auto& pins=impl_->pins;pins.erase(std::remove_if(pins.begin(),pins.end(),[](const auto& pin){return pin.expired();}),pins.end());
+    pins.push_back(frozen->state);for(const auto& branch:frozen->branches)pins.push_back(branch.state);
+    return frozen;
+}
+void TasInputEditor::swap(TasInputEditor& other){endEditGroup();other.endEditGroup();impl_.swap(other.impl_);}
+std::vector<TasInputEditor::Marker> TasInputEditor::markers() const {return valid()?impl_->state->markers:std::vector<Marker>{};}
+std::vector<TasInputEditor::Branch> TasInputEditor::branches() const {
+    std::vector<Branch> result;result.reserve(impl_->branches.size());
+    for(const auto& branch:impl_->branches)result.push_back({branch.id,branch.frame,branch.state->frames,branch.name});
+    return result;
+}
+bool TasInputEditor::setMarker(quint64 frame,const QString& name,QString& error) {
+    error.clear();if(!valid() || frame>size() || name.trimmed().isEmpty() || name.size()>128)return fail(error,"Некорректная отметка TAS.");
+    auto marked=std::make_shared<Snapshot>(impl_->account);marked->blocks=impl_->state->blocks;marked->markers=impl_->state->markers;
+    auto at=std::find_if(marked->markers.begin(),marked->markers.end(),[frame](const Marker& m){return m.frame==frame;});
+    if(at!=marked->markers.end())at->name=name.trimmed();
+    else {if(marked->markers.size()>=2048)return fail(error,"Достигнут предел отметок TAS.");marked->markers.push_back({frame,name.trimmed()});}
+    std::stable_sort(marked->markers.begin(),marked->markers.end(),[](const Marker& a,const Marker& b){return a.frame<b.frame;});
+    marked->seal();endEditGroup();return impl_->commit(std::move(marked),size(),0,0,error,true);
+}
+bool TasInputEditor::removeMarker(quint64 frame,QString& error) {
+    error.clear();if(!valid())return false;
+    auto marked=std::make_shared<Snapshot>(impl_->account);marked->blocks=impl_->state->blocks;marked->markers=impl_->state->markers;
+    marked->markers.erase(std::remove_if(marked->markers.begin(),marked->markers.end(),[frame](const Marker& m){return m.frame==frame;}),marked->markers.end());
+    if(marked->markers.size()==impl_->state->markers.size())return true;
+    marked->seal();endEditGroup();return impl_->commit(std::move(marked),size(),0,0,error,true);
+}
+bool TasInputEditor::saveBranch(const QString& name,quint64 frame,QString& error) {
+    error.clear();endEditGroup();
+    if(!valid() || frame>size() || name.trimmed().isEmpty() || name.size()>128)return fail(error,"Некорректный вариант TAS.");
+    if(impl_->branches.size()>=32)return fail(error,"Достигнут предел вариантов TAS (32).");
+    impl_->branches.push_back({impl_->nextBranch++,frame,name.trimmed(),impl_->state});return true;
+}
+bool TasInputEditor::loadBranch(quint64 id,quint64& frame,QString& error) {
+    error.clear();endEditGroup();
+    for(const auto& branch:impl_->branches)if(branch.id==id) {
+        if(!impl_->commit(branch.state,0,size(),branch.state->frames,error,true))return false;
+        frame=branch.frame;return true;
+    }
+    return fail(error,"Вариант TAS не найден.");
+}
+bool TasInputEditor::removeBranch(quint64 id) {
+    auto& branches=impl_->branches;const auto count=branches.size();
+    branches.erase(std::remove_if(branches.begin(),branches.end(),[id](const Impl::SavedBranch& b){return b.id==id;}),branches.end());return count!=branches.size();
+}
+bool TasInputEditor::exportFrozen(const FrozenPtr& frozen,const QString& path,QString& error) {
+    if(!frozen)return fail(error,"Нет записи ввода для редактирования.");
+    MovieTape tape;if(!tape.create(frozen->metadata,frozen->initial,error))return false;
+    bool ok=true;visit(*frozen->state,0,frozen->state->frames,[&](const MovieInput& input,quint64 count){if(ok)ok=tape.appendRepeated(input,count,error);});
+    return ok && tape.save(path,error,false,true);
+}
+namespace {
+// Hash as the file is streamed. Project loading never allocates a whole file or
+// expands runs into frames; all lengths are checked before allocation.
+class ProjectStream final : public QIODevice {
+public:
+    ProjectStream(QIODevice& file,bool writing):file_(file){open((writing?WriteOnly:ReadOnly)|Unbuffered);}
+    QByteArray digest(){return hash_.result();}
+    bool isSequential() const override{return true;}
+protected:
+    qint64 readData(char* data,qint64 size) override {
+        const auto n=file_.read(data,size);if(n>0)hash_.addData(QByteArrayView(data,n));return n;
+    }
+    qint64 writeData(const char* data,qint64 size) override {
+        const auto n=file_.write(data,size);if(n>0)hash_.addData(QByteArrayView(data,n));return n;
+    }
+private:
+    QIODevice& file_;QCryptographicHash hash_{QCryptographicHash::Sha256};
+};
+void writeBytes(QDataStream& out,const QByteArray& bytes){out<<quint32(bytes.size());if(!bytes.isEmpty())out.writeRawData(bytes.constData(),int(bytes.size()));}
+bool readBytes(QDataStream& in,QByteArray& bytes,quint32 limit) {
+    quint32 size=0;in>>size;if(in.status()!=QDataStream::Ok || size>limit)return false;
+    bytes.resize(size);return !size || in.readRawData(bytes.data(),int(size))==int(size);
+}
+void writeInput(QDataStream& out,const Span& span) {
+    out<<span.frames;for(auto b:span.input.buttons)out<<b;for(auto a:span.input.aim)out<<a;
+    for(auto b:span.input.pico)out<<quint8(b);
+    out<<span.input.commands;
+}
+bool readInput(QDataStream& in,Span& span) {
+    in>>span.frames;for(auto& b:span.input.buttons)in>>b;for(auto& a:span.input.aim)in>>a;
+    for(auto& b:span.input.pico)in>>b;
+    in>>span.input.commands;
+    return in.status()==QDataStream::Ok && span.frames && span.frames<=MovieTape::MaxFrames && MovieTape::validInput(span.input);
+}
+}
+bool TasInputEditor::saveProject(const FrozenPtr& frozen,const QString& path,QString& error) {
+    error.clear();if(!frozen || !path.endsWith(".krtas",Qt::CaseInsensitive))return fail(error,"Для проекта нужен файл .krtas.");
+    QSaveFile file(path);if(!file.open(QIODevice::WriteOnly))return fail(error,"Не удалось сохранить проект TAS.");
+    ProjectStream stream(file,true);QDataStream out(&stream);out.setByteOrder(QDataStream::LittleEndian);
+    out.writeRawData("KRTAS001",8);writeBytes(out,QJsonDocument(frozen->metadata).toJson(QJsonDocument::Compact));writeBytes(out,frozen->initial);
+    std::vector<State> roots{frozen->state};for(const auto& branch:frozen->branches)roots.push_back(branch.state);
+    std::unordered_map<const Block*,quint32> ids;std::vector<std::shared_ptr<const Block>> blocks;
+    for(const auto& root:roots)for(const auto& ref:root->blocks)if(!ids.count(ref.block.get())){ids[ref.block.get()]=quint32(blocks.size());blocks.push_back(ref.block);}
+    out<<quint32(blocks.size());
+    for(const auto& block:blocks){out<<quint32(block->count);for(size_t i=0;i<block->count;++i)writeInput(out,block->spans[i]);}
+    out<<quint32(roots.size());
+    for(size_t n=0;n<roots.size();++n) {
+        const auto& root=roots[n];out<<(n?frozen->branches[n-1].frame:frozen->cursor);
+        writeBytes(out,n?frozen->branches[n-1].name.toUtf8():QByteArray());out<<quint32(root->blocks.size());
+        for(const auto& ref:root->blocks)out<<ids.at(ref.block.get());
+        out<<quint32(root->markers.size());for(const auto& marker:root->markers){out<<marker.frame;writeBytes(out,marker.name.toUtf8());}
+    }
+    if(out.status()!=QDataStream::Ok || file.write(stream.digest())!=32 || !file.commit())return fail(error,"Не удалось сохранить проект TAS.");
+    return true;
+}
+bool TasInputEditor::loadProject(const QString& path,quint64& cursor,QString& error) {
+    error.clear();QFile file(path);
+    auto bad=[&]{return fail(error,"Повреждённый или слишком большой проект TAS.");};
+    if(!file.open(QIODevice::ReadOnly) || file.size()<52 || file.size()>160*1024*1024)return bad();
+    ProjectStream stream(file,false);QDataStream in(&stream);in.setByteOrder(QDataStream::LittleEndian);
+    char magic[8];if(in.readRawData(magic,8)!=8 || QByteArray(magic,8)!="KRTAS001")return bad();
+    QByteArray metadata,initial;
+    if(!readBytes(in,metadata,MovieTape::MaxMetadataBytes) || !readBytes(in,initial,MovieTape::MaxInitialBytes) || initial.isEmpty())return bad();
+    const auto json=QJsonDocument::fromJson(metadata);if(!json.isObject())return bad();
+    auto candidate=std::make_unique<Impl>(impl_->memoryLimit,impl_->undoLimit);candidate->metadata=json.object();candidate->initial=initial;
+    quint32 count=0;in>>count;
+    if(count>quint32(candidate->memoryLimit/(sizeof(Block)+AllocationOverhead)))return bad();
+    std::vector<std::shared_ptr<const Block>> blocks;blocks.reserve(count);
+    for(quint32 n=0;n<count;++n) {
+        auto block=std::make_shared<Block>(candidate->account);quint32 runs=0;in>>runs;
+        if(!runs || runs>BlockRuns)return bad();
+        block->count=runs;
+        for(quint32 i=0;i<runs;++i){auto& span=block->spans[i];if(!readInput(in,span) || span.frames>MovieTape::MaxFrames-block->frames)return bad();block->frames+=span.frames;}
+        blocks.push_back(std::move(block));
+    }
+    quint32 roots=0;in>>roots;if(!roots || roots>33)return bad();quint64 savedCursor=0;
+    for(quint32 n=0;n<roots;++n) {
+        quint64 position=0;in>>position;QByteArray name;if(!readBytes(in,name,512))return bad();
+        quint32 references=0;in>>references;
+        if(references>quint32(MovieTape::MaxRunBytes/(sizeof(Block)+AllocationOverhead))+1)return bad();
+        auto root=std::make_shared<Snapshot>(candidate->account);root->blocks.reserve(references);
+        quint64 frames=0;size_t runs=0;
+        for(quint32 i=0;i<references;++i){quint32 id=0;in>>id;if(id>=blocks.size() || blocks[id]->frames>MovieTape::MaxFrames-frames)return bad();frames+=blocks[id]->frames;runs+=blocks[id]->count;root->blocks.push_back({blocks[id],0});}
+        if(position>frames || runs>size_t(MovieTape::maxInputRuns()))return bad();
+        quint32 marks=0;in>>marks;if(marks>2048)return bad();root->markers.reserve(marks);
+        for(quint32 i=0;i<marks;++i){quint64 frame=0;QByteArray label;in>>frame;if(frame>frames || !readBytes(in,label,512))return bad();const auto text=QString::fromUtf8(label);if(text.isEmpty() || text.size()>128 || (!root->markers.empty() && frame<root->markers.back().frame))return bad();root->markers.push_back({frame,text});}
+        root->seal();if(standaloneBytes(root)>MovieTape::MaxRunBytes || candidate->bytes()>candidate->memoryLimit)return bad();
+        if(!n){candidate->state=std::move(root);savedCursor=position;}
+        else {const auto title=QString::fromUtf8(name);if(title.trimmed().isEmpty() || title.size()>128)return bad();candidate->branches.push_back({candidate->nextBranch++,position,title,std::move(root)});}
+    }
+    // QIODevice read-ahead would include the trailer in the hash; unbuffered mode
+    // below keeps stream reads exactly aligned to the requested fields.
+    if(in.status()!=QDataStream::Ok || file.pos()!=file.size()-32)return bad();
+    const auto digest=stream.digest();if(file.read(32)!=digest)return bad();
+    candidate->change={impl_->change.revision+1,0,size(),candidate->state->frames};
+    impl_=std::move(candidate);cursor=savedCursor;return true;
 }

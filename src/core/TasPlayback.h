@@ -11,7 +11,7 @@ class TasInputEditor;
 // Emulation-thread seek scheduler, using the existing MovieSession player.
 // This object never owns/runs another core or thread. The owner calls advance()
 // between command-queue polls and publishes only the returned stable boundary.
-// Ordinary play does not construct/service this class. Stop normal rewind while
+// Ordinary play never services this class or captures its checkpoints. Stop normal rewind while
 // active; never pass seek frames to audio, video, achievements or Lua callbacks.
 class TasPlayback final {
 public:
@@ -33,10 +33,15 @@ public:
     Result advance(QString& error, unsigned frameBudget = 32, qint64 timeBudgetMs = 8);
     // Cancellation lands on the last completely executed/rendered slice boundary.
     bool cancel(QString& error);
+    void observeFrame();
+    bool active() const {return active_;}
+    bool wantsTimeline() const;
+    void rememberTimeline(const QByteArray& data);
+    QByteArray timelineAtCursor() const;
     Status status() const;
     void setCacheLimit(qsizetype bytes);
 private:
-    struct Checkpoint { StatePatch state; };
+    struct Checkpoint { StatePatch state; QByteArray timeline; };
     bool synchronize(QString& error);
     bool restoreAtOrBefore(quint64 frame, QString& error);
     void captureCheckpoint();

@@ -263,11 +263,15 @@ void runSession(const QString& core, const QTemporaryDir& directory) {
     stepInsideFrame(session, observations, stopped);
     const auto beforeStopMovie = observations.counts();
     session.stopMovie();
-    waitFor(observations, [&] { return observations.movieMode == MovieSession::Off; },
-            "Stop recording while the second frame is suspended");
+    // Stopping detaches the tape before its background save finishes. There is
+    // one committed frame plus one redraw to remove the recording/script overlay;
+    // only the former may advance the clock, neither may emit manual-step PCM.
+    waitFor(observations, [&] { return observations.movieMode == MovieSession::Off &&
+        !session.movieFileOperationPending() && observations.video.load() >= beforeStopMovie.video + 2; },
+            "Stop and save recording while the second frame is suspended");
     require(observations.clock == beforeStopMovie.clock + 1 &&
-            observations.video.load() == beforeStopMovie.video + 1 &&
-            observations.audio.load() == beforeStopMovie.audio, "Movie stop publishes the pending frame once");
+            observations.video.load() == beforeStopMovie.video + 2 &&
+            observations.audio.load() == beforeStopMovie.audio, QStringLiteral("Movie stop publishes the pending frame once (clock %1 -> %2, video %3 -> %4, audio %5 -> %6)").arg(beforeStopMovie.clock).arg(observations.clock).arg(beforeStopMovie.video).arg(observations.video.load()).arg(beforeStopMovie.audio).arg(observations.audio.load()));
 
     MovieTape tape;
     QString error;

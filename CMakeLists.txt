@@ -65,6 +65,7 @@ add_library(core_host STATIC src/script/ScriptRuntime.cpp src/script/ScriptRunti
     src/core/RewindBuffer.cpp src/core/RewindBuffer.h
     src/core/StatePatch.cpp src/core/StatePatch.h
     src/core/TasPlayback.cpp src/core/TasPlayback.h
+    src/core/TasController.cpp src/core/TasController.h src/core/TasTypes.h
     src/core/MovieTape.cpp src/core/MovieTape.h
     src/core/TasInputEditor.cpp src/core/TasInputEditor.h
     src/core/MovieSession.cpp src/core/MovieSession.h
@@ -152,6 +153,7 @@ add_executable(KegaRefusion WIN32
     src/ui/ScriptPanelManager.cpp src/ui/ScriptPanelManager.h
     src/ui/DebugDialogs.cpp src/ui/DebugDialogs.h
     src/ui/CpuDebuggerDialog.cpp src/ui/CpuDebuggerDialog.h
+    src/ui/TasEditorDialog.cpp src/ui/TasEditorDialog.h
     src/ui/MainWindowDebugProject.cpp
     src/ui/DebugWatchDialog.cpp
     src/ui/DebugWatchDialog.h
@@ -392,6 +394,14 @@ if(BUILD_TESTING)
     target_link_libraries(tas_seek_probe PRIVATE core_host)
     add_executable(reset_replay_probe tools/reset-replay-probe.cpp)
     target_link_libraries(reset_replay_probe PRIVATE core_host)
+    add_executable(tas_session_tests tests/tas_session_tests.cpp src/core/EmulationSession.cpp src/core/EmulationSession.h)
+    target_link_libraries(tas_session_tests PRIVATE core_host)
+    add_executable(tas_ui_tests tests/tas_ui_tests.cpp src/ui/TasEditorDialog.cpp src/ui/TasEditorDialog.h assets/app.qrc)
+    target_link_libraries(tas_ui_tests PRIVATE core_host Qt6::Widgets)
+    add_test(NAME tas_ui_tests COMMAND tas_ui_tests)
+    if(UNIX AND NOT APPLE)
+        set_tests_properties(tas_ui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
     add_executable(tas_input_tests tests/tas_input_tests.cpp)
     target_link_libraries(tas_input_tests PRIVATE core_host)
     add_test(NAME tas_input_tests COMMAND tas_input_tests)
@@ -550,6 +560,7 @@ if(BUILD_TESTING)
         if(KEGA_FFMPEG_EXECUTABLE AND KEGA_FFPROBE_EXECUTABLE)
             add_test(NAME video_recording COMMAND video_recording_tests "${KEGA_TEST_CORE}")
         endif()
+        add_test(NAME tas_session COMMAND tas_session_tests "${KEGA_TEST_CORE}")
         add_test(NAME movie_integration COMMAND movie_integration_tests "${KEGA_TEST_CORE}")
         add_test(NAME netplay_rewind COMMAND netplay_rewind_tests "${KEGA_TEST_CORE}")
         add_test(NAME netplay_achievement_rollback COMMAND netplay_achievement_rollback_tests "${KEGA_TEST_CORE}")

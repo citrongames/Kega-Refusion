@@ -1,5 +1,6 @@
 #pragma once
 #include "ExpansionMode.h"
+#include "TasTypes.h"
 #include "DebugInspection.h"
 #include "DebugExecution.h"
 #include "DebugTrace.h"
@@ -38,6 +39,10 @@ public:
     ScriptDebugAnnotations takeScriptAnnotations();
     bool postScriptUiEvent(const ScriptUiEvent& event);
     ScriptUiSnapshot takeScriptUiSnapshot();
+    bool tasCommand(const TasCommand& command);
+    bool takeTasSnapshot(TasSnapshot& snapshot);
+    bool tasActive() const { return tasActive_.load(); }
+    bool tasDirty() const { return tasDirty_.load(); }
     void loadGame(const QString& path, int archiveIndex = -1, bool allowPatches = true);
     void loadGame(const QString& path, const RomArchive::Entry& archiveEntry, bool allowPatches = true);
     void closeGame();
@@ -159,6 +164,7 @@ public:
     void shutdown();
     bool hasGame() const { return loaded_.load(); }
 signals:
+    void tasReady();
     void scriptsReady();
     void scriptAnnotationsReady();
     void scriptUiReady();
@@ -227,7 +233,7 @@ signals:
 protected:
     void run() override;
 private:
-    enum class Type { Load, Close, Pause, Reset, HardReset, Region, Filter, CdLoading, SpriteLimit, Checksum, Port, ControllerType, ControllerKind, FrameAdvance, Cheats, Save, Restore, Slots, Disc, DiscIndex, Eject, MovieRecord, MoviePlay, MovieResume, MovieFork, MovieStop, MovieTakeOver, AchievementsConfigure, AchievementsLogin, AchievementsLogout, AchievementsRefresh, AchievementsResponse, EmulationFps, Expansions , NetMode, NetSnapshot, NetReceiveState, NetReceiveFrame, NetFast, NetReverse, NetFactor, NetStepHold, NetSlots, NetRoster, NetDatagram, NetAdvance, NetRewindPreview, SmsFm, NetRole, NetLinkCable, DebugMasks, DebugBackdrop, DebugGain, Adapter, CheatSearch, CheatSearchClear, SaveFile, RestoreFile, VideoStart, VideoExport, VideoStop, FrameBack, RunTimer, InputDisplay, PerGameCdBackup, GameGearLcd, NukedYm2612, FirecoreDmcPcm, Cd32xRamCart, AudioLowPass, AutoPatches, Lua};
+    enum class Type { Load, Close, Pause, Reset, HardReset, Region, Filter, CdLoading, SpriteLimit, Checksum, Port, ControllerType, ControllerKind, FrameAdvance, Cheats, Save, Restore, Slots, Disc, DiscIndex, Eject, MovieRecord, MoviePlay, MovieResume, MovieFork, MovieStop, MovieTakeOver, AchievementsConfigure, AchievementsLogin, AchievementsLogout, AchievementsRefresh, AchievementsResponse, EmulationFps, Expansions , NetMode, NetSnapshot, NetReceiveState, NetReceiveFrame, NetFast, NetReverse, NetFactor, NetStepHold, NetSlots, NetRoster, NetDatagram, NetAdvance, NetRewindPreview, SmsFm, NetRole, NetLinkCable, DebugMasks, DebugBackdrop, DebugGain, Adapter, CheatSearch, CheatSearchClear, SaveFile, RestoreFile, VideoStart, VideoExport, VideoStop, FrameBack, RunTimer, InputDisplay, PerGameCdBackup, GameGearLcd, NukedYm2612, FirecoreDmcPcm, Cd32xRamCart, AudioLowPass, AutoPatches, Lua, Tas};
     struct Command {
         Type type;
         QString path;
@@ -240,6 +246,7 @@ private:
         bool allowPatches = true;
         qsizetype retainedCheatBytes = 0;
         std::shared_ptr<const ScriptCommand> script{};
+        std::shared_ptr<const TasCommand> tas{};
     };
     static bool networkShared(Type type);
     static QByteArray encodeNetworkCommand(const Command& command);
@@ -254,6 +261,10 @@ private:
     void publishVideo(const QImage& frame, double aspectRatio, const QImage& spriteOwnership = {},
                       const QRectF& inputViewport = {}, ScriptOverlayPtr scriptOverlay = {});
     QString corePath_, dataPath_;
+    std::mutex tasMutex_;
+    TasSnapshot tasSnapshot_;
+    bool tasSnapshotPending_=false;
+    std::atomic_bool tasActive_{false},tasDirty_{false};
     std::mutex picoMutex_;
     std::array<uint8_t,32> picoInput_{};
     std::atomic_uint picoPage_{0};

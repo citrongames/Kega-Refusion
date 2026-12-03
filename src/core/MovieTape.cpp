@@ -295,7 +295,7 @@ bool MovieTape::load(const QString& path, QString& error) {
     return true;
 }
 
-bool MovieTape::save(const QString& path, QString& error, bool newFile) const {
+bool MovieTape::save(const QString& path, QString& error, bool newFile, bool replaceOtherRecording) const {
     error.clear();
     if (!isValid() || !path.endsWith(QStringLiteral(".krm"), Qt::CaseInsensitive)) {
         error = Localization::text(QStringLiteral("Для записи нужен путь файла .krm."));
@@ -332,7 +332,7 @@ bool MovieTape::save(const QString& path, QString& error, bool newFile) const {
             error = Localization::text(QStringLiteral("Прежний файл записи повреждён; он оставлен без изменений: %1")).arg(path);
             return false;
         }
-        if (QByteArray(previous.constData()+32, 16) != id_) {
+        if (!replaceOtherRecording && QByteArray(previous.constData()+32, 16) != id_) {
             error = Localization::text(QStringLiteral("Файл содержит другую запись; выберите новое имя: %1")).arg(path);
             return false;
         }
