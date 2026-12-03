@@ -1,4 +1,5 @@
 #include "TasEditorDialog.h"
+#include "UiSymbol.h"
 #include "i18n/Localization.h"
 #include "input/ControllerType.h"
 #include "pico/accessory_port.h"
@@ -38,9 +39,10 @@ namespace {
 QString trt(const char* s){return Localization::text(QString::fromUtf8(s));}
 constexpr int CurrentFrameRole=Qt::UserRole+1;
 constexpr int NeedsCalculationRole=Qt::UserRole+2;
+constexpr int MarkedFrameRole=Qt::UserRole+3;
 const QColor CursorColor(24,160,151), PendingColor(206,139,36), PressedColor(36,139,83);
 QVariant selectedId(QListWidget* list) {return list->currentItem()?list->currentItem()->data(Qt::UserRole):QVariant{};}
-struct Column {QString title;unsigned player=0,field=0;quint16 mask=0;bool check=false;};
+struct Column {QString title;unsigned player=0,field=0;quint16 mask=0;bool check=false;UiSymbol::Shape symbol=UiSymbol::None;};
 }
 class TasTableModel final : public QAbstractTableModel {
 public:
@@ -58,10 +60,13 @@ public:
     int rowCount(const QModelIndex& parent={}) const override {return parent.isValid()?0:int(std::min(WindowRows,state.frames-std::min(base,state.frames)));}
     int columnCount(const QModelIndex& parent={}) const override{return parent.isValid()?0:columns.size()+1;}
     QVariant headerData(int section,Qt::Orientation orientation,int role) const override {
+        if(orientation==Qt::Horizontal && section>0 && role==UiSymbol::Role)return int(columns.value(section-1).symbol);
+        if(orientation==Qt::Horizontal && section>0 && role==Qt::ToolTipRole)return columns.value(section-1).title;
         if(role!=Qt::DisplayRole)return {};
         if(orientation==Qt::Vertical)return section;
         if(section==0)return trt("Кадр");
         auto title=columns.value(section-1).title;
+        if(columns.value(section-1).symbol!=UiSymbol::None)return title.startsWith(QLatin1Char('P')) && title.size()>2 && title[1].isDigit()?title.left(2)+QStringLiteral("\n "):QStringLiteral(" ");
         if(title.startsWith(QLatin1Char('P')) && title.size()>2 && title[1].isDigit() && title[2]==QLatin1Char(' '))title[2]=QLatin1Char('\n');
         return title;
     }
@@ -96,13 +101,16 @@ public:
             bool marked=false;QStringList names;
             for(const auto& mark:state.markers)if(mark.frame==frame(index.row())){marked=true;if(role==Qt::ToolTipRole)names.push_back(mark.name);}
             if(role==Qt::ToolTipRole)return names.join(QStringLiteral("\n"));
-            if(role==Qt::DisplayRole)return (frame(index.row())==state.position?QStringLiteral("▶ "):QString())+QString::number(frame(index.row()))+(marked?QStringLiteral(" •"):QString());
+            if(role==MarkedFrameRole)return marked;
+            if(role==Qt::DisplayRole)return QString::number(frame(index.row()));
             return {};
         }
         const auto* input=row(index.row());if(!input)return role==Qt::DisplayRole?QVariant(QStringLiteral("…")):QVariant{};
         const auto& col=columns[index.column()-1];const auto v=value(*input,col);
         if(role==Qt::CheckStateRole && col.check)return v?Qt::Checked:Qt::Unchecked;
-        if(role==Qt::DisplayRole)return col.check?(v?QVariant(col.title.startsWith(QLatin1Char('P')) && col.title.size()>2 && col.title[1].isDigit()?col.title.mid(3):QStringLiteral("●")):QVariant{}):QVariant(v);
+        if(role==UiSymbol::Role && col.check && v)return int(col.symbol!=UiSymbol::None?col.symbol:
+            col.title.startsWith(QLatin1Char('P')) && col.title.size()>2 && col.title[1].isDigit()?UiSymbol::None:UiSymbol::Dot);
+        if(role==Qt::DisplayRole)return col.check?(v && col.symbol==UiSymbol::None && col.title.startsWith(QLatin1Char('P')) && col.title.size()>2 && col.title[1].isDigit()?QVariant(col.title.mid(3)):QVariant{}):QVariant(v);
         if(role==Qt::EditRole)return v;
         return {};
     }
@@ -129,10 +137,10 @@ public:
             const auto device=state.topology.players[p].device;
             if(device==InputDisplayDevice::None || device==InputDisplayDevice::Pico)continue;
             const auto prefix=QString("P%1 ").arg(p+1);
-            auto button=[&](const char* title,int bit){columns.append({prefix+trt(title),p,0,quint16(1u<<bit),true});};
+            auto button=[&](const char* title,int bit,UiSymbol::Shape symbol=UiSymbol::None){columns.append({prefix+trt(title),p,0,quint16(1u<<bit),true,symbol});};
             const bool pad=device>=InputDisplayDevice::MegaDrive3 && device<=InputDisplayDevice::SG1000;
             if(pad) {
-                button("↑",4);button("↓",5);button("←",6);button("→",7);
+                button("Вверх",4,UiSymbol::Up);button("Вниз",5,UiSymbol::Down);button("Влево",6,UiSymbol::Left);button("Вправо",7,UiSymbol::Right);
                 if(device==InputDisplayDevice::MegaDrive3 || device==InputDisplayDevice::MegaDrive6) {
                     button("A",1);button("B",0);button("C",8);
                     if(device==InputDisplayDevice::MegaDrive6){button("X",10);button("Y",9);button("Z",11);button("Mode",2);}
@@ -162,7 +170,7 @@ public:
             field("Pico: активен",16,true);field("Страница",17);field("Перо X",40);field("Перо Y",41);
             const char* flags[]={"Касание","Перо рядом","Планшет","Красная кнопка","Микрофон"};
             for(unsigned i=0;i<5;++i)field(flags[i],44,true,i);
-            const char* directions[]={"↑","↓","←","→"};for(unsigned i=0;i<4;++i)field(directions[i],45,true,i);
+            const char* directions[]={"Вверх","Вниз","Влево","Вправо"};for(unsigned i=0;i<4;++i){field(directions[i],45,true,i);columns.back().symbol=UiSymbol::Shape(UiSymbol::Up+i);}
             const unsigned mask=spe_accessory_port_button_mask(SPEAccessoryTransport(int(state.metadata.value("picoProfile").toDouble())&255));
             for(unsigned i=0;i<21;++i)if(mask&(1u<<i))columns.append({trt("Устройство %1").arg(i+1),i,46,0,true});
             field("Мышь ΔX",42);field("Мышь ΔY",43);
@@ -211,6 +219,14 @@ public:
         }
         const auto* widget=cell.widget;
         (widget?widget->style():QApplication::style())->drawControl(QStyle::CE_ItemViewItem,&cell,painter,widget);
+        const auto symbol=UiSymbol::Shape(index.data(UiSymbol::Role).toInt());
+        QRect symbolRect(0,0,14,14);symbolRect.moveCenter(cell.rect.center());
+        const auto foreground=cell.palette.color(selected?QPalette::HighlightedText:QPalette::Text);
+        UiSymbol::draw(painter,symbolRect,symbol,foreground);
+        if(index.column()==0) {
+            if(current)UiSymbol::draw(painter,QRect(cell.rect.left()+7,cell.rect.center().y()-7,14,14),UiSymbol::Play,foreground);
+            if(index.data(MarkedFrameRole).toBool())UiSymbol::draw(painter,QRect(cell.rect.right()-18,cell.rect.center().y()-6,12,12),UiSymbol::Bookmark,foreground);
+        }
         if(current) {
             painter->save();painter->setPen(QPen(CursorColor,2));
             painter->drawLine(cell.rect.topLeft(),cell.rect.topRight());
@@ -218,6 +234,17 @@ public:
             if(index.column()==0)painter->fillRect(QRect(cell.rect.left(),cell.rect.top(),4,cell.rect.height()),CursorColor);
             painter->restore();
         }
+    }
+};
+class TasHeader final : public QHeaderView {
+public:
+    explicit TasHeader(QWidget* parent):QHeaderView(Qt::Horizontal,parent){}
+protected:
+    void paintSection(QPainter* painter,const QRect& rect,int section) const override {
+        painter->save();QHeaderView::paintSection(painter,rect,section);painter->restore();
+        const auto symbol=UiSymbol::Shape(model()->headerData(section,Qt::Horizontal,UiSymbol::Role).toInt());
+        if(symbol==UiSymbol::None)return;
+        UiSymbol::draw(painter,QRect(rect.center().x()-7,rect.bottom()-15,14,14),symbol,palette().color(QPalette::ButtonText));
     }
 };
 class TasGrid final : public QTableView {
@@ -284,8 +311,8 @@ TasEditorDialog::TasEditorDialog(QWidget* parent):QDialog(parent,Qt::Dialog|Qt::
     auto* legend=new QHBoxLayout;
     mode_=new QLabel(this);mode_->setObjectName("tasMode");legend->addWidget(mode_);legend->addStretch();
     auto key=[&](const char* title,const QColor& color){
-        auto* label=new QLabel(QStringLiteral("<span style='color:%1'>■</span> %2").arg(color.name(),trt(title).toHtmlEscaped()),this);
-        legend->addWidget(label);
+        auto* swatch=new QWidget(this);swatch->setFixedSize(9,9);swatch->setStyleSheet(QStringLiteral("background-color:%1;").arg(color.name()));
+        legend->addWidget(swatch);legend->addWidget(new QLabel(trt(title),this));
     };
     key("Текущий кадр",CursorColor);key("Выделение",palette().highlight().color());key("Нужен расчёт",PendingColor);
     layout->addLayout(legend);
@@ -303,7 +330,7 @@ TasEditorDialog::TasEditorDialog(QWidget* parent):QDialog(parent,Qt::Dialog|Qt::
     connect(markers_,&QListWidget::itemDoubleClicked,this,[seekMarker](QListWidgetItem*){seekMarker();});
     auto* addMark=button(markActions,"+",[&]{bool ok=false;const auto name=QInputDialog::getText(this,trt("Отметка"),trt("Название"),QLineEdit::Normal,{},&ok);
         if(ok && !name.trimmed().isEmpty()){TasCommand c;c.kind=TasCommand::AddMarker;c.first=selectedRange().first;c.path=name;emit command(c);}});
-    auto* removeMark=button(markActions,"−",[&]{if(markers_->currentItem()){TasCommand c;c.kind=TasCommand::RemoveMarker;c.first=selectedId(markers_).toULongLong();emit command(c);}});
+    auto* removeMark=button(markActions,"",[&]{if(markers_->currentItem()){TasCommand c;c.kind=TasCommand::RemoveMarker;c.first=selectedId(markers_).toULongLong();emit command(c);}});
     lists->addWidget(new QLabel(trt("Варианты"),this));branches_=new QListWidget(this);branches_->setObjectName("tasBranches");lists->addWidget(branches_,1);
     auto* branchActions=new QHBoxLayout;lists->addLayout(branchActions);
     auto loadBranch=[this]{if(branches_->currentItem()){TasCommand c;c.kind=TasCommand::LoadBranch;c.first=selectedId(branches_).toULongLong();emit command(c);}};
@@ -311,11 +338,11 @@ TasEditorDialog::TasEditorDialog(QWidget* parent):QDialog(parent,Qt::Dialog|Qt::
     connect(branches_,&QListWidget::itemDoubleClicked,this,[loadBranch](QListWidgetItem*){loadBranch();});
     auto* addBranch=button(branchActions,"+",[&]{bool ok=false;const auto name=QInputDialog::getText(this,trt("Вариант"),trt("Название"),QLineEdit::Normal,{},&ok);
         if(ok && !name.trimmed().isEmpty()){TasCommand c;c.kind=TasCommand::SaveBranch;c.path=name;emit command(c);}});
-    auto* removeBranch=button(branchActions,"−",[&]{if(branches_->currentItem()){TasCommand c;c.kind=TasCommand::RemoveBranch;c.first=selectedId(branches_).toULongLong();emit command(c);}});
-    for(auto* b:{addMark,removeMark,addBranch,removeBranch})b->setFixedWidth(30);
+    auto* removeBranch=button(branchActions,"",[&]{if(branches_->currentItem()){TasCommand c;c.kind=TasCommand::RemoveBranch;c.first=selectedId(branches_).toULongLong();emit command(c);}});
+    for(auto* b:{addMark,removeMark,addBranch,removeBranch}){b->setText({});b->setFixedWidth(30);b->setIcon(UiSymbol::icon(b==addMark || b==addBranch?UiSymbol::Plus:UiSymbol::Minus));}
     addMark->setToolTip(trt("Добавить отметку"));removeMark->setToolTip(trt("Удалить отметку"));
     addBranch->setToolTip(trt("Сохранить вариант"));removeBranch->setToolTip(trt("Удалить вариант"));
-    model_=new TasTableModel(this);auto* grid=new TasGrid(this);grid_=grid;grid_->setObjectName("tasGrid");grid_->setModel(model_);
+    model_=new TasTableModel(this);auto* grid=new TasGrid(this);grid_=grid;grid_->setObjectName("tasGrid");grid_->setModel(model_);grid_->setHorizontalHeader(new TasHeader(grid_));
     grid_->verticalHeader()->hide();grid_->verticalHeader()->setDefaultSectionSize(22);grid_->horizontalHeader()->setSectionResizeMode(QHeaderView::Interactive);grid_->horizontalHeader()->setDefaultSectionSize(34);
     grid_->setColumnWidth(0,84);
     grid_->setSelectionMode(QAbstractItemView::ExtendedSelection);grid_->setEditTriggers(QAbstractItemView::DoubleClicked|QAbstractItemView::EditKeyPressed);

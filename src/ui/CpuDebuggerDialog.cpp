@@ -1,4 +1,5 @@
 #include "CpuDebuggerDialog.h"
+#include "UiSymbol.h"
 #include "i18n/Localization.h"
 
 #include <QApplication>
@@ -299,9 +300,11 @@ CpuDebuggerDialog::CpuDebuggerDialog(QWidget* parent)
     code_ = named(new QTableWidget(split), "debugCpuDisassembly");
     code_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     code_->setContextMenuPolicy(Qt::CustomContextMenu);
-    setupTable(code_, {QStringLiteral("●"), QStringLiteral("PC"), text("Адрес"), text("Байты"),
+    setupTable(code_, {QString(), QStringLiteral("PC"), text("Адрес"), text("Байты"),
                        text("Инструкция"), text("Метка / комментарий")});
     code_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    code_->setItemDelegate(new UiSymbol::Delegate(code_));
+    code_->horizontalHeaderItem(BreakMarker)->setIcon(UiSymbol::icon(UiSymbol::Dot));
     code_->horizontalHeaderItem(BreakMarker)->setToolTip(text("Точки останова"));
     code_->horizontalHeaderItem(PcMarker)->setToolTip(text("Текущая инструкция"));
     code_->horizontalHeader()->setSectionResizeMode(CodeInstruction, QHeaderView::Interactive);
@@ -346,6 +349,7 @@ CpuDebuggerDialog::CpuDebuggerDialog(QWidget* parent)
     setupTable(breakpoints_, {text("Вкл."), text("Процессор"), text("События"),
                               text("Диапазон (hex)"), text("Условие"), text("Пропустить"),
                               text("Срабатывания"), text("Однократная")});
+    breakpoints_->setItemDelegate(new UiSymbol::Delegate(breakpoints_));
     breakLayout->addWidget(breakpoints_, 1);
 
     breakpointEditor_ = new QWidget(breakPage);
@@ -1010,9 +1014,10 @@ void CpuDebuggerDialog::updateCode() {
                 break;
             }
         }
-        auto* marker = cell(code_, row, BreakMarker,
-                            enabled ? QStringLiteral("●") : breakpoint ? QStringLiteral("○") : QString());
-        auto* pc = cell(code_, row, PcMarker, current ? QStringLiteral("▶") : QString());
+        auto* marker = cell(code_, row, BreakMarker, {});
+        UiSymbol::set(marker,enabled?UiSymbol::Dot:breakpoint?UiSymbol::Ring:UiSymbol::None);
+        auto* pc = cell(code_, row, PcMarker, {});
+        UiSymbol::set(pc,current?UiSymbol::Play:UiSymbol::None);
         for (auto* item : {marker, pc})
             if (item->textAlignment() != Qt::AlignCenter) item->setTextAlignment(Qt::AlignCenter);
         auto* addressCell = cell(code_, row, CodeAddress, hex(instruction.address, addressDigits(cpuId_)));
@@ -1021,13 +1026,13 @@ void CpuDebuggerDialog::updateCode() {
         cell(code_, row, CodeBytes, instruction.valid ? codeBytes(instruction) : QStringLiteral("??"));
         cell(code_, row, CodeInstruction, instruction.valid ? QString::fromLatin1(instruction.text) :
                                                              text("Команда недоступна"));
-        QString annotation;
+        QString annotation;bool bookmarked=false;
         const quint64 key = codeSymbolKey(row);
         if (codeSymbols != symbols_.cend()) {
             auto symbol = codeSymbols->constFind(key);
             if (symbol == codeSymbols->cend()) symbol = codeSymbols->constFind(instruction.address);
             if (symbol != codeSymbols->cend()) {
-                if (symbol->bookmarked) annotation = QStringLiteral("★ ");
+                bookmarked=symbol->bookmarked;
                 annotation += symbol->label;
                 if (!symbol->comment.isEmpty()) {
                     if (!symbol->label.isEmpty()) annotation += QStringLiteral(" · ");
@@ -1049,7 +1054,7 @@ void CpuDebuggerDialog::updateCode() {
         }
         const QString location=symbolLocation(key);
         if (addressCell->toolTip()!=location) addressCell->setToolTip(location);
-        cell(code_, row++, CodeAnnotation, annotation);
+        UiSymbol::setDecoration(cell(code_, row++, CodeAnnotation, annotation),bookmarked?UiSymbol::Bookmark:UiSymbol::None);
     }
     if (followPc_ && state && !address_->hasFocus())
         address_->setText(hex(state->pc, addressDigits(cpuId_)));
@@ -1203,8 +1208,8 @@ void CpuDebuggerDialog::updateBreakpoints() {
         const auto bp = displayedBreakpoint(configured);
         const auto* runtime = findBreakpoint(snapshot_.breakpoints, bp.id);
         const bool installed = runtime && sameBreakpoint(configured, *runtime);
-        auto* enabled = cell(breakpoints_, row, 0, installed && bp.enabled ? QStringLiteral("✓") :
-                                                   configured.enabled ? QStringLiteral("○") : QStringLiteral("—"));
+        auto* enabled = cell(breakpoints_, row, 0, {});
+        UiSymbol::set(enabled,installed && bp.enabled?UiSymbol::Check:configured.enabled?UiSymbol::Ring:UiSymbol::Minus);
         const QString availability = installed ? QString() : text("Точка останова пока не активна.");
         if (enabled->toolTip() != availability) enabled->setToolTip(availability);
         if (enabled->data(Qt::UserRole).toUInt() != bp.id) enabled->setData(Qt::UserRole, bp.id);
@@ -1218,7 +1223,7 @@ void CpuDebuggerDialog::updateBreakpoints() {
         cell(breakpoints_, row, 4, bp.condition);
         cell(breakpoints_, row, 5, QString::number(bp.ignoreHits));
         cell(breakpoints_, row, 6, QString::number(bp.hits));
-        cell(breakpoints_, row, 7, bp.oneShot ? QStringLiteral("✓") : QStringLiteral("—"));
+        UiSymbol::set(cell(breakpoints_, row, 7, {}),bp.oneShot?UiSymbol::Check:UiSymbol::Minus);
     }
     if (selectedRow != breakpoints_->currentRow()) breakpoints_->setCurrentCell(selectedRow, selectedRow < 0 ? -1 : 0);
 }

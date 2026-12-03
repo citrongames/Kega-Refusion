@@ -1,4 +1,5 @@
 #include "PicoWindows.h"
+#include "UiSymbol.h"
 #include "core/EmulationSession.h"
 #include "core/DataFolders.h"
 #include "pico/Book.h"
@@ -156,7 +157,9 @@ struct PicoWindows::Impl {
     void create() {
         if(book)return;
         book=window(trp("Книга Pico"));auto* layout=new QVBoxLayout(book);auto* bar=new QHBoxLayout;
-        previousPage=new QPushButton(QStringLiteral("←"),book);nextPage=new QPushButton(QStringLiteral("→"),book);
+        previousPage=new QPushButton(book);nextPage=new QPushButton(book);
+        previousPage->setIcon(UiSymbol::icon(UiSymbol::Left));nextPage->setIcon(UiSymbol::icon(UiSymbol::Right));
+        previousPage->setAccessibleName(trp("Предыдущая страница"));nextPage->setAccessibleName(trp("Следующая страница"));
         previousPage->setObjectName(QStringLiteral("picoPreviousPage"));nextPage->setObjectName(QStringLiteral("picoNextPage"));
         previousPage->setToolTip(trp("Предыдущая страница"));nextPage->setToolTip(trp("Следующая страница"));
         previousPage->setFixedWidth(32);nextPage->setFixedWidth(32);
@@ -178,9 +181,10 @@ struct PicoWindows::Impl {
         devices=window(trp("Устройства Pico"));auto* dl=new QVBoxLayout(devices);auto* buttons=new QHBoxLayout;
         buttons->setSpacing(10);buttons->addStretch();auto* directions=new QGridLayout;
         directions->setSpacing(3);buttons->addLayout(directions);
-        for(auto pair:{std::pair<const char*,int>{"↑",0},{"↓",1},{"←",2},{"→",3},{"Красная кнопка",4}}) {
+        for(auto pair:{std::pair<const char*,int>{"Вверх",0},{"Вниз",1},{"Влево",2},{"Вправо",3},{"Красная кнопка",4}}) {
             auto* b=new QPushButton(trp(pair.first),devices);
             if(pair.second<4) {
+                b->setAccessibleName(trp(pair.first));b->setText({});b->setIcon(UiSymbol::icon(UiSymbol::Shape(UiSymbol::Up+pair.second)));
                 b->setFixedSize(34,30);
                 const int rows[]={0,2,1,1},cols[]={1,1,0,2};
                 directions->addWidget(b,rows[pair.second],cols[pair.second]);
@@ -205,7 +209,7 @@ struct PicoWindows::Impl {
             {0x58,3,0,4,1,""},{0x1c,3,5,2,1,"ち"},{0x1b,3,7,2,1,"と"},{0x23,3,9,2,1,"し"},{0x2b,3,11,2,1,"は"},{0x34,3,13,2,1,"き"},{0x33,3,15,2,1,"く"},{0x3b,3,17,2,1,"ま"},{0x42,3,19,2,1,"の"},{0x4b,3,21,2,1,"り"},{0x4c,3,23,2,1,"れ"},{0x52,3,25,2,1,"け"},{0x5d,3,27,2,1,"む"},{0x85,3,29,3,1,""},
             {0x12,4,0,5,1,""},{0x1a,4,6,2,1,"つ"},{0x22,4,8,2,1,"さ"},{0x21,4,10,2,1,"そ"},{0x2a,4,12,2,1,"ひ"},{0x32,4,14,2,1,"こ"},{0x31,4,16,2,1,"み"},{0x3a,4,18,2,1,"も"},{0x41,4,20,2,1,"ね"},{0x49,4,22,2,1,"る"},{0x4a,4,24,2,1,"め"},{0x51,4,26,2,1,"ろ"},{0x5a,4,29,3,2,""},
             {0x67,5,0,6,1,"無変換"},{0x29,5,8,6,1,"スペース"},{0x64,5,17,4,1,"変換"},{0x13,5,22,3,1,"かな"},{0x17,5,26,3,1,"ローマ字"},
-            {0x14,6,0,3,1,""},{0x11,6,3,3,1,""},{0x6b,6,24,2,1,"←"},{0x75,6,26,2,1,"↑"},{0x72,6,28,2,1,"↓"},{0x74,6,30,2,1,"→"}
+            {0x14,6,0,3,1,""},{0x11,6,3,3,1,""},{0x6b,6,24,2,1,""},{0x75,6,26,2,1,""},{0x72,6,28,2,1,""},{0x74,6,30,2,1,""}
         };
         for(const auto& item:keyPositions) {
             QString latin;for(const auto& k:keys)if(k.scan==item.scan){latin=QString::fromLatin1(k.label);break;}
@@ -213,13 +217,14 @@ struct PicoWindows::Impl {
             if(item.scan==0x67)latin=QStringLiteral("Muhenkan");
             if(item.scan==0x64)latin=QStringLiteral("Henkan");
             if(item.scan==0x6a)latin=QStringLiteral("¥");
-            if(item.row==6 && item.col>=24)latin=QString::fromUtf8(item.kana);
+            const bool arrow=item.row==6 && item.col>=24;
             auto* b=new QPushButton(latin,keyboardBox);b->setObjectName(QStringLiteral("picoKey%1").arg(item.scan,2,16,QChar('0')));
             b->setMinimumSize(0,40);b->setSizePolicy(QSizePolicy::Ignored,QSizePolicy::Expanding);
             const QString kana=QString::fromUtf8(item.kana);b->setToolTip(kana.isEmpty()?latin:latin+QStringLiteral(" / ")+kana);
             if(!kana.isEmpty()&&kana!=latin)b->setText(latin+"\n"+kana);
+            if(arrow){b->setAccessibleName(latin);b->setText({});b->setIcon(UiSymbol::icon(item.scan==0x6b?UiSymbol::Left:item.scan==0x75?UiSymbol::Up:item.scan==0x72?UiSymbol::Down:UiSymbol::Right));}
             keyboard->addWidget(b,item.row,item.col,item.height,item.width);
-            QObject::connect(legends,qOverload<int>(&QComboBox::currentIndexChanged),b,[b,latin,kana](int index){b->setText(index==2&&!kana.isEmpty()?kana:index==0&&!kana.isEmpty()&&kana!=latin?latin+"\n"+kana:latin);});
+            QObject::connect(legends,qOverload<int>(&QComboBox::currentIndexChanged),b,[b,latin,kana,arrow](int index){if(arrow)return;b->setText(index==2&&!kana.isEmpty()?kana:index==0&&!kana.isEmpty()&&kana!=latin?latin+"\n"+kana:latin);});
             if(item.scan==0x12){shiftButton=b;b->setCheckable(true);QObject::connect(b,&QPushButton::toggled,owner,[this](bool on){input[20]=1;key(0x12,on);});}
             else {QObject::connect(b,&QPushButton::pressed,owner,[this,scan=item.scan]{input[20]=1;key(scan,true);});QObject::connect(b,&QPushButton::released,owner,[this,scan=item.scan]{key(scan,false);});}
         }

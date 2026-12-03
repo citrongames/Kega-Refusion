@@ -1,3 +1,4 @@
+#include "ui/UiSymbol.h"
 #include "ui/CpuDebuggerDialog.h"
 
 #include <QApplication>
@@ -195,7 +196,7 @@ void verify(const QString& previews) {
     check(dialog.projectPending() && dialog.exportProject().breakpoints.isEmpty(),
           "breakpoint edits wait for the worker before committing");
     acceptConfiguration(dialog, snapshot, commands.last());
-    check(code->item(0, 0)->text() == QStringLiteral("●") && code->item(0, 1)->text() == QStringLiteral("▶"),
+    check(code->item(0, 0)->data(UiSymbol::Role).toInt() == UiSymbol::Dot && code->item(0, 1)->data(UiSymbol::Role).toInt() == UiSymbol::Play,
           "current instruction and breakpoint have separate markers");
 
     auto* tabs = find<QTabWidget>(dialog, "debugCpuTabs");

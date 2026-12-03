@@ -1,5 +1,6 @@
 #include "i18n/Localization.h"
 #include "AchievementsDialog.h"
+#include "UiSymbol.h"
 
 #include <QAbstractTableModel>
 #include <QCache>
@@ -72,6 +73,10 @@ public:
             default: return {};
             }
         }
+        if(role==UiSymbol::Role && (index.column()==3 || index.column()==4))
+            return int((index.column()==3?entry.softcoreUnlocked:entry.hardcoreUnlocked)?UiSymbol::Check:UiSymbol::Minus);
+        if(role==Qt::AccessibleTextRole && (index.column()==3 || index.column()==4))
+            return Localization::text((index.column()==3?entry.softcoreUnlocked:entry.hardcoreUnlocked)?QStringLiteral("Да"):QStringLiteral("Нет"));
         if (role == Qt::DecorationRole && index.column() == 0) {
             const QPixmap* image = icons_.object(badgeUrl(index.row()));
             return image ? QVariant(*image) : QVariant();
@@ -85,8 +90,7 @@ public:
         switch (index.column()) {
         case 1: return entry.title + QLatin1Char('\n') + entry.description;
         case 2: return entry.points;
-        case 3: return entry.softcoreUnlocked ? QStringLiteral("✓") : QStringLiteral("—");
-        case 4: return entry.hardcoreUnlocked ? QStringLiteral("✓") : QStringLiteral("—");
+        case 3: case 4: return {};
         case 5: return QStringLiteral("%1%").arg(entry.rarity, 0, 'f', 2);
         case 6: return QStringLiteral("%1%").arg(entry.hardcoreRarity, 0, 'f', 2);
         case 7: return achievementType(entry);
@@ -118,7 +122,7 @@ public:
         state_ = state;
         for (int row : changedRows)
             emit dataChanged(index(row, 0), index(row, 7),
-                             {Qt::DisplayRole, Qt::DecorationRole, Qt::ToolTipRole, Qt::UserRole});
+                             {Qt::DisplayRole, Qt::DecorationRole, Qt::ToolTipRole, Qt::UserRole, UiSymbol::Role, Qt::AccessibleTextRole});
     }
     QString badgeUrl(int row) const {
         if (row < 0 || row >= state_.entries.size()) return {};
@@ -195,6 +199,7 @@ AchievementsDialog::AchievementsDialog(QWidget* parent) : QDialog(parent, Qt::Di
     table_ = new QTableView(this);
     table_->setObjectName(QStringLiteral("achievementsTable"));
     table_->setModel(proxy_);
+    table_->setItemDelegate(new UiSymbol::Delegate(table_));
     table_->setSortingEnabled(true);
     table_->setAlternatingRowColors(true);
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
