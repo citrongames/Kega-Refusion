@@ -47,6 +47,12 @@ public:
     quint64 resumeFrame() const { return resumeFrame_; }
     bool append(const MovieInput& input, QString& error);
     bool inputAt(quint64 frame, MovieInput& input) const;
+    // Bulk editor import/export. Never expand a long held input into frames.
+    bool appendRepeated(const MovieInput& input, quint64 count, QString& error);
+    bool visitRuns(quint64 first, quint64 count,
+                   const std::function<bool(const MovieInput&, quint64)>& visitor) const;
+    static bool validInput(const MovieInput& input);
+    static qsizetype maxInputRuns();
     bool truncate(quint64 frameCount);
     // A checkpoint contains the complete input prefix through cursor. It can
     // restore a recording after a later branch without copying the full tape

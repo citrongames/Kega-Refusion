@@ -378,6 +378,35 @@ bool MovieTape::inputAt(quint64 frame, MovieInput& input) const {
     return true;
 }
 
+bool MovieTape::validInput(const MovieInput& input) { return inputValid(input); }
+qsizetype MovieTape::maxInputRuns() {
+    return std::min(MaxRuns, MaxRunBytes / qsizetype(sizeof(Run)+16));
+}
+bool MovieTape::appendRepeated(const MovieInput& input, quint64 count, QString& error) {
+    error.clear();
+    if (!count || count > MaxFrames-frameCount_) {
+        error = Localization::text(QStringLiteral("Некорректная длина участка записи."));
+        return false;
+    }
+    if (!append(input,error)) return false;
+    runs_.back().endFrame += count-1;
+    frameCount_ += count-1;
+    return true;
+}
+bool MovieTape::visitRuns(quint64 first, quint64 count,
+                         const std::function<bool(const MovieInput&, quint64)>& visitor) const {
+    if (!isValid() || first > frameCount_ || count > frameCount_-first || !visitor) return false;
+    const quint64 end = first+count;
+    auto it = std::lower_bound(runs_.begin(),runs_.end(),first+1,
+        [](const Run& run, quint64 target) { return run.endFrame < target; });
+    while (first < end) {
+        const quint64 next = std::min(end,it->endFrame);
+        if (!visitor(it->input,next-first)) return false;
+        first=next; ++it;
+    }
+    return true;
+}
+
 quint64 MovieTape::framesSinceReset(quint64 cursor) const {
     if (!isValid() || cursor > frameCount_ || cursor == 0) return 0;
     auto it = std::lower_bound(runs_.begin(), runs_.end(), cursor,

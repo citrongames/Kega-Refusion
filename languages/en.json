@@ -1767,6 +1767,15 @@
     "Invalid Pico zone file": "Invalid Pico zone file",
     "Скорость мыши": "Mouse speed",
     "Игрок %1 · Sports Pad (порт %2)": "Player %1 · Sports Pad (port %2)",
-    "Книга": "Book"
+    "Книга": "Book",
+    "Некорректная длина участка записи.": "Invalid input segment length.",
+    "Некорректный диапазон кадров TAS.": "Invalid TAS frame range.",
+    "Достигнут предел памяти ввода TAS.": "TAS input memory limit reached.",
+    "Недостаточно памяти для правки TAS и её отмены.": "Not enough memory for this TAS edit and its undo history.",
+    "Нет записи ввода для редактирования.": "No input recording to edit.",
+    "Не удалось прочитать ввод записи.": "Could not read the recorded input.",
+    "Некорректный ввод или длина участка TAS.": "Invalid TAS input or segment length.",
+    "Некорректный игрок TAS.": "Invalid TAS player.",
+    "Сдвиг выходит за пределы записи TAS.": "The shift goes outside the TAS recording."
   }
 }

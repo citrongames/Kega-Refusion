@@ -1,0 +1,172 @@
+--- a/core/genesis.c
++++ b/core/genesis.c
+@@ -50,6 +50,12 @@
+ uint8 boot_rom[0x800];    /* Genesis BOOT ROM   */
+ uint8 work_ram[0x10000];  /* 68K RAM  */
+ uint8 zram[0x2000];       /* Z80 RAM  */
++/* 24-bit reset-phase generator; serialized in the three reserved peripheral
++ * trailer bytes. Zero is both the power-on state and the legacy-state default.
++ * Full-period LCG modulo 2^24 (odd increment, multiplier == 1 mod 4).
++ * It runs only on RESET, never on a frame/audio hot path. */
++uint32 gen_reset_rng_state = 0;
++
+ uint32 zbank;             /* Z80 bank window address */
+ uint8 gen_z80_bus_unlocked; /* Identified V.M.V. audio drivers only. */
+ uint8 zstate;             /* Z80 bus state (d0 = /RESET, d1 = BUSREQ, d2 = WAIT) */
+@@ -246,6 +252,7 @@
+   /* System Reset */
+   if (hard_reset)
+   {
++    gen_reset_rng_state = 0;
+     /* On hard reset, 68k CPU always starts at the same point in VDP frame */
+     /* Tests performed on VA4 PAL MD1 showed that the first HVC value read */
+     /* with 'move.w #0x8104,0xC00004' , 'move.w 0xC00008,%d0' sequence was */
+@@ -271,7 +278,8 @@
+   else
+   {
+     /* when RESET button is pressed, 68k could be anywhere in VDP frame (Bonkers, Eternal Champions, X-Men 2) */
+-    m68k.cycles = (uint32)((MCYCLES_PER_LINE * lines_per_frame) * ((double)rand() / (double)RAND_MAX));
++    gen_reset_rng_state = (gen_reset_rng_state * 1664525u + 1013904223u) & 0x00ffffffu;
++    m68k.cycles = (uint32)(((uint64_t)gen_reset_rng_state * (MCYCLES_PER_LINE * lines_per_frame)) >> 24);
+ 
+     /* reset YM2612 (on hard reset, this is done by sound_reset) */
+     fm_reset(0);
+--- a/core/input_hw/input.c
++++ b/core/input_hw/input.c
+@@ -521,6 +521,14 @@
+   }
+ }
+ 
++/* The pad payload uses bytes 8..68: eight 7-byte pads, two 2-byte
++ * flipflops and one latch. Bytes 69..71 were reserved in KRINP001.
++ * Keep all device offsets, trailer size and checksum coverage unchanged. */
++#if MAX_DEVICES != 8
++#error Update the reset-phase trailer layout for the new device count
++#endif
++extern uint32 gen_reset_rng_state;
++
+ /* Optional fixed-size peripheral trailer. Old snapshots retain reset defaults. */
+ static uint32 input_kr_hash(const uint8 *p)
+ {
+@@ -556,11 +564,14 @@
+   }
+   if(input.dev[0]==DEVICE_SPORTSPAD || input.dev[4]==DEVICE_SPORTSPAD)
+   { p[99]=1;sportspad_kr_save(p+100); }
++  for(i=0;i<3;++i)p[69+i]=(uint8)(gen_reset_rng_state>>(8*i));
+   h=input_kr_hash(p);for(i=0;i<4;++i)p[KR_INPUT_STATE_SIZE-4+i]=(uint8)(h>>(i*8));
+ }
+ void input_kr_load(const uint8 *p)
+ {
++  gen_reset_rng_state = 0;
+   if(memcmp(p,"KRINP001",8))return;
++  gen_reset_rng_state = (uint32)p[69] | ((uint32)p[70]<<8) | ((uint32)p[71]<<16);
+   gamepad_kr_load(p+8);teamplayer_kr_load(p+72);mouse_kr_load(p+76);
+   paddle_kr_load(p+84);lightgun_kr_load(p+88);
+   if(p[99]==1) sportspad_kr_load(p+100);
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3930,31 +3930,31 @@
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
+ {
+-  if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2":"pico-devices-v2";
++  if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2-reset-phase-v1":"pico-devices-v2-reset-phase-v1";
+    if (system_hw == SYSTEM_MCD && cdd_legacy_pinball())
+-      return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-pinball-bup-v1");
++      return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-pinball-bup-v1-reset-phase-v1");
+    if (kegarefusion_32x_legacy_roadrash_active())
+-      return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-roadrash-loader-v1");
++      return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-roadrash-loader-v1-reset-phase-v1");
+    if (sms_cart_m2_collection_active())
+-      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-gg-m2-collection-v1");
++      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-gg-m2-collection-v1-reset-phase-v1");
+    if (sms_cart_korean_alias_active())
+-      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-korean-alias-v1");
++      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-korean-alias-v1-reset-phase-v1");
+    if (sms_cart_korean_window_active())
+-      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-korean-window-v1");
++      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-korean-window-v1-reset-phase-v1");
+    if (sms_cart_irata_flash())
+-      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-irata-v1");
++      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-irata-v1-reset-phase-v1");
+    if (((system_hw & SYSTEM_PBC) != SYSTEM_MD) && sms_cart_codies_active())
+-      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-codemasters-v1");
++      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-codemasters-v1-reset-phase-v1");
+    if (md_cart_large_ssf_active() || (md_cart_32x_ssf && strstr(rominfo.consoletype, "SEGA SSF")))
+-      return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-ssf-v1");
+-   if (md_cart_sonic6_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-sonic6-v1");
+-   if (md_cart_sdk99_compat_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-sdk99-hardware-v1");
+-   if (md_cart_poker_compat_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-poker-hardware-v1");
+-   if (md_cart_barver_compat_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-barver-hardware-v1");
+-   if (((system_hw & SYSTEM_PBC) == SYSTEM_MD) && (cart.special & HW_YX5200)) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-kaiserwave-v1");
+-   if (md_cart_umkt_tracks_active == MD_CART_UMKT_PACKED_ONLY) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-umkt-packed-v1");
+-   if (md_cart_umkt_tracks_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-umkt-tracks-v4");
+-   return md_cart_aq93c_active ? MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-aq93c-v1") : MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1");
++      return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-ssf-v1-reset-phase-v1");
++   if (md_cart_sonic6_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-sonic6-v1-reset-phase-v1");
++   if (md_cart_sdk99_compat_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-sdk99-hardware-v1-reset-phase-v1");
++   if (md_cart_poker_compat_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-poker-hardware-v1-reset-phase-v1");
++   if (md_cart_barver_compat_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-barver-hardware-v1-reset-phase-v1");
++   if (((system_hw & SYSTEM_PBC) == SYSTEM_MD) && (cart.special & HW_YX5200)) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-kaiserwave-v1-reset-phase-v1");
++   if (md_cart_umkt_tracks_active == MD_CART_UMKT_PACKED_ONLY) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-umkt-packed-v1-reset-phase-v1");
++   if (md_cart_umkt_tracks_active) return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-umkt-tracks-v4-reset-phase-v1");
++   return md_cart_aq93c_active ? MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-aq93c-v1-reset-phase-v1") : MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-reset-phase-v1");
+ }
+ 
+ /* Network snapshots use the native GPX state, so restrict the contract to the
+@@ -3973,36 +3973,36 @@
+        sizeof(chan_t) != 16 || sizeof(reg16_t) != 2 ||
+        !YM2612NetworkLayout() || !YM2413NetworkLayout()) return NULL;
+    if (system_hw == SYSTEM_MCD && cdd_legacy_pinball())
+-      return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-pinball-bup-v1");
++      return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-pinball-bup-v1-reset-phase-v1");
+    if (kegarefusion_32x_legacy_roadrash_active())
+-      return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-roadrash-loader-v1");
++      return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-roadrash-loader-v1-reset-phase-v1");
+    if (sms_cart_m2_collection_active())
+-      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-gg-m2-collection-v1");
++      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-gg-m2-collection-v1-reset-phase-v1");
+    if (sms_cart_korean_alias_active())
+-      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-korean-alias-v1-sms-pause-v1");
++      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-korean-alias-v1-sms-pause-v1-reset-phase-v1");
+    if (sms_cart_korean_window_active())
+-      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-korean-window-v1-sms-pause-v1");
++      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-korean-window-v1-sms-pause-v1-reset-phase-v1");
+    if (sms_cart_irata_flash())
+-      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-irata-v1-sms-pause-v1");
++      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-irata-v1-sms-pause-v1-reset-phase-v1");
+    /* Pause/NMI snapshots now round-trip on SMS/SG/PBC. Native GG has no
+     * Pause NMI. The VDP suffix applies only to SMS/GG, leaving SG and MD/CD IDs. */
+    if (((system_hw & SYSTEM_PBC) != SYSTEM_MD) && system_hw != SYSTEM_GG)
+       return sms_cart_codies_active() ?
+-         SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-codemasters-v1-sms-pause-v1") :
+-         SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-pause-v1");
++         SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-codemasters-v1-sms-pause-v1-reset-phase-v1") :
++         SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-pause-v1-reset-phase-v1");
+    if (((system_hw & SYSTEM_PBC) != SYSTEM_MD) && sms_cart_codies_active())
+-      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-codemasters-v1");
++      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-codemasters-v1-reset-phase-v1");
+    if (md_cart_large_ssf_active() || (md_cart_32x_ssf && strstr(rominfo.consoletype, "SEGA SSF")))
+-      return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-ssf-v1");
+-   if (md_cart_sonic6_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sonic6-v1");
+-   if (md_cart_sdk99_compat_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sdk99-hardware-v1");
+-   if (md_cart_poker_compat_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-poker-hardware-v1");
+-   if (md_cart_barver_compat_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-barver-hardware-v1");
+-   if (((system_hw & SYSTEM_PBC) == SYSTEM_MD) && (cart.special & HW_YX5200)) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-kaiserwave-v1");
+-   if (md_cart_umkt_tracks_active == MD_CART_UMKT_PACKED_ONLY) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-umkt-packed-v1");
+-   if (md_cart_umkt_tracks_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-umkt-tracks-v4");
+-   return md_cart_aq93c_active ? MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-aq93c-v1") :
+-          MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1");
++      return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-ssf-v1-reset-phase-v1");
++   if (md_cart_sonic6_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sonic6-v1-reset-phase-v1");
++   if (md_cart_sdk99_compat_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sdk99-hardware-v1-reset-phase-v1");
++   if (md_cart_poker_compat_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-poker-hardware-v1-reset-phase-v1");
++   if (md_cart_barver_compat_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-barver-hardware-v1-reset-phase-v1");
++   if (((system_hw & SYSTEM_PBC) == SYSTEM_MD) && (cart.special & HW_YX5200)) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-kaiserwave-v1-reset-phase-v1");
++   if (md_cart_umkt_tracks_active == MD_CART_UMKT_PACKED_ONLY) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-umkt-packed-v1-reset-phase-v1");
++   if (md_cart_umkt_tracks_active) return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-umkt-tracks-v4-reset-phase-v1");
++   return md_cart_aq93c_active ? MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-aq93c-v1-reset-phase-v1") :
++          MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-reset-phase-v1");
+ #else
+    return NULL;
+ #endif

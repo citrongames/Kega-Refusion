@@ -68,4 +68,4 @@
 - Follow [the agreed TAS input editor plan](docs/tas-editor-plan.md) when editor work is authorized; update the phase checklist and verification evidence as work progresses.
 - Reuse the existing movie input, emulation-thread ownership, state restoration and rewind infrastructure. Bound caches and undo history; do not retain per-frame screenshots or duplicate full histories.
 - Preserve future input after edits, invalidate affected state caches, and protect normal battery saves and external side effects during replay.
-- The plan is preserved for future work; implementation has not been authorized by saving it. Do not start implementation until requested.
+- Implementation was authorized on 2026-12-03. Continue in the documented phase order; do not advertise unfinished editor UI or seeking. The native soft-reset replay defect was fixed and checked in Phase 1; retain its serialized reset-phase state when extending replay or state formats.

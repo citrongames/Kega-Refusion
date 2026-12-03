@@ -1,5 +1,6 @@
 #include "core/LibretroHost.h"
 #include "core/MovieSession.h"
+#include "core/TasInputEditor.h"
 #include "core/RewindBuffer.h"
 #include <QCoreApplication>
 #include <QCryptographicHash>
@@ -137,6 +138,63 @@ QByteArray step(MovieSession& movie, LibretroHost& host, Memory memory,
     require(movie.beforeFrame(live,error), qPrintable(error));
     host.runFrame(true,false); movie.afterFrame();
     return observation(host,memory);
+}
+// Compare edited KRM playback with an independently assembled frame vector.
+// This also exercises restored SRAM, soft reset, audio and actual PAL/NTSC clocks.
+void tasEditorPlayback(const QString& core,bool pal) {
+    QTemporaryDir temp;require(temp.isValid(),"TAS fixture directory");
+    const auto romPath=temp.filePath("tas.md");
+    auto rom=makeInputRom();rom.replace(0x1f0,16,QByteArray(16,' '));rom[0x1f0]=pal?'E':'U';writeFile(romPath,rom);
+    QString error;LibretroHost host(core,temp.filePath("data"));
+    require(host.load(romPath,error),qPrintable(error));
+    QLibrary library(core);
+    const auto memory=reinterpret_cast<Memory>(library.resolve("retro_get_memory_data"));
+    require(memory,"TAS memory API");
+    MovieSession movie(host,temp.path());
+    require(movie.startRecording(temp.filePath("source.krm"),error,false),qPrintable(error));
+    std::vector<MovieInput> model;
+    for(int f=0;f<120;++f){auto in=inputFor(f);if(f==80)in.commands=MovieTape::SoftReset;
+        model.push_back(in);require(movie.beforeFrame(in,error),qPrintable(error));host.runFrame(true,true);movie.afterFrame();}
+    MovieTape source;require(movie.detachRecording(source,error),qPrintable(error));
+    require(pal?host.fps()<51:host.fps()>59,"TAS region fixture");
+    TasInputEditor editor;require(editor.importTape(source,error),qPrintable(error));
+    require(editor.setButtons(40,12,0,1u<<RETRO_DEVICE_ID_JOYPAD_RIGHT,true,error),qPrintable(error));
+    for(size_t f=40;f<52;++f)model[f].buttons[0]|=1u<<RETRO_DEVICE_ID_JOYPAD_RIGHT;
+    require(editor.splice(60,0,{{inputFor(1),7}},error),qPrintable(error));
+    model.insert(model.begin()+60,7,inputFor(1));
+    require(editor.undo() && editor.redo(),"TAS redo insertion");
+    MovieTape edited,reference;require(editor.exportTape(edited,error),qPrintable(error));
+    require(reference.create(source.metadata(),source.initialState(),error),qPrintable(error));
+    for(const auto& in:model)require(reference.append(in,error),qPrintable(error));
+    auto replay=[&](MovieTape tape) {
+        std::vector<QByteArray> observed;
+        require(movie.playPrepared(temp.filePath("play.krm"),std::move(tape),false,error),qPrintable(error));
+        for(size_t f=0;f<model.size();++f) {
+            require(movie.beforeFrame({},error),qPrintable(error));host.runFrame(true,true);movie.afterFrame();
+            const auto& audio=host.audio();
+            observed.push_back(observation(host,memory)+QCryptographicHash::hash(audio,QCryptographicHash::Sha256));
+        }
+        require(movie.finish(false,error),qPrintable(error));return observed;
+    };
+    const auto expected=replay(std::move(reference));
+    const auto editedPath=temp.filePath("edited.krm");require(edited.save(editedPath,error),qPrintable(error));
+    MovieTape loaded;require(loaded.load(editedPath,error),qPrintable(error));
+    const auto actual=replay(std::move(loaded));
+    for(size_t f=0;f<actual.size();++f)if(actual[f]!=expected[f]){
+        std::fprintf(stderr,"TAS edited mismatch PAL=%d frame=%zu picture/RAM=%d audio=%d\n",pal,f,
+            actual[f].left(32)==expected[f].left(32),actual[f].mid(32)==expected[f].mid(32));break;}
+    require(actual==expected,"TAS edited playback diverged from reference");
+    require(editor.undo() && editor.undo(),"TAS restore original");
+    require(editor.exportTape(edited,error),qPrintable(error));
+    model.resize(120);
+    require(edited.metadata()==source.metadata() && edited.initialState()==source.initialState(),"TAS undo changed initial data");
+    for(quint64 f=0;f<source.size();++f){MovieInput a,b;require(source.inputAt(f,a)&&edited.inputAt(f,b)&&a==b,"TAS undo changed input");}
+    const auto restored=replay(std::move(edited)),original=replay(std::move(source));
+    for(size_t f=0;f<restored.size();++f)if(restored[f]!=original[f]){
+        std::fprintf(stderr,"TAS mismatch region=%d frame=%zu picture/RAM=%d audio=%d\n",pal,f,
+            restored[f].left(32)==original[f].left(32),restored[f].mid(32)==original[f].mid(32));break;}
+    require(restored==original,"TAS undo changed original playback");
+    std::printf("TAS edited KRM + undo playback: %s passed\n",pal?"PAL":"NTSC");
 }
 void temporaryMovieStates(const QString& core) {
     QTemporaryDir temp;
@@ -865,6 +923,8 @@ int main(int argc, char** argv) {
             std::puts("Movie core compatibility: legacy, compatible rebuild, and advisory mismatch passed");
         } else {
             integration(QString::fromLocal8Bit(argv[1]));
+            tasEditorPlayback(QString::fromLocal8Bit(argv[1]),false);
+            tasEditorPlayback(QString::fromLocal8Bit(argv[1]),true);
             multitapRecording(QString::fromLocal8Bit(argv[1]));
             temporaryMovieStates(QString::fromLocal8Bit(argv[1]));
             movieScriptStateFiles(QString::fromLocal8Bit(argv[1]));
