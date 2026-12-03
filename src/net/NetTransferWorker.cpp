@@ -76,18 +76,34 @@ bool decodeChunk(const QByteArray& bytes, const QByteArray& id,
 
 NetTransferWorker::NetTransferWorker(QObject* parent) : QObject(parent) {}
 
+NetTransferWorker::Preparation NetTransferWorker::beginPreparation() {
+    std::lock_guard<std::mutex> lock(preparationMutex_);
+    if (preparation_) preparation_->store(true);
+    preparation_ = std::make_shared<std::atomic_bool>(false);
+    return preparation_;
+}
+
+void NetTransferWorker::requestCancel() {
+    std::lock_guard<std::mutex> lock(preparationMutex_);
+    if (preparation_) preparation_->store(true);
+}
+
 void NetTransferWorker::setSharingEnabled(bool enabled) {
     sharingEnabled_ = enabled;
 }
 
 void NetTransferWorker::prepare(const QString& path, int archiveIndex,
-                                const QByteArray& effectiveRom, quint64 sourceRevision) {
+                                const QByteArray& effectiveRom, quint64 sourceRevision,
+                                const Preparation& cancellation) {
     sender_.reset();
-    cancelled_.store(false);
     const auto finish = [this, &path, archiveIndex, sourceRevision](const QByteArray& bytes, const QString& error) {
         emit prepared(bytes, error);
         emit preparedSource(sourceRevision, path, archiveIndex, bytes, error);
     };
+    if (!cancellation || cancellation->load()) {
+        finish({}, QStringLiteral("Media preparation cancelled"));
+        return;
+    }
     std::optional<RomArchive::Entry> selected;
     QString error;
     if (RomArchive::isArchive(path)) {
@@ -104,8 +120,8 @@ void NetTransferWorker::prepare(const QString& path, int archiveIndex,
             return;
         }
     }
-    auto source = NetFileTransfer::prepare(path, selected, &error, &cancelled_, effectiveRom);
-    if (!source || cancelled_.load()) {
+    auto source = NetFileTransfer::prepare(path, selected, &error, cancellation.get(), effectiveRom);
+    if (!source || cancellation->load()) {
         finish({}, error.isEmpty() ? QStringLiteral("Media preparation cancelled") : error);
         return;
     }
@@ -164,7 +180,8 @@ void NetTransferWorker::requestChunk(quint64 peerId, const QByteArray& bytes) {
 }
 
 void NetTransferWorker::cancel() {
-    requestCancel();
+    // requestCancel() is called synchronously by the controller. Repeating it
+    // here could cancel a newer preparation queued after this receiver cleanup.
     receiver_.cancel();
 }
 

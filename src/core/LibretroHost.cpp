@@ -3,7 +3,7 @@
 #include "LibretroHost.h"
 #include "LibretroHostApi.h"
 #include "DataFolders.h"
-#include <zlib.h>
+#include "StateCompression.h"
 #include <QSysInfo>
 #include <rc_hash.h>
 #include <rc_consoles.h>
@@ -1849,12 +1849,7 @@ QByteArray LibretroHost::unpackNetworkState(const QByteArray& packed) {
     if(packed.size()<5 || packed.size()>128*1024*1024)return {};
     const auto length=qFromBigEndian<quint32>(packed.constData());
     if(length<128||length>128*1024*1024)return {};
-    QByteArray result(qsizetype(length),Qt::Uninitialized);uLongf actual=length;
-    // qUncompress treats the prefix as a size hint and may grow beyond it.
-    // A fixed zlib destination enforces the network allocation limit.
-    if(::uncompress(reinterpret_cast<Bytef*>(result.data()),&actual,
-        reinterpret_cast<const Bytef*>(packed.constData()+4),uLong(packed.size()-4))!=Z_OK||actual!=length)return {};
-    return result;
+    return StateCompression::unpack(packed, 128*1024*1024);
 }
 QByteArray LibretroHost::serialize() const { return serializeCore(false); }
 QByteArray LibretroHost::serializeCore(bool includeClock, qsizetype prefix, qsizetype suffix) const {

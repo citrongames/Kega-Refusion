@@ -1,4 +1,5 @@
 #include "StatePatch.h"
+#include "StateCompression.h"
 #include <QtEndian>
 #include <cstring>
 
@@ -66,7 +67,7 @@ QByteArray StatePatch::decode(const StatePatch& patch, QByteArray newer) {
     if (patch.bytes.size() < prefix+4 || (patch.delta && patch.bytes[0] != '\1')) return {};
     const auto rawSize = qFromBigEndian<quint32>(patch.bytes.constData()+prefix);
     if (!rawSize || rawSize > patch.restoredSize || (!patch.delta && rawSize != patch.restoredSize)) return {};
-    const auto raw = qUncompress(reinterpret_cast<const uchar*>(patch.bytes.constData()+prefix), patch.bytes.size()-prefix);
+    const auto raw = StateCompression::unpack(QByteArrayView(patch.bytes.constData()+prefix, patch.bytes.size()-prefix), patch.restoredSize);
     if (raw.size() != rawSize) return {};
     if (!patch.delta) return raw;
     qsizetype cursor = 0, position = 0;

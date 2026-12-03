@@ -92,3 +92,66 @@ OSD outside the blinking dot. Their functional assertions remain in place.
 - No new periodic disk activity, background polling, or ordinary-game per-frame
   work was introduced. Core sources and native state formats are unchanged.
 - Windows testbuild is deployed at the usual location; no release was published.
+
+## Second audit — compressed saves and network file work
+
+### Untrusted compressed data could exceed its advertised memory bound (fixed)
+
+Movie checkpoint thumbnails and `StatePatch` checked the decoded size only after
+`qUncompress` returned. Qt treats the four-byte prefix as an allocation hint: a
+valid zlib stream advertising four bytes expanded to 32 MiB before the caller
+could reject it. A malformed externally supplied movie checkpoint can reach the
+thumbnail path even with its outer checksum valid. The internal rewind decoder
+had the same missing hard bound, although its data normally comes from us.
+
+Both now use a shared fixed-destination decoder. The already-bounded network-state
+reader uses the same helper, preserving its existing 128 MiB policy. The
+qCompress-compatible file representation, valid snapshots and native core state
+layout are unchanged. Truncated, too-large and too-short streams are rejected.
+
+Reproduction: the old decoding probe returned 33,554,432 bytes for a four-byte
+prefix (42,732 KiB peak process RSS); the fixed probe rejected it (10,576 KiB RSS).
+These figures include the process/runtime, not just the output buffer. This is a
+malformed-input allocation issue, not an ordinary-game memory leak.
+
+### Cancellation before a queued media preparation started was lost (fixed)
+
+`NetTransferWorker::prepare` unconditionally cleared its cancellation flag. When
+leaving a session or changing games before the worker started a queued job, that
+job could still read/hash the old media. Its result was normally discarded by the
+controller's source revision, but the I/O was wasted and shutdown could wait for it.
+
+Preparation now gets an individual cancellation token before being queued.
+Replacement jobs cancel their predecessors without clearing old cancellation.
+Queued receiver cleanup no longer cancels a newer source preparation. The token
+is small and released with the operation; no per-frame allocation or polling was
+added, and file work stays on its existing worker thread.
+
+The queued-before-start regression failed on the previous implementation and now
+passes. It also checks superseded jobs, subsequent successful preparation,
+receiver cleanup ordered before a new job, and cancellation of the current token.
+
+### Scope and validation of this pass
+
+- Source review: IPS/BPS loading and patch selection, CUE/media parsing, virtual
+  filesystem access, directory settings, cheat imports, compressed snapshot
+  readers, network file preparation/cancellation and controller callbacks.
+- The suspected initial UTF-8 BOM problem in CUE parsing was disproved: Qt removes
+  the BOM when decoding. No speculative CUE change was made.
+- Four targeted tests passed: `rewind_tests`, `movie_integration`,
+  `netplay_rewind`, `sms_rewind_hardware` (32.54 seconds combined).
+  Real-core fixtures cover MD NTSC/PAL/interlace and SMS restoration. The new
+  malformed movie-thumbnail case verifies that rejection leaves both the core
+  state and recording timeline unchanged.
+- `net_file_tests` passed, including generated multi-file disc, archive, additional
+  audio and ownership/cleanup fixtures, plus the new cancellation cases.
+- `netplay_session_tests` passed with two independent processes and generated ROMs:
+  spectator/roles, pause/reset, save/load, rewind, game change and explicit download.
+- Linux and Windows Release application builds passed. Windows UI interaction was
+  not automated. The Windows testbuild was updated; no release was requested.
+- A focused decode benchmark used the same 1 MiB sparse/full checkpoints and 2,000
+  restores per sample, three samples each. Median before/after: sparse 180/179 ms,
+  full 791/794 ms. The difference is within observed run-to-run variation; this is
+  a codec measurement, not an emulator-wide speed comparison.
+- No new periodic disk activity, emulation timing changes or state-format changes.
+  This remains a focused audit, not an exhaustive review of the entire emulator.

@@ -1,4 +1,5 @@
 #include "net/NetFileTransfer.h"
+#include "net/NetTransferWorker.h"
 #include <QCoreApplication>
 #include <QDataStream>
 #include <QDir>
@@ -99,6 +100,32 @@ int main(int argc, char** argv) {
 
     const QByteArray rom(150000, 'R');
     put(directory.filePath("media/game.md"), rom);
+    {
+        NetTransferWorker worker;
+        bool succeeded=false,finished=false;
+        QObject::connect(&worker,&NetTransferWorker::prepared,&application,
+            [&](const QByteArray& bytes,const QString&){finished=true;succeeded=!bytes.isEmpty();});
+        const auto path=directory.filePath("media/game.md");
+        const auto cancelled=worker.beginPreparation();
+        QMetaObject::invokeMethod(&worker,[&,cancelled]{worker.prepare(path,-1,{},1,cancelled);},Qt::QueuedConnection);
+        worker.requestCancel();
+        QCoreApplication::processEvents();
+        check(finished && !succeeded,"queued preparation ignored cancellation before starting");
+        const auto stale=worker.beginPreparation();
+        const auto current=worker.beginPreparation();
+        check(stale->load() && !current->load(),"replacement preparation did not cancel its predecessor");
+        finished=succeeded=false;
+        worker.prepare(path,-1,{},2,stale);
+        check(finished && !succeeded && !current->load(),"stale job reset cancellation or affected new job");
+        // Receiver cleanup can already be queued when the user selects a new ROM.
+        worker.cancel();
+        finished=succeeded=false;
+        worker.prepare(path,-1,{},3,current);
+        check(finished && succeeded,"receiver cleanup cancelled a newer source preparation");
+        worker.requestCancel();
+        check(current->load(),"running preparation cancellation was lost");
+    }
+
     put(directory.filePath("media/local.MMI"),QByteArray(512,char(0x55)));
     check(!NetFileTransfer::prepare(directory.filePath("media/local.MMI"),{},&error) && error.contains("local-only"),
           "MMI must be rejected before network hashing/transfer");

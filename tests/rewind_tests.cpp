@@ -1,4 +1,7 @@
 #include "core/RewindBuffer.h"
+#include "core/StateCompression.h"
+#include "core/StatePatch.h"
+#include <QtEndian>
 #include <QCoreApplication>
 #include <QRandomGenerator>
 #include <algorithm>
@@ -102,6 +105,24 @@ void checkAuxiliary(const std::vector<Shot>& shots, const QImage& tiny) {
 
 int main(int argc,char** argv) {
  QCoreApplication app(argc,argv);
+ {
+  const QByteArray plain(4096, 'z');
+  const auto compressed=qCompress(plain,1);
+  require(StateCompression::unpack(compressed,plain.size())==plain,"bounded compressed snapshot round trip");
+  require(StateCompression::unpack(compressed,plain.size()-1).isEmpty(),"snapshot exceeds caller limit");
+  auto oversized=compressed;
+  qToBigEndian<quint32>(4,oversized.data());
+  require(StateCompression::unpack(oversized,4).isEmpty(),"compressed stream exceeds advertised size");
+  StatePatch bad; bad.bytes=oversized; bad.restoredSize=4;
+  require(StatePatch::decode(bad).isEmpty(),"full checkpoint accepted excessive output");
+  bad.delta=true; bad.bytes.prepend('\1');
+  require(StatePatch::decode(bad,QByteArray(4,'a')).isEmpty(),"delta checkpoint accepted excessive output");
+  auto shortOutput=compressed;
+  qToBigEndian<quint32>(8192,shortOutput.data());
+  require(StateCompression::unpack(shortOutput,8192).isEmpty(),"compressed snapshot shorter than declared");
+  require(StateCompression::unpack(compressed.first(compressed.size()-1),plain.size()).isEmpty(),
+          "truncated compressed snapshot accepted");
+ }
  QRandomGenerator random(314159U);
  std::vector<Shot> shots;
  RewindBuffer buffer; buffer.configure(true);

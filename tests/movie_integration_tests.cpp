@@ -647,6 +647,24 @@ void movieScriptStateFiles(const QString& core) {
             movie.position()==7 && movie.length()==7 && host.serialize()==before &&
             validations==1 && restores==0, "invalid movie script attachment changed the recording or core");
 
+    // A valid envelope/checksum must not let compressed pixels exceed their
+    // declared dimensions, or mutate the live core/timeline on rejection.
+    auto pixels=legacy.mid(40);
+    const auto pixelOffset=36+qFromBigEndian<quint32>(pixels.constData())+
+        qFromBigEndian<quint32>(pixels.constData()+4);
+    const auto imageBytes=qFromBigEndian<quint32>(pixels.constData()+12)*
+        qFromBigEndian<quint32>(pixels.constData()+16)*4;
+    require(imageBytes>0,"movie checkpoint has no thumbnail for malformed-stream check");
+    auto packed=qCompress(QByteArray(qsizetype(imageBytes)+1,'x'),1);
+    qToBigEndian<quint32>(imageBytes,packed.data());
+    pixels.truncate(pixelOffset); pixels.append(packed);
+    qToBigEndian<quint32>(quint32(packed.size()),pixels.data()+8);
+    writeFile(corruptPath,QByteArrayLiteral("KRMSLOT1")+
+        QCryptographicHash::hash(pixels,QCryptographicHash::Sha256)+pixels);
+    require(!movie.loadFile(corruptPath,savedFrame,aspect,missing,error) && !missing &&
+            movie.position()==7 && movie.length()==7 && host.serialize()==before &&
+            restores==0 && validations==1,"bad movie thumbnail changed the recording or core");
+
     require(movie.loadFile(named,savedFrame,aspect,missing,error) && !savedFrame.isNull() && aspect>0,
             qPrintable(error));
     require(movie.position()==4 && movie.length()==4 && restoredPosition==4 &&

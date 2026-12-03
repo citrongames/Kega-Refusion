@@ -64,6 +64,7 @@ add_library(core_host STATIC src/script/ScriptRuntime.cpp src/script/ScriptRunti
     src/core/SegaLdBios.cpp src/core/SegaLdBios.h
     src/core/RewindBuffer.cpp src/core/RewindBuffer.h
     src/core/StatePatch.cpp src/core/StatePatch.h
+    src/core/StateCompression.cpp src/core/StateCompression.h
     src/core/TasPlayback.cpp src/core/TasPlayback.h
     src/core/TasController.cpp src/core/TasController.h src/core/TasTypes.h
     src/core/MovieTape.cpp src/core/MovieTape.h
@@ -325,7 +326,8 @@ if(BUILD_TESTING)
         target_compile_options(ggpo_packet_tests PRIVATE -UNDEBUG)
     endif()
     add_test(NAME ggpo_packet_tests COMMAND ggpo_packet_tests)
-    add_executable(net_file_tests tests/net_file_tests.cpp src/net/NetFileTransfer.cpp)
+    add_executable(net_file_tests tests/net_file_tests.cpp src/net/NetFileTransfer.cpp
+        src/net/NetTransferWorker.cpp src/net/NetTransferWorker.h)
     target_link_libraries(net_file_tests PRIVATE core_host Qt6::Core localization)
     add_test(NAME net_file_tests COMMAND net_file_tests)
     add_executable(localization_tests tests/localization_tests.cpp)

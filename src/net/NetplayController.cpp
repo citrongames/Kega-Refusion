@@ -543,8 +543,9 @@ void NetplayController::prepareSource(const QString& path, int archiveIndex,
         for(auto it=participants_.begin();it!=participants_.end();++it)if(it.key())it->insert("matched",false);
         updateRoster();announceContent();
     }
-    QMetaObject::invokeMethod(files_, [this, path, archiveIndex, effectiveRom, revision] {
-        files_->prepare(path, archiveIndex, effectiveRom, revision);
+    const auto cancellation = files_->beginPreparation();
+    QMetaObject::invokeMethod(files_, [this, path, archiveIndex, effectiveRom, revision, cancellation] {
+        files_->prepare(path, archiveIndex, effectiveRom, revision, cancellation);
     });
     status_=t("Проверка файлов игры…");refreshLobby();
 }

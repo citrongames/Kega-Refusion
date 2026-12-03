@@ -1,3 +1,4 @@
+#include "StateCompression.h"
 #include "i18n/Localization.h"
 #include "MovieSession.h"
 #include "TasInputEditor.h"
@@ -342,7 +343,7 @@ bool MovieSession::loadFile(const QString& path, QImage& frame, double& aspect, 
     if (pixelSize) {
         const auto packed = payload.mid(header + stateSize + prefixSize, pixelSize);
         if (packed.size() < 4 || qFromBigEndian<quint32>(packed.constData()) != quint64(w)*h*4) return bad();
-        const auto raw = qUncompress(packed);
+        const auto raw = StateCompression::unpack(packed, qsizetype(w)*h*4);
         if (quint64(raw.size()) != quint64(w)*h*4) return bad();
         savedFrame = QImage(w,h,QImage::Format_RGB32);
         if (savedFrame.isNull()) return bad();
