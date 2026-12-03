@@ -1,0 +1,22 @@
+--- a/core/sound/minimp3/minimp3_ex.h
++++ b/core/sound/minimp3/minimp3_ex.h
+@@ -670,14 +670,14 @@
+     if (dec->index.num_frames + 1 > dec->index.capacity)
+     {
+         mp3dec_frame_t *alloc_buf;
+-        if (!dec->index.capacity)
+-            dec->index.capacity = 4096;
+-        else
+-            dec->index.capacity *= 2;
+-        alloc_buf = (mp3dec_frame_t *)realloc((void*)dec->index.frames, sizeof(mp3dec_frame_t)*dec->index.capacity);
++        size_t capacity = dec->index.capacity ? dec->index.capacity * 2 : 4096;
++        if (capacity < dec->index.capacity || capacity > SIZE_MAX / sizeof(mp3dec_frame_t))
++            return MP3D_E_MEMORY;
++        alloc_buf = (mp3dec_frame_t *)realloc((void*)dec->index.frames, sizeof(mp3dec_frame_t)*capacity);
+         if (!alloc_buf)
+             return MP3D_E_MEMORY;
+         dec->index.frames = alloc_buf;
++        dec->index.capacity = capacity;
+     }
+     idx_frame = &dec->index.frames[dec->index.num_frames++];
+     idx_frame->offset = offset;

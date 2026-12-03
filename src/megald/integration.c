@@ -372,6 +372,7 @@ unsigned kr_megald_restore(const uint8_t *in)
 {
   size_t size = offsetof(kr_ld_player,event) - offsetof(kr_ld_player,video);
   unsigned saved_side = in[offsetof(kr_ld_video_state, drawIndex)] >> 1;
+  if (!kr_ld_player_valid_state(in)) return 0;
   /* The surrounding CDD state was already restored. Only switch its media. */
   if (saved_side != side_index && !mount_side(saved_side, NULL)) return 0;
   memcpy(&player.video,in,size);

@@ -1,0 +1,11 @@
+--- a/libretro/deps/libchdr/src/libchdr_flac.c
++++ b/libretro/deps/libchdr/src/libchdr_flac.c
+@@ -147,7 +147,7 @@
+ 	/* loop until we get everything we want */
+ 	while (decoder->uncompressed_offset < decoder->uncompressed_length) {
+ 		uint32_t frames = (num_samples < buf_samples ? num_samples : buf_samples);
+-		if (!drflac_read_pcm_frames_s16(decoder->decoder, frames, buffer))
++		if (drflac_read_pcm_frames_s16(decoder->decoder, frames, buffer) != frames)
+ 			return 0;
+ 		flac_decoder_write_callback(decoder, buffer, frames*sizeof(*buffer)*channels(decoder));
+ 		num_samples -= frames;

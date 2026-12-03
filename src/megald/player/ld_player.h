@@ -58,6 +58,9 @@ typedef struct kr_ld_video_view {
   uint8_t analog_enabled, blanked, field_selection, even_field, interlaced;
 } kr_ld_video_view;
 
+/* Validate the native snapshot block from video up to (excluding) event.
+ * Size is checked by the containing native state reader. */
+int kr_ld_player_valid_state(const uint8_t *state);
 void kr_ld_player_init(kr_ld_player *p);
 void kr_ld_player_reset(kr_ld_player *p, int gate_array_reset);
 void kr_ld_player_set_hooks(kr_ld_player *p, kr_ld_event_fn event, void *opaque);

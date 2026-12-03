@@ -51,5 +51,17 @@ int main(void) {
   wr(&p,0,128);assert((rd(&p,9)&0x17)==0x17);
   wr(&p,0,129);assert((rd(&p,9)&0x17)==0);
   kr_ld_player_end_of_disc(&p);kr_ld_player_set_disc(&p,&d);assert((rd(&p,9)&0x17)==0);
-  puts("PD6103A register/seek/timeline/hold/step/mix tests passed");return 0;
+  /* Every legal playback command produces a restorable native state. */
+  for(int mode=0;mode<4;++mode) for(int speed=0;speed<16;++speed) {
+    wr(&p,3,(mode<<4)|speed);
+    assert(kr_ld_player_valid_state((const uint8_t*)&p.video));
+  }
+  /* Reject damaged snapshots before they can reach the frame-skip division. */
+  p.currentPlaybackMode=1;p.currentPlaybackSpeed=8;p.currentPlaybackDirection=0;
+  assert(!kr_ld_player_valid_state((const uint8_t*)&p.video));
+  p.currentPlaybackSpeed=0;p.currentPlaybackMode=4;
+  assert(!kr_ld_player_valid_state((const uint8_t*)&p.video));
+  p.currentPlaybackMode=0;p.currentPlaybackDirection=2;
+  assert(!kr_ld_player_valid_state((const uint8_t*)&p.video));
+  puts("PD6103A register/seek/timeline/hold/step/mix and state validation tests passed");return 0;
 }

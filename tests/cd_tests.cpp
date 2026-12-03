@@ -386,6 +386,7 @@ void exerciseUserDisc(const QString& corePath, const QString& biosSource, const 
     LibretroHost host(corePath,temp.path());
     if (!host.load(path,error)) throw std::runtime_error(error.toStdString());
     require(host.isCd(), "user image was not recognized as Sega CD");
+    std::printf("User CD refresh: %.6f Hz\n", host.fps());
     int audibleFrames = 0;
     QCryptographicHash pcmHash(QCryptographicHash::Sha256);
     for (int i = 0; i < 3600; ++i) {

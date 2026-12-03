@@ -1,0 +1,23 @@
+--- a/core/sound/tremor/floor0.c
++++ b/core/sound/tremor/floor0.c
+@@ -197,10 +197,16 @@
+ 
+ #else
+ 
+-    qi*=labs(ilsp[0]-wi);
+-    pi*=labs(ilsp[1]-wi);
+-
+-    for(j=3;j<m;j+=2){
++    /* A first-order floor has only the odd trailing coefficient. Keep the
++       paired fast path unchanged for all higher orders. */
++    j=1;
++    if(m>=2){
++      qi*=labs(ilsp[0]-wi);
++      pi*=labs(ilsp[1]-wi);
++      j=3;
++    }
++
++    for(;j<m;j+=2){
+       if(!(shift=MLOOP_1[(pi|qi)>>25]))
+ 	if(!(shift=MLOOP_2[(pi|qi)>>19]))
+ 	  shift=MLOOP_3[(pi|qi)>>16];

@@ -1087,6 +1087,15 @@ static void ld_updateCurrentVideoFrameNumber(kr_ld_player *p, int32_t aba) {
 }
 
 
+int kr_ld_player_valid_state(const uint8_t *state) {
+  /* Register writes constrain these fields. An out-of-range speed would leave
+   * frameSkipCounter zero and cause division by zero after state restoration. */
+  const size_t base = offsetof(kr_ld_player, video);
+  return state[offsetof(kr_ld_player, currentPlaybackMode) - base] <= 3 &&
+         state[offsetof(kr_ld_player, currentPlaybackSpeed) - base] <= 7 &&
+         state[offsetof(kr_ld_player, currentPlaybackDirection) - base] <= 1;
+}
+
 void kr_ld_player_init(kr_ld_player *p) { memset(p,0,sizeof(*p));kr_ld_player_reset(p,0); }
 void kr_ld_player_set_hooks(kr_ld_player *p,kr_ld_event_fn event,void *opaque) { p->event=event;p->opaque=opaque; }
 void kr_ld_player_reset(kr_ld_player *p,int gate_array_reset) {
