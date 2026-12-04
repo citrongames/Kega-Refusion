@@ -1353,3 +1353,38 @@ compact evidence remain under ignored `build/release-0.40.0/`.
   manifest-verification.json,public-verification.json}. Retained the final ZIP
   and compact packaging recipes; removed the disposable conversion tree and
   abandoned PNG-compression output.
+
+
+## 2026-12-04 — 0.51.0: TAS editor, rewind audio and controller fixes
+
+- Published stable v0.51.0 from e9c91cbdab4df86c3c1ffd04889cb271efd4e7c4.
+  Windows and Debian 12 Linux are Release builds from the same commit.
+  The packaged Windows executable reports the embedded 0.51.0 version; no
+  Windows application was launched. The isolated Linux launcher reports 0.51.0.
+  Linux retains the glibc 2.36 ceiling and Qt 6.4.2 baseline.
+- All 72 registered native tests passed (67.13 seconds), including TAS UI/input/
+  seeking, input recordings, netplay rewind, audio, localization and updater
+  checks. The Debian 12 update_installer_tests also passed.
+- Both archives include 424 Pico zone files, 10 English/Russian guides (including
+  TAS) and 11 Lua example/asset files, checked against the checkout. All package
+  members and manifest hashes were verified: 525 Windows and 628 Linux entries.
+  ROMs, BIOS files, settings, saves and page images are not bundled. The separate
+  0.50.0 Pico JPEG page archive remains compatible and is linked in the notes.
+- Compiled the actual v0.50.0 archive/apply engine and exercised isolated
+  0.50.0 -> 0.51.0 installs for both platform layouts. All 15 personal-data
+  sentinels per platform survived byte-for-byte; an edited bundled Pico zone
+  also survived reinstallation. The Linux launcher reported 0.50.0 before and
+  0.51.0 after replacement. This validates installation logic and archive
+  compatibility, not a manual Windows GUI update run.
+- The corresponding-source archive verifies 2,629 checksums, 1,338 project files,
+  830 prepared-core files and 106 applied patches. Both platform core sources
+  match the reconstructed snapshot; packaged binaries match their build outputs.
+- All five GitHub assets and their SHA-256 digests verified. The public latest
+  redirect selects v0.51.0. Public update.json matches the authored English notes
+  and both binary asset sizes/digests; full public Windows and Linux downloads
+  match the local archives. Tag and source commit verified.
+- Evidence: build/release-0.51.0/{ctest.log,archive-content.json,
+  windows-version-verification.json,source-verification.json,
+  updater-check/offline-*.json,public-verification.json}. Final archives and
+  compact build/verification recipes retained; disposable Windows packaging
+  tree removed. User installations and their data were not modified.
