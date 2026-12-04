@@ -1,4 +1,6 @@
 #include "core/EmulationSession.h"
+#include "PicoFixture.h"
+#include "ui/PicoWindows.h"
 #include "i18n/Localization.h"
 #include "ui/DebugDialogs.h"
 #include "ui/DebugWatchDialog.h"
@@ -271,6 +273,93 @@ void press(QWidget& target, int key, Qt::KeyboardModifiers modifiers = Qt::NoMod
            bool repeat = false) {
     QKeyEvent event(QEvent::KeyPress, key, modifiers, QString(), repeat);
     QApplication::sendEvent(&target, &event);
+}
+
+void testPicoWindowInput(const QString& corePath, const QString& dataPath) {
+    QSettings settings(QDir(dataPath).filePath("settings.ini"), QSettings::IniFormat);
+    settings.setValue("achievements/enabled", false);
+    settings.sync();
+    const QString path = QDir(dataPath).filePath("input-fixture.pco");
+    QFile file(path);
+    const auto rom = picoFixture();
+    require(file.open(QIODevice::WriteOnly) && file.write(rom) == rom.size(), "Pico input fixture write");
+    file.close();
+    EmulationSession session(corePath, dataPath);
+    MainWindow window(session, dataPath, true);
+    window.show();
+    auto* input = window.findChild<InputManager*>();
+    auto* pico = window.findChild<PicoWindows*>();
+    require(input && pico, "Pico input objects missing");
+    unsigned mask = 0;
+    QObject::connect(input, &InputManager::maskChanged, &window,
+        [&](unsigned player, unsigned bits) { if (!player) mask = bits; });
+    window.openRom(path);
+    QElapsedTimer clock; clock.start();
+    while ((!session.hasGame() || !pico->active()) && clock.elapsed() < 5000) {
+        QApplication::processEvents(); QThread::msleep(2);
+    }
+    require(session.hasGame() && pico->active(), "Pico fixture did not load");
+    const auto settle = [] {
+        QElapsedTimer timer; timer.start();
+        while (timer.elapsed() < 60) { QApplication::processEvents(); QThread::msleep(1); }
+    };
+    auto mapping = input->mapping(ConsoleProfile::Pico, 0);
+    mapping.setKeyboardBinding(4, 0, Qt::Key_Up);
+    input->setMapping(ConsoleProfile::Pico, 0, mapping);
+    input->setBackgroundGamepadEnabled(true);
+    pico->showDevices();
+    int checked = 0;
+    for (auto* dialog : window.findChildren<QDialog*>()) {
+        if (!pico->ownsWindow(dialog)) continue;
+        dialog->show(); dialog->activateWindow(); settle();
+        require(QApplication::activeWindow() == dialog, "Pico test window did not activate");
+        int clicks = 0;
+        for (auto* button : dialog->findChildren<QPushButton*>()) {
+            require(button->focusPolicy() == Qt::NoFocus, "Pico button accepts keyboard focus");
+            QObject::connect(button, &QPushButton::clicked, dialog, [&] { ++clicks; });
+        }
+        press(*dialog, Qt::Key_Up);
+        require(mask & (1u << 4), "Pico window blocked gameplay keyboard");
+        QKeyEvent release(QEvent::KeyRelease, Qt::Key_Up, Qt::NoModifier);
+        QApplication::sendEvent(dialog, &release);
+        require(!(mask & (1u << 4)), "Pico window lost keyboard release");
+        for (int key : {Qt::Key_Tab, Qt::Key_Return, Qt::Key_Space}) {
+            press(*dialog, key);
+            QKeyEvent up(QEvent::KeyRelease, key, Qt::NoModifier);
+            QApplication::sendEvent(dialog, &up);
+        }
+        require(!clicks, "Pico gameplay keys activated a widget");
+        for (auto* button : dialog->findChildren<QPushButton*>()) QObject::disconnect(button, nullptr, dialog, nullptr);
+        ++checked;
+    }
+    require(checked == 3, "not all Pico windows tested");
+    pico->setGame(QCryptographicHash::hash(rom, QCryptographicHash::Sha256), 0x80000100u);
+    pico->showDevices();
+    QDialog* devices = nullptr;
+    for (auto* candidate : window.findChildren<QDialog*>())
+        if (pico->ownsWindow(candidate) && candidate->findChild<QCheckBox*>()) devices = candidate;
+    require(devices, "Pico keyboard window missing");
+    devices->activateWindow(); settle();
+    press(*devices, Qt::Key_Up);
+    require(mask & (1u << 4), "Pico pad key before keyboard capture");
+    auto* physical = devices->findChild<QCheckBox*>();
+    physical->setChecked(true);
+    require(!(mask & (1u << 4)), "keyboard capture left a gameplay key held");
+    press(*devices, Qt::Key_Up);
+    require(!(mask & (1u << 4)), "accessory keyboard leaked into pad mapping");
+    press(*devices, Qt::Key_Escape);
+    require(!pico->keyboardInput(), "Escape did not release Pico keyboard capture");
+    press(*devices, Qt::Key_Up);
+    require(mask & (1u << 4), "pad mapping did not resume after keyboard capture");
+    QDialog other(&window);
+    QLineEdit edit(&other); other.show(); other.activateWindow(); edit.setFocus(); settle();
+    press(edit, Qt::Key_Up);
+    require(!(mask & (1u << 4)), "non-Pico window forwarded keyboard gameplay input");
+    QKeyEvent letter(QEvent::KeyPress, Qt::Key_A, Qt::NoModifier, QStringLiteral("a"));
+    QApplication::sendEvent(&edit, &letter);
+    require(edit.text() == "a", "non-Pico window lost normal keyboard editing");
+    other.close();
+    session.closeGame(); settle();
 }
 
 void testControlsSystem(const QString& corePath, const QString& dataPath) {
@@ -664,6 +753,16 @@ void testControlsLayout(MainWindow& window) {
             QKeyEvent release(QEvent::KeyRelease, key, modifiers);
             QApplication::sendEvent(controls, &release);
         };
+        // A manual capture matching Auto must become an explicit physical binding.
+        const int autoRow = rowFor(gameTable, 0);
+        check(autoRow >= 0, QStringLiteral("automatic gameplay row missing"));
+        if (autoRow >= 0) {
+            clickCell(gameTable, autoRow, 2, Qt::LeftButton, true);
+            pad.button(0, true); input->poll();
+            pad.button(0, false); input->poll();
+            check(gameTable->item(autoRow, 2)->text() == InputManager::bindingName({PadBinding::Button, 0, 0}),
+                  QStringLiteral("manual capture matching Auto did not show the chosen button"));
+        }
         const int first = rowFor(gameTable, 0);
         const int second = rowFor(gameTable, 1);
         check(first >= 0 && second >= 0, QStringLiteral("gameplay targets are missing"));
@@ -1074,6 +1173,13 @@ int main(int argc, char** argv) {
             child<QAction>(window, "emulatorSettingsAction")->trigger();
             require(portableDefault && QFileInfo(data.filePath("images/test")).isDir(),
                     "folders page did not apply the portable screenshot path");
+            return 0;
+        }
+
+        if (app.arguments().contains(QStringLiteral("--pico-input"))) {
+            require(argc == 4, "Pico input test requires a core library");
+            testPicoWindowInput(QString::fromLocal8Bit(argv[2]), data.path());
+            std::puts("Pico-only gameplay keyboard and mouse-only tool controls passed");
             return 0;
         }
 

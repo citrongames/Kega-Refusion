@@ -1,6 +1,7 @@
 #include "PicoFixture.h"
 #include "ui/PicoWindows.h"
 #include "pico/Book.h"
+#include "pico/accessory_port.h"
 #include "core/EmulationSession.h"
 #include "core/DataFolders.h"
 #include <QApplication>
@@ -147,6 +148,15 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
  tablet->grab().save("build/pico-ui-revision/tablet-ui.png");
  ControllerDiagram diagram;diagram.setProfile(ConsoleProfile::Pico);diagram.setTargets({4,5,6,7,0,8});diagram.resize(600,400);diagram.setSelectedTarget(8,false);diagram.show();pump();diagram.grab().save("build/pico-ui-revision/settings-art.png");
  QImage osd(580,120,QImage::Format_ARGB32_Premultiplied);osd.fill(QColor(48,48,48));{QPainter painter(&osd);painter.scale(4,4);InputDisplaySlot slot;slot.device=InputDisplayDevice::Pico;InputDisplayPainter::detail::pico(painter,slot);painter.translate(72,0);slot.buttons=(1u<<4)|(1u<<0)|(1u<<8);InputDisplayPainter::detail::pico(painter,slot);}osd.save("build/pico-ui-revision/osd-pico.png");
+ windows.setGame(hash,0x80000000u|SPE_ACCESSORY_PHONE_KEYPAD13);
+ for(unsigned i=0;i<13;++i) {
+  auto* button=devices->findChild<QPushButton*>(QStringLiteral("picoAccessory%1").arg(i));
+  QString label=i<10?QString::number(i):i==10?QStringLiteral("*"):i==11?QStringLiteral("#"):QString::fromUtf8("Звонить");
+  require(button&&button->text()==label,"telephone key legend does not match protocol code");
+ }
+ windows.setGame(hash,0x80000000u|SPE_ACCESSORY_DIRECT8);
+ require(devices->findChild<QPushButton*>("picoAccessory0")->text()==QString::fromUtf8("Кнопка 1"),"telephone labels leaked into another accessory");
+ windows.setGame(hash,0x80000100);windows.showDevices();finishJobs(windows);
  auto* physical=devices->findChild<QCheckBox*>();physical->setChecked(true);require(windows.keyboardInput(),"explicit physical keyboard");toggleDevices->click();pump();require(!devices->isVisible()&&!windows.keyboardInput(),"closing devices with book toggle releases physical keyboard");
  windows.setGame({},0);pump();require(!windows.active()&&!pageWindow->isVisible(),"unload releases/hides Pico UI");
  for(int i=0;i<5;++i){windows.setGame(hash,0x80000000);windows.setGame({},0);pump();} // discard asynchronous results after unload

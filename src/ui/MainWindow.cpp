@@ -793,6 +793,13 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::audioReset, audio_, &AudioOutput::clear, Qt::DirectConnection);
     connect(audio_, &AudioOutput::clockFeedback, &session_, &EmulationSession::updateAudioClock, Qt::DirectConnection);
     picoWindows_=new PicoWindows(session_,dataPath_,this);
+    connect(picoWindows_, &PicoWindows::keyboardCaptureChanged, this, [this] {
+        // Switching the keyboard between pad bindings and the Pico accessory
+        // must release the old keyboard source without releasing the gamepad.
+        const auto held = std::exchange(heldCommandChords_, {});
+        for (int command : held) handleInputCommand(command, false, true);
+        input_->releaseKeyboard();
+    });
     connect(&session_, &EmulationSession::picoChanged,this,[this](const QByteArray& hash,unsigned profile){
         picoWindows_->setGame(hash,profile);picoMenu_->menuAction()->setVisible(profile!=0);picoSeparator_->setVisible(profile!=0);
         if(picoWindows_->hasMouse())view_->setAnalogMousePlayer(0,ControllerType::Mouse);
@@ -3973,12 +3980,14 @@ void MainWindow::updateInputEnabled() {
         (modalActive || popupActive || (pauseOnFocusLoss_ &&
         ((!isActiveWindow() && !debugWindowActive) ||
          QApplication::applicationState() != Qt::ApplicationActive))));
-    const bool enabled = isActiveWindow() && view_->hasFocus() && session_.hasGame() &&
+    const bool gameViewFocused = isActiveWindow() && view_->hasFocus();
+    const bool picoFocused = picoWindows_ && picoWindows_->active() &&
+        picoWindows_->ownsWindow(QApplication::activeWindow());
+    const bool enabled = (gameViewFocused || picoFocused) && session_.hasGame() &&
                          !loading_ && !moviePending_ && !videoExporting_ && !modalActive && !popupActive;
-    view_->setLightgunInputEnabled(enabled);
+    view_->setLightgunInputEnabled(enabled && gameViewFocused);
     input_->setEnabled(enabled);
-    input_->setBackgroundGamepadActive((input_->backgroundGamepadEnabled() ||
-        (picoWindows_ && picoWindows_->ownsWindow(QApplication::activeWindow()))) &&
+    input_->setBackgroundGamepadActive(input_->backgroundGamepadEnabled() &&
         session_.hasGame() && !loading_ && !moviePending_ && !videoExporting_ &&
         !modalActive && !popupActive && !enabled);
     input_->poll();
@@ -4287,6 +4296,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         return event->isAccepted();
     }
     if (event->type() == QEvent::ApplicationDeactivate ||
+        (event->type() == QEvent::WindowDeactivate && picoWindows_ &&
+         picoWindows_->ownsWindow(qobject_cast<QWidget*>(watched))) ||
         (watched == view_ && event->type() == QEvent::FocusOut)) {
         const bool menuFocus = event->type() == QEvent::FocusOut &&
             (menuPauseActive_ || QApplication::activePopupWidget() ||
@@ -4298,8 +4309,16 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease &&
         event->type() != QEvent::ShortcutOverride)
         return QMainWindow::eventFilter(watched, event);
-    if (QApplication::activeModalWidget() || QApplication::activePopupWidget() || !isActiveWindow())
+    // Let the Pico keyboard accessory consume keys before pad bindings and
+    // emulator shortcuts, regardless of application event-filter order.
+    if (picoWindows_ && picoWindows_->keyboardInput())
         return QMainWindow::eventFilter(watched, event);
+    const bool picoFocused = picoWindows_ && picoWindows_->active() &&
+        picoWindows_->ownsWindow(QApplication::activeWindow());
+    if (QApplication::activeModalWidget() || QApplication::activePopupWidget() ||
+        (!isActiveWindow() && !picoFocused))
+        return QMainWindow::eventFilter(watched, event);
+    const bool gameplayFocused = (isActiveWindow() && view_->hasFocus()) || picoFocused;
     auto* keyEvent = static_cast<QKeyEvent*>(event);
     const bool pressed = event->type() == QEvent::KeyPress;
     const bool shortcutOverride = event->type() == QEvent::ShortcutOverride;
@@ -4343,7 +4362,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (command >= 0 && (shortcutOverride || pressed)) {
         auto* action = commandAction(command);
         const bool needsGameFocus = command == FastForwardCommand || command == RewindCommand;
-        if ((!action || action->isEnabled()) && (!needsGameFocus || (!videoExporting_ && view_->hasFocus()))) {
+        if ((!action || action->isEnabled()) && (!needsGameFocus || (!videoExporting_ && gameplayFocused))) {
             if (shortcutOverride) event->accept();
             else if (!keyEvent->isAutoRepeat()) {
                 if (needsGameFocus || command == FrameAdvanceCommand || command == FrameBackCommand) {
@@ -4366,15 +4385,16 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         else if (pressed && !keyEvent->isAutoRepeat()) toggleFullscreenMenu();
         return true;
     }
-    if (!session_.hasGame() || loading_ || videoExporting_ || !view_->hasFocus())
+    if (!session_.hasGame() || loading_ || videoExporting_ || !gameplayFocused)
         return QMainWindow::eventFilter(watched, event);
+    if (picoFocused) updateInputEnabled();
     if (key >= Qt::Key_0 && key <= Qt::Key_9 && modifiers == Qt::NoModifier) {
         if (shortcutOverride) event->accept();
         else if (pressed && !keyEvent->isAutoRepeat()) setSlot(key - Qt::Key_0);
         return true;
     }
     if (shortcutOverride) {
-        if (modifiers == Qt::NoModifier && input_->hasGameplayKey(key)) {
+        if (picoFocused || (modifiers == Qt::NoModifier && input_->hasGameplayKey(key))) {
             event->accept();
             return true;
         }
@@ -4383,12 +4403,14 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (keyEvent->isAutoRepeat()) return true;
     if (!pressed) {
         if (input_->keyEvent(key, false)) return true;
-        return QMainWindow::eventFilter(watched, event);
+        return picoFocused || QMainWindow::eventFilter(watched, event);
     }
     if (modifiers != Qt::NoModifier)
-        return QMainWindow::eventFilter(watched, event);
+        return picoFocused || QMainWindow::eventFilter(watched, event);
     if (input_->keyEvent(key, true)) return true;
-    return QMainWindow::eventFilter(watched, event);
+    // Pico tools are part of the controller surface: unused keys must not
+    // navigate widgets or activate a focused button instead of the game.
+    return picoFocused || QMainWindow::eventFilter(watched, event);
 }
 
 void MainWindow::dragEnterEvent(QDragEnterEvent* event) {

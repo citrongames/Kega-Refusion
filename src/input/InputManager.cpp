@@ -780,7 +780,7 @@ struct InputManager::Impl {
                 masks[player] = mask;
                 emit owner->maskChanged(player, mask);
             }
-            if (enabled && !capture && assigned[player]) {
+            if ((enabled || backgroundGamepadActive) && !capture && assigned[player]) {
                 for (int command = 16; command < targetCount; ++command) {
                     for (int slot = 0; slot < 2; ++slot)
                         nextCommands[command - 16] |= active(assigned[player], m.padBinding(command, slot),
@@ -791,7 +791,7 @@ struct InputManager::Impl {
         for (int command = 16; command < targetCount; ++command) {
             const int index = command - 16;
             bool value = nextCommands[index];
-            if (enabled && !capture && commandBlocked[index]) {
+            if ((enabled || backgroundGamepadActive) && !capture && commandBlocked[index]) {
                 if (!value) commandBlocked[index] = false;
                 value = false;
             }
@@ -1446,6 +1446,7 @@ void InputManager::setBackgroundGamepadActive(bool active) {
     active = active && d->backgroundGamepadEnabled;
     if (d->backgroundGamepadActive == active) return;
     d->backgroundGamepadActive = active;
+    d->commandBlocked.fill(true);
     d->aimTimer.invalidate();
     d->paddlePositionValid.fill(false);
     d->recompute();

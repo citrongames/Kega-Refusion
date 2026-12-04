@@ -1466,7 +1466,10 @@ void testBackgroundGamepad() {
     manager.setBackgroundGamepadActive(true);
     manager.poll();
     require(mask & 1u, "background pad did not drive gameplay");
-    require(commandPresses == 0, "background pad triggered an emulator command");
+    require(commandPresses == 0, "enabling background pad retriggered a held command");
+    pad.button(1, false); manager.poll();
+    pad.button(1, true); manager.poll();
+    require(commandPresses == 1, "background pad did not trigger a freshly pressed command");
     const unsigned padOnlyMask = mask;
     require(manager.keyEvent(Qt::Key_X, true) && mask == padOnlyMask,
             "background keyboard changed the game mask");
@@ -1474,6 +1477,10 @@ void testBackgroundGamepad() {
     require(mask == 0, "modal gate did not release background pad");
     manager.setBackgroundGamepadActive(true);
     require(mask & 1u, "background pad did not resume after modal gate");
+    require(commandPresses == 1, "modal gate rearmed a still held command");
+    pad.button(1, false); manager.poll();
+    pad.button(1, true); manager.poll();
+    require(commandPresses == 2, "background command did not rearm after release");
     manager.setBackgroundGamepadEnabled(false);
     require(mask == 0, "turning off background pad left a game button held");
     InputManager reopened(path);

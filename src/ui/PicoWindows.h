@@ -14,6 +14,8 @@ public:
     bool active() const;
     bool hasMouse() const;
     bool keyboardInput() const;
+signals:
+    void keyboardCaptureChanged();
 protected:
     bool eventFilter(QObject*,QEvent*) override;
 private:

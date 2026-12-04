@@ -1306,6 +1306,17 @@ void ControlsPage::onCaptured(const PadBinding& binding) {
         input_.capturedBindingConflicts(selectedProfile(), deviceKey, target,
                                        draft().padBinding(target, 1), binding);
     if (sequence_.isEmpty() && duplicate) {
+        // An explicit choice replaces the equivalent automatic binding, even
+        // when its physical button happens to match the current SDL default.
+        for (int slot = 0; slot < 2; ++slot) {
+            const auto configured = draft().padBinding(target, slot);
+            if (configured.kind == PadBinding::Automatic &&
+                input_.capturedBindingConflicts(selectedProfile(), deviceKey, target, configured, binding)) {
+                draft().setPadBinding(target, slot, binding);
+                dirty_.insert(draftKey());
+            }
+        }
+        refreshPadCell(target);
         setFeedback(Localization::text(QStringLiteral("Назначено: %1")).arg(InputManager::bindingName(binding)));
         updateActionButtons();
         return;

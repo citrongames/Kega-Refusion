@@ -193,7 +193,7 @@ struct PicoWindows::Impl {
             QObject::connect(b,&QPushButton::pressed,owner,[change]{change(true);});QObject::connect(b,&QPushButton::released,owner,[change]{change(false);});
         }buttons->addStretch();dl->addLayout(buttons);
         physical=new QCheckBox(trp("Ввод с клавиатуры ПК · Esc — освободить"),devices);dl->addWidget(physical);
-        QObject::connect(physical,&QCheckBox::toggled,owner,[this](bool on){physicalEnabled=on;input[20]=on?1:0;release();});
+        QObject::connect(physical,&QCheckBox::toggled,owner,[this](bool on){physicalEnabled=on;input[20]=on?1:0;release();emit owner->keyboardCaptureChanged();});
         keyboardBox=new QWidget(devices);auto* keyboardOuter=new QVBoxLayout(keyboardBox);keyboardOuter->setContentsMargins(0,0,0,0);
         auto* legends=new QComboBox(keyboardBox);legends->setObjectName("picoKeyboardLegends");legends->addItems({QStringLiteral("ABC / かな"),QStringLiteral("ABC"),QStringLiteral("かな")});
         legends->setToolTip(trp("Подписи клавиш. Режим ввода игры меняется клавишами самой клавиатуры."));
@@ -230,7 +230,7 @@ struct PicoWindows::Impl {
         }
         dl->addWidget(keyboardBox);
         accessoryBox=new QWidget(devices);auto* grid=new QGridLayout(accessoryBox);grid->setContentsMargins(0,0,0,0);
-        for(unsigned i=0;i<24;++i){auto* b=accessoryButtons[i]=new QPushButton(trp("Кнопка %1").arg(i+1),accessoryBox);b->setFixedSize(82,30);grid->setSpacing(3);grid->addWidget(b,i/6,i%6);
+        for(unsigned i=0;i<24;++i){auto* b=accessoryButtons[i]=new QPushButton(trp("Кнопка %1").arg(i+1),accessoryBox);b->setObjectName(QStringLiteral("picoAccessory%1").arg(i));b->setFixedSize(82,30);grid->setSpacing(3);grid->addWidget(b,i/6,i%6);
             auto change=[this,i](bool on){unsigned bits=qFromLittleEndian<quint32>(input.constData()+8);bits=on?bits|(1u<<i):bits&~(1u<<i);qToLittleEndian<quint32>(bits,input.data()+8);send();};
             QObject::connect(b,&QPushButton::pressed,owner,[change]{change(true);});QObject::connect(b,&QPushButton::released,owner,[change]{change(false);});}
         dl->addWidget(accessoryBox);
@@ -239,6 +239,10 @@ struct PicoWindows::Impl {
         QObject::connect(microphone,&QPushButton::pressed,owner,[activity]{activity(true);});QObject::connect(microphone,&QPushButton::released,owner,[activity]{activity(false);});
         voiceBox=new QWidget(devices);auto* words=new QHBoxLayout(voiceBox);words->setContentsMargins(0,0,0,0);for(int i=0;i<10;++i){auto* b=new QPushButton(trp("Слово %1").arg(i+1),devices);words->addWidget(b);QObject::connect(b,&QPushButton::clicked,owner,[this,i]{input[19]=char(i+1);send();});}dl->addWidget(voiceBox);
         auto* hint=deviceHint=new QLabel(trp("Мышь Pico: нажмите на игровой экран для захвата. Голосовые кнопки передают события, а не распознают речь."),devices);hint->setWordWrap(true);dl->addWidget(hint);
+        for(auto* window : {book,tablet,devices}) {
+            for(auto* button : window->findChildren<QAbstractButton*>())button->setFocusPolicy(Qt::NoFocus);
+            for(auto* combo : window->findChildren<QComboBox*>())combo->setFocusPolicy(Qt::NoFocus);
+        }
         devices->adjustSize();
         // The application event filter already covers these windows.
     }
@@ -289,7 +293,13 @@ void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();
     if(!profile){d->pageTimer.stop();d->bookJob.cancel();d->imageJob.cancel();d->pendingBook=false;d->bookReady=false;if(d->book){d->book->hide();d->tablet->hide();d->devices->hide();d->bookSurface->image={};d->bookSurface->page={};d->padSurface->tabletArt={};d->data={};}return;}
     d->create();{QSignalBlocker block(d->physical);d->physical->setChecked(false);}d->accessoryBox->setVisible((profile&255)!=0);
     unsigned mask=spe_accessory_port_button_mask(SPEAccessoryTransport(profile&255));
-    for(unsigned i=0;i<24;++i)d->accessoryButtons[i]->setVisible(mask&(1u<<i));
+    const bool phone=(profile&255)==SPE_ACCESSORY_PHONE_KEYPAD13;
+    for(unsigned i=0;i<24;++i) {
+        auto* button=d->accessoryButtons[i];
+        button->setVisible(mask&(1u<<i));
+        button->setText(phone ? (i<10 ? QString::number(i) : i==10 ? QStringLiteral("*") :
+            i==11 ? QStringLiteral("#") : trp("Звонить")) : trp("Кнопка %1").arg(i+1));
+    }
     bool keyboard=(profile&(1u<<8)) || ((profile>>9)&3)==2;
     d->physical->setVisible(keyboard);d->keyboardBox->setVisible(keyboard);
     d->microphone->setVisible((profile&((1u<<11)|(1u<<12))) || (profile&255)==SPE_ACCESSORY_PHONE_KEYPAD13);
