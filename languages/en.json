@@ -2,6 +2,8 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "Авто (%1)": "Auto (%1)",
+    "Ось %1": "Axis %1",
     "Звонить": "Call",
     "Останавливаться при исключении": "Break on exception",
     "68000: ошибка адреса, недопустимая инструкция и F-line. История: 128 команд.": "68000: address error, illegal instruction and F-line. History: 128 instructions.",

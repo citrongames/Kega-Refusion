@@ -62,6 +62,8 @@ public:
     void setMapping(ConsoleProfile profile, int player, const PlayerMapping& mapping);
     static PlayerMapping defaultMapping(ConsoleProfile profile, int player);
     static QString bindingName(const PadBinding& binding);
+    QString bindingName(ConsoleProfile profile, const QString& deviceKey, int target,
+                        const PadBinding& binding) const;
     // Compare at capture time, including the selected device's automatic mapping.
     bool capturedBindingConflicts(ConsoleProfile profile, const QString& deviceKey, int target,
                                   const PadBinding& configured, const PadBinding& captured) const;

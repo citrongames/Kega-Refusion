@@ -56,7 +56,9 @@ private:
     PlayerMapping displayMapping() const;
     int draftKey() const;
     PlayerMapping& draft();
-    QVector<QString> resolvedDeviceKeys() const;
+    QVector<QString> resolvedDeviceKeys(bool selectedAutomatic = false) const;
+    QString padName(const PlayerMapping& mapping, int target) const;
+    void refreshPadLabels();
     QVector<int> activeGameTargets();
     void refreshPlayerChoices();
     bool commandTabSelected() const;

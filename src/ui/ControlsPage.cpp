@@ -128,15 +128,30 @@ public:
     }
 };
 
-QString padName(const PlayerMapping& mapping, int target) {
+}
+
+QString ControlsPage::padName(const PlayerMapping& mapping, int target) const {
     QStringList names;
+    const QString device = resolvedDeviceKeys().value(selectedPlayer());
     for (int slot = 0; slot < 2; ++slot) {
         const PadBinding binding = mapping.padBinding(target, slot);
         if (binding.kind != PadBinding::None)
-            names.append(InputManager::bindingName(binding));
+            names.append(input_.bindingName(selectedProfile(), device, target, binding));
     }
     return names.isEmpty() ? QStringLiteral("—") : names.join(QStringLiteral(" / "));
 }
+
+void ControlsPage::refreshPadLabels() {
+    const auto mapping = displayMapping();
+    for (auto* table : {gameTable_, commandTable_}) {
+        for (int row = 0; row < table->rowCount(); ++row) {
+            auto* target = table->item(row, 0);
+            auto* label = table->item(row, 2);
+            if (!target || !label) continue;
+            label->setText(padName(mapping, target->data(Qt::UserRole).toInt()));
+            label->setToolTip(label->text());
+        }
+    }
 }
 
 ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
@@ -386,7 +401,7 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
                 stopCapture();
                 draft().deviceKey = deviceBox_->currentData().toString();
                 dirty_.insert(draftKey());
-                updateActionButtons();
+                refreshDevices();
             });
     connect(controllerTypeBox_, qOverload<int>(&QComboBox::currentIndexChanged), this, [this] {
         if (refreshing_) return;
@@ -703,7 +718,7 @@ QString ControlsPage::captureDeviceKey() {
     return keys.value(selectedPlayer(), QStringLiteral("auto"));
 }
 
-QVector<QString> ControlsPage::resolvedDeviceKeys() const {
+QVector<QString> ControlsPage::resolvedDeviceKeys(bool selectedAutomatic) const {
     const auto devices = input_.devices();
     QVector<QString> result(static_cast<qsizetype>(MaxControllerPlayers));
     QVector<PlayerMapping> players;
@@ -711,6 +726,8 @@ QVector<QString> ControlsPage::resolvedDeviceKeys() const {
         const int mappingKey = int(selectedProfile()) * int(MaxControllerPlayers) + player;
         players.append(drafts_.contains(mappingKey) ? drafts_.value(mappingKey)
             : input_.mapping(selectedProfile(), player));
+        if (selectedAutomatic && player == selectedPlayer())
+            players[player].deviceKey = QStringLiteral("auto");
         if (players[player].deviceKey != QStringLiteral("auto"))
             result[player] = players[player].deviceKey;
     }
@@ -746,9 +763,13 @@ void ControlsPage::refreshDevices() {
     const QString currentKey = draft().deviceKey;
     const QSignalBlocker blocker(deviceBox_);
     deviceBox_->clear();
-    deviceBox_->addItem(Localization::text(QStringLiteral("Автоматически")), QStringLiteral("auto"));
-    deviceBox_->addItem(Localization::text(QStringLiteral("Без геймпада")), QStringLiteral("none"));
     const auto devices = input_.devices();
+    const QString automaticKey = resolvedDeviceKeys(true).value(selectedPlayer());
+    QString automaticName = Localization::text(QStringLiteral("Без геймпада"));
+    for (const auto& device : devices)
+        if (device.key == automaticKey) { automaticName = device.name; break; }
+    deviceBox_->addItem(Localization::text(QStringLiteral("Авто (%1)")).arg(automaticName), QStringLiteral("auto"));
+    deviceBox_->addItem(Localization::text(QStringLiteral("Без геймпада")), QStringLiteral("none"));
     for (const InputDevice& device : devices) {
         knownDevices_.insert(device.key, device.name);
         deviceBox_->addItem(device.name, device.key);
@@ -765,6 +786,8 @@ void ControlsPage::refreshDevices() {
         index = deviceBox_->count() - 1;
     }
     deviceBox_->setCurrentIndex(index);
+    deviceBox_->setToolTip(deviceBox_->currentText());
+    if (!refreshing_) refreshPadLabels();
     updateActionButtons();
 }
 

@@ -757,6 +757,22 @@ void testControlsLayout(MainWindow& window) {
         const int autoRow = rowFor(gameTable, 0);
         check(autoRow >= 0, QStringLiteral("automatic gameplay row missing"));
         if (autoRow >= 0) {
+            check(gameTable->item(autoRow, 2)->text() ==
+                  Localization::text(QStringLiteral("Авто (%1)")).arg(InputManager::bindingName({PadBinding::Button, 0, 0})),
+                  QStringLiteral("automatic gameplay binding does not identify its physical button"));
+            QComboBox* device = nullptr;
+            for (auto* box : controls->findChildren<QComboBox*>())
+                if (box->findData(QStringLiteral("auto")) >= 0 && box->findData(QStringLiteral("none")) >= 0)
+                    device = box;
+            check(device && device->currentText().contains(input->devices().first().name),
+                  QStringLiteral("automatic device does not identify its selected controller"));
+            if (device) {
+                device->setCurrentIndex(device->findData(QStringLiteral("none")));
+                check(gameTable->item(autoRow, 2)->text() == Localization::text(QStringLiteral("Авто (%1)"))
+                      .arg(Localization::text(QStringLiteral("Без геймпада"))),
+                      QStringLiteral("automatic binding kept its old device label"));
+                device->setCurrentIndex(device->findData(QStringLiteral("auto")));
+            }
             clickCell(gameTable, autoRow, 2, Qt::LeftButton, true);
             pad.button(0, true); input->poll();
             pad.button(0, false); input->poll();

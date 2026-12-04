@@ -1115,6 +1115,48 @@ bool InputManager::capturedBindingConflicts(ConsoleProfile profile, const QStrin
         int(SDL_GameControllerGetAxis(device->controller,logicalAxis)) * dpadDirection(target) >= captureAxisThreshold;
 }
 
+QString InputManager::bindingName(ConsoleProfile profile, const QString& deviceKey, int target,
+                                  const PadBinding& binding) const {
+    if (binding.kind != PadBinding::Automatic) return bindingName(binding);
+    const auto* device = d->findByKey(deviceKey);
+    const auto automaticLabel = [](const QString& name) {
+        return Localization::text(QStringLiteral("Авто (%1)")).arg(name);
+    };
+    if (!device) return automaticLabel(Localization::text(QStringLiteral("Без геймпада")));
+    QStringList names;
+    const auto append = [&names](const QString& name) {
+        if (!name.isEmpty() && !names.contains(name)) names.append(name);
+    };
+    if (device->controller) {
+        const auto logical = controllerButton(profile, target);
+        if (logical != SDL_CONTROLLER_BUTTON_INVALID) {
+            const auto mapped = SDL_GameControllerGetBindForButton(device->controller, logical);
+            switch (mapped.bindType) {
+            case SDL_CONTROLLER_BINDTYPE_BUTTON:
+                append(bindingName(button(mapped.value.button))); break;
+            case SDL_CONTROLLER_BINDTYPE_HAT:
+                append(bindingName(hat(mapped.value.hat.hat, mapped.value.hat.hat_mask))); break;
+            case SDL_CONTROLLER_BINDTYPE_AXIS:
+                // SDL's binding query does not expose the mapping's axis sign.
+                append(Localization::text(QStringLiteral("Ось %1")).arg(mapped.value.axis + 1)); break;
+            default: break;
+            }
+        }
+        if (target >= 4 && target <= 7 && SDL_GameControllerGetBindForAxis(device->controller,
+                target <= 5 ? SDL_CONTROLLER_AXIS_LEFTY : SDL_CONTROLLER_AXIS_LEFTX).bindType != SDL_CONTROLLER_BINDTYPE_NONE)
+            append(Localization::text(QStringLiteral("Левый стик")));
+    } else {
+        const auto raw = rawDefault(profile == ConsoleProfile::MasterSystem && target == 1 ? 0 : target);
+        if ((raw.kind == PadBinding::Button && raw.index < SDL_JoystickNumButtons(device->joystick)) ||
+            (raw.kind == PadBinding::Hat && raw.index < SDL_JoystickNumHats(device->joystick)))
+            append(bindingName(raw));
+        if (target >= 4 && target <= 7 && SDL_JoystickNumAxes(device->joystick) >= 2)
+            append(bindingName(axis(target <= 5 ? 1 : 0, dpadDirection(target))));
+    }
+    return automaticLabel(names.isEmpty() ? Localization::text(QStringLiteral("Не назначено"))
+                                         : names.join(QStringLiteral(", ")));
+}
+
 QString InputManager::bindingName(const PadBinding& binding) {
     switch (binding.kind) {
     case PadBinding::Button: return Localization::text(QStringLiteral("Кнопка %1")).arg(binding.index + 1);
