@@ -74,3 +74,5 @@ Local evidence: ignored `build/slam-city-detection/` contains the baseline;
 `real-discs.json`. No user images were copied or modified, and no commercial
 ROM/loader bytes are included in the repository. Windows Release binaries were
 built for the final testbuild deployment.
+
+Follow-up: [The Code Monkeys loader and Space Ace demo audit](space-ace-demo-surgical-strike-audit.md) extends detection without changing the eight Slam City results.

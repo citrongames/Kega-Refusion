@@ -195,6 +195,58 @@ void testCd32xDetection(const QString& corePath, const QString& biosSourcePath) 
     const QString badOffset=temp.filePath("offset.iso"); writeFile(badOffset,malformed);
     require(DiscMedia::inspect(badOffset,image,error) && !image.needs32x, "out-of-file loader recognized");
 
+
+    // Independently generated Code Monkeys-shaped boot/payload. Addresses,
+    // seed, payload LBA and offsets deliberately differ from commercial discs.
+    QByteArray tcmBoot(2048,0), tcmCode(KEGA_CD32X_TCM_SECTORS*2048,0);
+    const int loader=0x40, decoder=0x100, modal=0x600;
+    put16(tcmBoot,loader,0x7014); put16(tcmBoot,loader+2,0x7209);
+    put16(tcmBoot,loader+4,0x41f8); put16(tcmBoot,loader+6,0x7000);
+    put16(tcmBoot,loader+8,0x6120); put16(tcmBoot,loader+10,0x203c);
+    put32(tcmBoot,loader+12,unsigned(tcmCode.size()-1));
+    put16(tcmBoot,loader+16,0x41f8); put16(tcmBoot,loader+18,0x7000);
+    put16(tcmBoot,loader+20,0x6100); put16(tcmBoot,loader+22,decoder-loader-22);
+    put16(tcmBoot,decoder,0x23fc); put32(tcmBoot,decoder+2,0xaabbccdd);
+    tcmBoot.replace(decoder+10,14,QByteArray::fromHex("22006108b11853816af84e75103a"));
+    for (const auto& op : {qMakePair(26,0xe218),qMakePair(28,0x13c0),qMakePair(34,0x203a),
+                           qMakePair(38,0x4840),qMakePair(40,0xd07a),qMakePair(44,0x23c0),
+                           qMakePair(50,0x7000),qMakePair(52,0x103a),qMakePair(56,0x4e75)})
+        put16(tcmBoot,decoder+op.first,unsigned(op.second));
+    tcmCode.replace(modal,44,QByteArray::fromHex(
+        "323900ff801a0c413332677e4a79000123406600007650f900012340"
+        "3ebc002c2f7c00012350000450ef0008"));
+    put16(tcmCode,modal+112,0x4e40); put16(tcmCode,modal+114,0x6100);
+    put16(tcmCode,modal+118,0x6100);
+    tcmCode.replace(modal+122,12,QByteArray::fromHex("0801000767f04a2f000866ea"));
+    const auto tcmDisc = [&](QByteArray code) {
+        uint32_t key=0xaabbccdd;
+        for (auto& byte : code) {
+            uint8_t bytes[4]={uint8_t(key>>24),uint8_t(key>>16),uint8_t(key>>8),uint8_t(key)};
+            bytes[0]=uint8_t((bytes[0]>>1)|(bytes[0]<<7));
+            const unsigned sum=((unsigned(bytes[0])<<8)|bytes[1])+((unsigned(bytes[2])<<8)|bytes[3]);
+            key=(uint32_t(bytes[2])<<24)|(uint32_t(bytes[3])<<16)|(sum&0xffff);
+            byte=char(uint8_t(byte)^uint8_t(sum>>8));
+        }
+        QByteArray disc=positive;
+        disc.replace(0x1000,2048,tcmBoot); disc.replace(20*2048,code.size(),code);
+        return disc;
+    };
+    QByteArray tcm=tcmDisc(tcmCode);
+    const QString required=temp.filePath("unrelated-tcm.iso"), optional=temp.filePath("optional-tcm.iso");
+    writeFile(required,tcm);
+    require(DiscMedia::inspect(required,image,error) && image.needs32x,"TCM mandatory 32X path not detected");
+    tcmCode[modal+10]=char(0x66); // ordinary CD branches in the opposite direction
+    writeFile(optional,tcmDisc(tcmCode));
+    require(DiscMedia::inspect(optional,image,error) && !image.needs32x,"optional MARS support became mandatory");
+    tcmCode[modal+10]=char(0x67); tcmCode[modal+40]=char(0x51); // dismissible prompt
+    const QString dismiss=temp.filePath("dismissible.iso"); writeFile(dismiss,tcmDisc(tcmCode));
+    require(DiscMedia::inspect(dismiss,image,error) && !image.needs32x,"dismissible modal became mandatory");
+    const QString truncated=temp.filePath("truncated-tcm.iso"); writeFile(truncated,tcm.left(28*2048));
+    require(DiscMedia::inspect(truncated,image,error) && !image.needs32x,"truncated encrypted payload accepted");
+    QByteArray wrongSeed=tcm; put32(wrongSeed,0x1000+decoder+2,1);
+    const QString seedPath=temp.filePath("seed.iso"); writeFile(seedPath,wrongSeed);
+    require(DiscMedia::inspect(seedPath,image,error) && !image.needs32x,"wrong cipher seed accepted");
+
     const QString data=temp.filePath("data");
     require(!SegaCdBios::importDirectory(biosSourcePath,data,error).isEmpty(), "detector BIOS import failed");
     LibretroHost host(corePath,data);
@@ -203,11 +255,14 @@ void testCd32xDetection(const QString& corePath, const QString& biosSourcePath) 
     const auto features=reinterpret_cast<Features>(library.resolve("retro_kegarefusion_core_features"));
     require(features,"core features unavailable");
     for (const auto& entry : {qMakePair(iso,true),qMakePair(ordinary,false),qMakePair(cue,true),
-                              qMakePair(moved,true),qMakePair(badOffset,false)}) {
+                              qMakePair(moved,true),qMakePair(badOffset,false),qMakePair(required,true),
+                              qMakePair(optional,false),qMakePair(dismiss,false),qMakePair(truncated,false),
+                              qMakePair(seedPath,false)}) {
         require(host.load(entry.first,error), "generated detector disc failed to mount");
+        if (bool(features() & 2u)!=entry.second) std::fprintf(stderr,"Detection mismatch: %s expected=%d features=%u\n",qPrintable(entry.first),entry.second,features());
         require(bool(features() & 2u)==entry.second,"native detection or per-mount cache failed");
     }
-    std::puts("CD32X loader: generated ISO/CUE, relocation, negatives and mount-cache checks passed");
+    std::puts("CD32X loader: generated ISO/CUE, Digital Pictures/TCM loaders, negatives and mount-cache checks passed");
 }
 
 void testCd(const QString& corePath, const QString& biosSourcePath) {

@@ -35,17 +35,20 @@ bool readableFile(const QString& path, QString& error) {
 int headerStart(const QByteArray& header) {
     return header.startsWith("SEGADISCSYSTEM") ? 0 : header.mid(16,14) == "SEGADISCSYSTEM" ? 16 : -1;
 }
+struct DiscBootReader { QFile* file; int raw; };
+int readBootSector(void* context, uint32_t lba, uint8_t* sector) {
+    auto& reader = *static_cast<DiscBootReader*>(context);
+    const qint64 position = qint64(lba) * (reader.raw ? 2352 : 2048) + reader.raw;
+    return position <= reader.file->size() - 2048 && reader.file->seek(position) &&
+        reader.file->read(reinterpret_cast<char*>(sector), 2048) == 2048;
+}
 bool headerNeeds32x(QFile& file, const QByteArray& header) {
     const int start = headerStart(header);
     if (start < 0) return false;
     if (header.mid(start + 0x100, 8) == "SEGA 32X") return true;
-    const auto offset = kega_cd_sub_boot_offset(
-        reinterpret_cast<const uint8_t*>(header.constData() + start), size_t(header.size() - start));
-    if (!offset) return false;
-    const qint64 position = qint64(offset / 2048) * (start ? 2352 : 2048) + start;
-    if (position > file.size() - 2048 || !file.seek(position)) return false;
-    const auto boot = file.read(2048);
-    return kega_cd32x_loader(reinterpret_cast<const uint8_t*>(boot.constData()), size_t(boot.size()));
+    DiscBootReader reader{&file, start};
+    return kega_cd32x_detect(reinterpret_cast<const uint8_t*>(header.constData() + start),
+                            size_t(header.size() - start), readBootSector, &reader);
 }
 int headerRegion(const QByteArray& header) {
     const int start = headerStart(header);

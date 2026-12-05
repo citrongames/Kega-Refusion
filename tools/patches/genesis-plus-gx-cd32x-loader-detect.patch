@@ -1,9 +1,9 @@
-Recognize the Digital Pictures CD+32X boot loader using the shared bounded
-code detector. Decode one Sub Program sector; no filename/hash database.
+Recognize CD+32X boot requirements with the shared bounded code detector.
+No game filename/hash database; restore the live drive position after reads.
 
 --- a/core/cd_hw/cdd.c
 +++ b/core/cd_hw/cdd.c
-@@ -416,9 +416,41 @@
+@@ -416,9 +416,52 @@
    return bufferptr;
  }
  
@@ -14,28 +14,39 @@ code detector. Decode one Sub Program sector; no filename/hash database.
  static int achievement_header_valid;
 +/* Boot-code hardware requirement, cached only for the mounted content. */
 +static int cd32x_loader = -1;
++static int cdd_boot_sector(void *context, uint32_t lba, uint8_t *sector)
++{
++  (void)context;
++  /* cdd_read_data uses signed native offsets, including CHD frames. */
++  if (lba > 0x7fffffff / 2448 || lba >= (uint32)cdd.toc.tracks[0].end) return 0;
++#if defined(USE_LIBCHDR)
++  if (cdd.chd.file)
++  {
++    cdd.index = 0;
++    cdd.lba = lba;
++    memset(sector, 0, 2048);
++    cdd_read_data(sector, NULL);
++    return 1;
++  }
++#endif
++  if (!cdd.toc.tracks[0].fd) return 0;
++  cdStreamSeek(cdd.toc.tracks[0].fd,
++      (int64_t)lba * cdd.sectorSize + (cdd.sectorSize == 2048 ? 0 : 16), SEEK_SET);
++  return cdStreamRead(sector, 1, 2048, cdd.toc.tracks[0].fd) == 2048;
++}
 +int cdd_cd32x_loader(void)
 +{
-+  uint8 sector[2048];
-+  uint32 offset;
 +  int saved_lba, saved_index;
 +  int64_t saved_position;
 +  if (cd32x_loader >= 0) return cd32x_loader;
 +  cd32x_loader = 0;
 +  if (!cdd.loaded || !achievement_header_valid || kr_megald_active ||
 +      !cdd.toc.tracks[0].type) return 0;
-+  offset = kega_cd_sub_boot_offset(achievement_header, sizeof(achievement_header));
-+  /* cdd_read_data uses signed native offsets, including CHD's 2448-byte frames. */
-+  if (!offset || offset / 2048 > 0x7fffffff / 2448 ||
-+      offset / 2048 >= (uint32)cdd.toc.tracks[0].end) return 0;
 +  saved_lba = cdd.lba;
 +  saved_index = cdd.index;
 +  saved_position = cdd.toc.tracks[0].fd ? cdStreamTell(cdd.toc.tracks[0].fd) : -1;
-+  cdd.index = 0;
-+  cdd.lba = offset / 2048;
-+  memset(sector, 0, sizeof(sector));
-+  cdd_read_data(sector, NULL);
-+  cd32x_loader = kega_cd32x_loader(sector, sizeof(sector));
++  cd32x_loader = kega_cd32x_detect(achievement_header, sizeof(achievement_header),
++                                 cdd_boot_sector, NULL);
 +  if (saved_position >= 0) cdStreamSeek(cdd.toc.tracks[0].fd, saved_position, SEEK_SET);
 +  cdd.lba = saved_lba;
 +  cdd.index = saved_index;
@@ -45,7 +56,7 @@ code detector. Decode one Sub Program sector; no filename/hash database.
  /* Content-derived compatibility, not serialized drive state. Cleared on every
   * mount/unmount. Only the known old Road Rash executable gets this exception. */
  static int legacy_roadrash = -1;
-@@ -1432,6 +1464,7 @@
+@@ -1432,6 +1466,7 @@
  {
    if (kr_megald_active) kr_megald_close();
    achievement_header_valid = 0;
