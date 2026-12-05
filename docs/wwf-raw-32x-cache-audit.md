@@ -22,7 +22,7 @@ The cache bytes reuse the existing `SH2.data_array`; they are not duplicated in 
 
 Native JIT hit paths avoid calling the general bus handler for the most recently used cache way. Line fills copy existing native-word ROM/SDRAM mappings. Cached literal reads preserve live JIT registers. Unchanged instruction lines do not cause unnecessary translation flushes.
 
-Synchronization previously sent every nested peer slice through the interpreter. A nested call can now reuse an already compiled block, but cannot translate or recycle generated code while its caller is suspended. Cold blocks, pending invalidation and very short slices retain the interpreter path. IRQ order, guest budgets and synchronization boundaries are unchanged.
+Synchronization previously sent every nested peer slice through the interpreter. A nested call can now reuse an already compiled block, but cannot translate or recycle generated code while its caller is suspended. Cold blocks, pending invalidation and very short slices retained the interpreter path in this initial change. The subsequent [MK II audit](mk2-32x-performance-audit.md) removes the short-slice restriction after interpreter/JIT parity and game replay checks. IRQ order, guest budgets and synchronization boundaries are unchanged.
 
 The generated-code arena remains bounded at **4 MiB**. Per-CPU cache tags/LRU and runtime lookup/code metadata total 1856 bytes, in addition to the pre-existing data array. There is no per-frame cache allocation, disk cache or production trace output.
 

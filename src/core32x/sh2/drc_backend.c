@@ -225,8 +225,8 @@ int kega_drc_execute(SH2 *s, int budget) {
     ++budget_stats.calls[i]; budget_stats.requested_cycles[i]+=(unsigned)budget;
     ++budget_stats.histogram[i][bin];
     /* Nested execution may reuse hot blocks, but must never translate/recycle
-     * code underneath its suspended caller. Tiny slices favor the interpreter. */
-    if((depth && (budget<8 || flush_pending)) || kega_drc_failed || !ready || s->delay || budget>262144) {
+     * code underneath its suspended caller. Hot blocks also handle short slices. */
+    if((depth && flush_pending) || kega_drc_failed || !ready || s->delay || budget>262144) {
         bool nested=depth!=0;
         int left=sh2_execute_interpreter(s,budget);
         uint64_t done=(uint64_t)((int64_t)s->cycles_timeslice-left);

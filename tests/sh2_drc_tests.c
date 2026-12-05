@@ -422,12 +422,15 @@ static void hot_nested_peer(void) {
     /* Warm the peer without restoring state (which intentionally flushes JIT). */
     assert(kega_sh2_run(pr->cpu,4)==kega_sh2_run(pf->cpu,4));compare(pr,pf);
     kega_sh2_drc_reset_stats();
-    for(unsigned n=0;n<10;n++) {
+    /* Short slices are common in shared-register polling. Keep the same
+       register/cycle result even when a budget ends at a branch delay slot. */
+    for(unsigned n=0;n<64;n++) {
+        a->nested_budget=b->nested_budget=1+n%32;
         a->nested=b->nested=1;
         assert(kega_sh2_run(a->cpu,4)==kega_sh2_run(b->cpu,4));compare(a,b);compare(pr,pf);
     }
     KegaSh2DrcStats stats;kega_sh2_drc_get_stats(&stats);
-    assert(stats.jit_calls[1]==10 && stats.nested_interpreter_calls[1]==0);
+    assert(stats.jit_calls[1]==64 && stats.nested_interpreter_calls[1]==0);
     kega_sh2_drc_disable();
     Fixture *all[]={a,b,pr,pf};for(unsigned n=0;n<4;n++){kega_sh2_destroy(all[n]->cpu);free(all[n]);}
 }
