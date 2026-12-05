@@ -78,6 +78,8 @@ FutureHashes futureHashes(LibretroHost& host) {
 QJsonObject checkState(LibretroHost& host, bool has32x) {
     const QByteArray state = host.serialize();
     require(!state.isEmpty(), QStringLiteral("State check: core serialization is unavailable or failed."));
+    const FutureHashes uninterrupted = futureHashes(host);
+    require(host.unserialize(state), QStringLiteral("Initial restore failed."));
     const qsizetype magic = state.indexOf(QByteArrayLiteral("KR32X001"), 1);
     if (has32x) {
         require(magic > 0, QStringLiteral("State check: KR32X001 extension header is missing."));
@@ -90,8 +92,13 @@ QJsonObject checkState(LibretroHost& host, bool has32x) {
     const QByteArray rewind = host.captureRewindState();
     require(!rewind.isEmpty(), QStringLiteral("State check: rewind capture failed."));
     require(host.restoreRewindState(rewind), QStringLiteral("State check: rewind restore failed."));
+    const FutureHashes rewound = futureHashes(host);
+    require(rewound.video == uninterrupted.video && rewound.audio == uninterrupted.audio,
+            QStringLiteral("State check: rewind future differs from uninterrupted execution."));
     require(host.unserialize(state), QStringLiteral("State check: first restore of valid state failed."));
     const FutureHashes first = futureHashes(host);
+    require(first.video == uninterrupted.video && first.audio == uninterrupted.audio,
+            QStringLiteral("State check: restored future differs from uninterrupted execution."));
     require(host.unserialize(state), QStringLiteral("State check: second restore of valid state failed."));
     const FutureHashes second = futureHashes(host);
     require(first.video == second.video,
@@ -104,7 +111,7 @@ QJsonObject checkState(LibretroHost& host, bool has32x) {
             {"extension_magic_offset", qint64(magic)}, {"corrupt_extension_rejected", has32x},
             {"state_unchanged_after_reject", has32x}, {"rewind_roundtrip", true},
             {"rewind_bytes", qint64(rewind.size())}, {"future_frames_per_restore", 30},
-            {"extra_frames", 60}, {"future_video_match", true}, {"future_audio_match", true},
+            {"extra_frames", 120}, {"future_video_match", true}, {"future_audio_match", true},
             {"future_video_sha256_rgba", QString::fromLatin1(first.video)},
             {"future_audio_sha256_pcm16", QString::fromLatin1(first.audio)}};
 }

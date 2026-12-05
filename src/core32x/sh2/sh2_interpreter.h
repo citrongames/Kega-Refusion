@@ -60,7 +60,7 @@ typedef struct KegaSh2Host {
 
 } KegaSh2Host;
 
-#define KEGA_SH2_STATE_VERSION 1u
+#define KEGA_SH2_STATE_VERSION 2u
 /* Pointer-free CPU state, independent of the donor's native pointer layout.
  * This is an in-memory API object, not a raw-byte portable file format. */
 typedef struct KegaSh2State {
@@ -73,11 +73,14 @@ typedef struct KegaSh2State {
     uint8_t data_array[0x1000];
     uint32_t peri_regs[0x200 / 4];
     uint64_t cycles;
+    uint32_t cache_tags[256];
+    uint8_t cache_lru[64];
 } KegaSh2State;
 
 /* One aligned allocation per CPU; no allocation during reset/run/IRQ/state. */
 KegaSh2 *kega_sh2_create(const KegaSh2Host *host, bool is_slave);
 void kega_sh2_destroy(KegaSh2 *cpu);
+void kega_sh2_cache_control(KegaSh2 *,unsigned);
 void kega_sh2_set_peer(KegaSh2 *cpu, KegaSh2 *peer);
 /* Opt-in exact BRA-self/NOP batching. The host guarantees that instruction
  * fetches authorized by can_idle_fetch are side-effect-free.

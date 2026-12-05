@@ -374,6 +374,7 @@ static void write_byte(KegaSh2Soc *c, unsigned a, uint8_t v) {
         dma_write(c, a & ~3u, (get32(c, a) & ~(255u << shift)) | (uint32_t)v << shift);
         return;
     }
+    if (a == 0x92) {kega_sh2_cache_control(c->cpu,v);put8(c,a,v&0xcf);return;}
     if (a == 0x80 || a == 0x82) {
         if (a == 0x80) c->s.wdt_key = v; else c->s.rst_key = v;
         return;

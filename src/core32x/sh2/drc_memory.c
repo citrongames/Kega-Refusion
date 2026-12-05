@@ -25,6 +25,9 @@ void ALIGNED(2) REGPARM(3) p32x_sh2_write##bits(u32 a, u32 v, SH2 *s) { \
 WRITE_FN(8)
 WRITE_FN(16)
 WRITE_FN(32)
+void kega_drc_cache_fetch(SH2 *s,u32 pc,unsigned mask) {
+    DRC_SAVE_SR(s); kega_sh2_cache_fetch(s,pc,mask); DRC_RESTORE_SR(s);
+}
 /* Poll loop elision is disabled in this first backend. Helpers remain valid
  * ordinary reads, so no stale value can bypass host synchronization. */
 u32 p32x_sh2_poll_memory8(u32 a, u32 v, SH2 *s) { (void)v; return p32x_sh2_read8(a,s); }

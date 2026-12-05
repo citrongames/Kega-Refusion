@@ -1881,9 +1881,21 @@ QByteArray LibretroHost::serializeCore(bool includeClock, qsizetype prefix, qsiz
 bool LibretroHost::unserialize(const QByteArray& state) {
     return restoreCore(state.constData(),state.size());
 }
+qsizetype LibretroHost::nativeStatePayloadSize(qsizetype bytes) const {
+    const qsizetype current = serializedSize();
+    if (current > 0 && (bytes == current || bytes == current + runClockBytes)) return current;
+    // The previous 32X state did not store the two SH-2 cache tag/LRU arrays.
+    // Its core decoder validates the old wire version and starts with empty tags.
+    constexpr qsizetype cacheMetadataBytes = 2 * (256 * 4 + 64);
+    if (current > cacheMetadataBytes && !linkPeer_ && api_->features && (api_->features() & 2u)) {
+        const qsizetype legacy = current - cacheMetadataBytes;
+        if (bytes == legacy || bytes == legacy + runClockBytes) return legacy;
+    }
+    return 0;
+}
 bool LibretroHost::restoreCore(const char* data, qsizetype size, bool transactional) {
     ++inspectionGeneration_;
-    const auto nativeSize = serializedSize();
+    const auto nativeSize = nativeStatePayloadSize(size);
     if (!loaded_ || !nativeSize) return false;
     RunClock clock;
     if (size == nativeSize + runClockBytes) {
@@ -2079,7 +2091,7 @@ bool LibretroHost::restoreMovieState(const QByteArray& state, QString& error, bo
             return state.mid(96,32) == hash.result();
         }();
     if (total != quint64(state.size()) || bramMask > 3 ||
-        (sizes[0] != serializedSize() && sizes[0] != serializedSize()+runClockBytes) || sizes[1] != saveMemorySizes_[0] ||
+        !nativeStatePayloadSize(sizes[0]) || sizes[1] != saveMemorySizes_[0] ||
         sizes[2] != saveMemorySizes_[1] ||
         (bool(bramMask & 1u) != bool(sizes[3])) ||
         (bool(bramMask & 2u) != bool(sizes[4])) || !hashValid) {
@@ -2136,7 +2148,7 @@ bool LibretroHost::restoreMovieState(const QByteArray& state, QString& error, bo
         if (sizes[index+1]) std::memcpy(memory[index],state.constData()+offset,sizes[index+1]);
         offset += sizes[index+1];
     }
-    if (restoredClock) *restoredClock = sizes[0] == serializedSize() + runClockBytes;
+    if (restoredClock) *restoredClock = sizes[0] == nativeStatePayloadSize(sizes[0]) + runClockBytes;
     audio_.clear();
     return true;
 }
@@ -2153,6 +2165,8 @@ void LibretroHost::refreshRecordingIdentity() {
         if (cart != variables_.end() && (cart->second == "4" || cart->second == "8" || cart->second == "16"))
             recordingAbi_ += "-cd32x-ram-strict-address-v1";
     }
+    if (!recordingAbi_.isEmpty() && api_->features && (api_->features() & 2u))
+        recordingAbi_ += "-sh2-cache-v1";
     // Native serialization is platform/architecture dependent. The core's explicit
     // contract covers both the state layout and deterministic execution behavior.
     if (contentFirecore_ && !recordingAbi_.isEmpty()) recordingAbi_ += "-firecore-v3";

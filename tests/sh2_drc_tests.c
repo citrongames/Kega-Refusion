@@ -11,8 +11,8 @@
 typedef struct Fixture {
     unsigned char mem[MEM_SIZE];
     KegaSh2 *cpu, *peer;
-    unsigned writes, wait, stop, irq, nested, fetches;
-    bool deny_code, fetch_sideeffect;
+    unsigned writes, wait, stop, irq, nested, nested_budget, fetches;
+    bool deny_code, fetch_sideeffect, readonly_rom;
     uint32_t deny_address;
     uint64_t last_write;
 } Fixture;
@@ -20,7 +20,7 @@ static unsigned off(uint32_t a) { return a & (MEM_SIZE-1); }
 static uint8_t r8(void *u,KegaSh2 *c,uint32_t a) { (void)c; return ((Fixture *)u)->mem[off(a)]; }
 static uint16_t r16(void *u,KegaSh2 *c,uint32_t a) { return (uint16_t)((r8(u,c,a)<<8)|r8(u,c,a+1)); }
 static uint32_t r32(void *u,KegaSh2 *c,uint32_t a) { return ((uint32_t)r16(u,c,a)<<16)|r16(u,c,a+2); }
-static void w8(void *u,KegaSh2 *c,uint32_t a,uint8_t v) { (void)c; ((Fixture *)u)->mem[off(a)]=v; }
+static void w8(void *u,KegaSh2 *c,uint32_t a,uint8_t v) { (void)c; Fixture *f=u; if(!f->readonly_rom || (a&0x1e000000u)!=0x02000000u)f->mem[off(a)]=v; }
 static void w16(void *u,KegaSh2 *c,uint32_t a,uint16_t v) { w8(u,c,a,(uint8_t)(v>>8)); w8(u,c,a+1,(uint8_t)v); }
 static void w32(void *u,KegaSh2 *c,uint32_t a,uint32_t v) {
     Fixture *f=u; w16(u,c,a,(uint16_t)(v>>16));w16(u,c,a+2,(uint16_t)v);
@@ -29,7 +29,7 @@ static void w32(void *u,KegaSh2 *c,uint32_t a,uint32_t v) {
         if(f->wait) { assert(kega_sh2_add_wait_cycles(c,f->wait)); f->wait=0; }
         if(f->stop) { kega_sh2_end_run(c); f->stop=0; }
         if(f->irq) { assert(kega_sh2_set_irq(c,6)); f->irq=0; }
-        if(f->nested) { assert(kega_sh2_run(f->peer,5)>=5); f->nested=0; }
+        if(f->nested) { unsigned budget=f->nested_budget?f->nested_budget:5; f->nested=0; assert(kega_sh2_run(f->peer,budget)>=budget); }
     }
 }
 static unsigned ack(void *u,KegaSh2 *c,unsigned level) { (void)u; assert(level==6); assert(kega_sh2_set_irq(c,0)); return 67; }
@@ -314,7 +314,179 @@ static void rom_page_reads(void) {
     rom_read_case(reference,fast,&r,&f,0x02000000,32,0x81f23456,true);
     kega_sh2_destroy(reference);kega_sh2_destroy(fast);free(words);
 }
+/* Original ROM-like cache program: writes hit a resident ROM line while the
+ * external bus ignores them. Both execution backends must observe that copy. */
+static void hardware_cache(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+    assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+    const uint16_t code[]={0x6312,0x2102,0x6412,0x6522,0x2602,0x6862,
+        0x2702,0x6912,0xaffe,0x0009};
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;
+        for(unsigned n=0;n<sizeof(code)/2;n++)put(f,0x100+n*2,code[n]);
+        w32(f,NULL,0x02000800,0x12345678);w32(f,NULL,0x02001800,0x10203040);
+        f->readonly_rom=true;
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=BASE+0x100;st.r[0]=0xa1b2c3d4;st.r[1]=0x02000800;
+        st.r[2]=0x22000800;st.r[6]=0x02001800;st.r[7]=0x42000800;
+        st.peri_regs[0x90/4]=0x100;assert(kega_sh2_set_state(f->cpu,&st));
+    }
+    assert(kega_sh2_drc_enable(b->cpu,peer->cpu));
+    KegaSh2State saved[2];
+    for(unsigned n=0;n<8;n++) {
+        assert(kega_sh2_run(a->cpu,1)==kega_sh2_run(b->cpu,1));compare(a,b);
+        if(n==3) {
+            assert(kega_sh2_get_state(a->cpu,&saved[0]) && kega_sh2_get_state(b->cpu,&saved[1]));
+            assert(saved[1].r[3]==0x12345678 && saved[1].r[4]==0xa1b2c3d4 && saved[1].r[5]==0x12345678);
+        }
+    }
+    KegaSh2State result;assert(kega_sh2_get_state(b->cpu,&result));
+    assert(result.r[8]==0x10203040 && result.r[9]==0x12345678);
+    assert(kega_sh2_set_state(a->cpu,&saved[0]) && kega_sh2_set_state(b->cpu,&saved[1]));
+    for(unsigned n=0;n<4;n++){assert(kega_sh2_run(a->cpu,1)==kega_sh2_run(b->cpu,1));compare(a,b);}
+    assert(kega_sh2_get_state(b->cpu,&saved[1]));
+    assert(!memcmp(result.r,saved[1].r,sizeof(result.r)));
+    /* Cached literal loads must remain real reads, including MOV.W sign
+       extension after a write to a literal in the executing ROM line. */
+    const uint16_t literal[]={0xd002,0x2212,0xd301,0x9401,0xaffe,0x0009};
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;
+        for(unsigned n=0;n<6;n++)put(f,0x140+n*2,literal[n]);
+        w32(f,NULL,BASE+0x14c,0x12345678);
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=0x02000140;st.r[1]=0xdeadbeef;st.r[2]=0x0200014c;
+        assert(kega_sh2_set_state(f->cpu,&st));
+    }
+    for(unsigned n=0;n<4;n++){assert(kega_sh2_run(a->cpu,1)==kega_sh2_run(b->cpu,1));compare(a,b);}
+    assert(kega_sh2_get_state(b->cpu,&result));
+    assert(result.r[0]==0x12345678 && result.r[3]==0xdeadbeef && result.r[4]==0xffffdead);
+    kega_sh2_drc_disable();kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);
+    free(a);free(b);free(peer);
+}
+
+/* Original cache fixtures: no game data. TAS must observe external memory,
+ * and each SH-2 may execute a different cached copy of the same ROM address. */
+static void cache_alias_tas(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+    assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+    const uint16_t code[]={0x6310,0x2100,0x411b,0x0029,0x6410,0x2250,0x6610,0x6720,0xaffe,9};
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;
+        for(unsigned n=0;n<sizeof(code)/2;n++)put(f,0x180+n*2,code[n]);
+        w32(f,NULL,0x02000800,0);f->readonly_rom=true;
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=BASE+0x180;st.r[0]=0x55;st.r[1]=0x02000800;st.r[2]=0x22000800;st.r[5]=0x42;
+        st.peri_regs[0x90/4]=0x100;assert(kega_sh2_set_state(f->cpu,&st));
+    }
+    assert(kega_sh2_drc_enable(b->cpu,peer->cpu));
+    for(unsigned n=0;n<8;n++){assert(kega_sh2_run(a->cpu,1)==kega_sh2_run(b->cpu,1));compare(a,b);}
+    KegaSh2State result;assert(kega_sh2_get_state(b->cpu,&result));
+    assert(result.r[0]==1 && result.r[4]==0xffffff80 && result.r[6]==0x42 && result.r[7]==0);
+    assert(result.r[1]==0x02000800);
+    kega_sh2_drc_disable();kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);
+    free(a);free(b);free(peer);
+}
+static void private_cached_code(void) {
+    Fixture *f[2]={malloc(sizeof(Fixture)),malloc(sizeof(Fixture))};assert(f[0]&&f[1]);
+    for(unsigned j=0;j<2;j++) {
+        setup(f[j],j!=0);
+        put(f[j],0x100,0x7001);put(f[j],0x102,0xaffd);put(f[j],0x104,9);
+        KegaSh2State st;assert(kega_sh2_get_state(f[j]->cpu,&st));
+        st.pc=0x02000100;st.r[0]=0;st.peri_regs[0x90/4]=0x100;
+        unsigned line=192+0x10;st.cache_tags[line]=st.pc>>10;
+        uint16_t words[8]={j?0x7002:0x7001,0xaffd,9,9,9,9,9,9};
+        memcpy(st.data_array+line*16,words,sizeof(words));
+        assert(kega_sh2_set_state(f[j]->cpu,&st));
+    }
+    assert(kega_sh2_drc_enable(f[0]->cpu,f[1]->cpu));
+    for(unsigned n=0;n<5;n++)for(unsigned j=0;j<2;j++) {
+        assert(kega_sh2_run(f[j]->cpu,4)==4);
+        KegaSh2State st;assert(kega_sh2_get_state(f[j]->cpu,&st));assert(st.r[0]==(n+1)*(j+1));
+    }
+    kega_sh2_drc_disable();
+    for(unsigned j=0;j<2;j++){kega_sh2_destroy(f[j]->cpu);free(f[j]);}
+}
+static void hot_nested_peer(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*pr=malloc(sizeof(*pr)),*pf=malloc(sizeof(*pf));
+    assert(a&&b&&pr&&pf);setup(a,false);setup(b,false);setup(pr,true);setup(pf,true);
+    a->peer=pr->cpu;b->peer=pf->cpu;a->nested_budget=b->nested_budget=20;
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?pf:pr;
+        put(f,0x100,0x7001);put(f,0x102,0xaffd);put(f,0x104,9);
+        f=j?b:a;put(f,0x100,0x2212);put(f,0x102,0xaffd);put(f,0x104,9);
+    }
+    assert(kega_sh2_drc_enable(b->cpu,pf->cpu));
+    /* Cold nested translation is forbidden, so the first call falls back. */
+    a->nested=b->nested=1;
+    assert(kega_sh2_run(a->cpu,4)==kega_sh2_run(b->cpu,4));compare(a,b);compare(pr,pf);
+    /* Warm the peer without restoring state (which intentionally flushes JIT). */
+    assert(kega_sh2_run(pr->cpu,4)==kega_sh2_run(pf->cpu,4));compare(pr,pf);
+    kega_sh2_drc_reset_stats();
+    for(unsigned n=0;n<10;n++) {
+        a->nested=b->nested=1;
+        assert(kega_sh2_run(a->cpu,4)==kega_sh2_run(b->cpu,4));compare(a,b);compare(pr,pf);
+    }
+    KegaSh2DrcStats stats;kega_sh2_drc_get_stats(&stats);
+    assert(stats.jit_calls[1]==10 && stats.nested_interpreter_calls[1]==0);
+    kega_sh2_drc_disable();
+    Fixture *all[]={a,b,pr,pf};for(unsigned n=0;n<4;n++){kega_sh2_destroy(all[n]->cpu);free(all[n]);}
+}
+static void cache_replacement(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+    assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+    const uint16_t code[]={0x6012,0x6022,0x6032,0x6042,0x6012,0x6052};
+    for(unsigned mode=0;mode<3;mode++) {
+        for(unsigned j=0;j<2;j++) {
+            Fixture *f=j?b:a;assert(kega_sh2_reset(f->cpu));
+            for(unsigned n=0;n<6;n++)put(f,0x200+n*2,code[n]);
+            KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+            st.pc=0x26000200;st.peri_regs[0x90/4]=(1|(mode==1?4:mode==2?8:0))<<8;
+            for(unsigned n=1;n<6;n++)st.r[n]=0x02001000+(n-1)*0x400;
+            assert(kega_sh2_set_state(f->cpu,&st));
+        }
+        if(!mode)assert(kega_sh2_drc_enable(b->cpu,peer->cpu));
+        assert(kega_sh2_run(a->cpu,6)==kega_sh2_run(b->cpu,6));compare(a,b);
+        KegaSh2State st;assert(kega_sh2_get_state(b->cpu,&st));
+        if(mode==0) {
+            assert(st.cache_tags[192]==0x02001000>>10);
+            assert(st.cache_tags[128]==0x02002000>>10);
+            assert(st.cache_tags[64]==0x02001800>>10);
+            assert(st.cache_tags[0]==0x02001c00>>10);
+        } else if(mode==1) {
+            for(unsigned n=0;n<256;n++)assert(st.cache_tags[n]&0x80000);
+        } else {
+            for(unsigned n=0;n<128;n++)assert(st.cache_tags[n]&0x80000);
+            assert(st.cache_tags[192]==0x02001000>>10 && st.cache_tags[128]==0x02002000>>10);
+        }
+    }
+    kega_sh2_drc_disable();kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);free(a);free(b);free(peer);
+}
+static void cached_self_modification(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+    assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;
+        const uint16_t code[]={0x2211,9,0xe001,0xaffe,9};
+        for(unsigned n=0;n<5;n++)put(f,0x300+n*2,code[n]);
+        f->readonly_rom=true;
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=0x02000300;st.r[1]=0xe007;st.r[2]=0x02000304;st.peri_regs[0x90/4]=0x100;
+        assert(kega_sh2_set_state(f->cpu,&st));
+    }
+    assert(kega_sh2_drc_enable(b->cpu,peer->cpu));
+    /* A large budget exposes stale following instructions in a live block. */
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;unsigned used=0;
+        while(used<90)used+=kega_sh2_run(f->cpu,90-used);
+    }
+    compare(a,b);
+    KegaSh2State st;assert(kega_sh2_get_state(b->cpu,&st));assert(st.r[0]==7);
+    assert(r16(b,NULL,0x02000304)==0xe001);
+    kega_sh2_drc_disable();kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);free(a);free(b);free(peer);
+}
 int main(void) {
+    cache_alias_tas();private_cached_code();cache_replacement();hot_nested_peer();
+    hardware_cache();cached_self_modification();
     rom_page_reads();
     assert(kega_sh2_drc_cache_capacity()==4u*1024*1024);
     for(unsigned mode=0;mode<8;++mode) parity(mode);

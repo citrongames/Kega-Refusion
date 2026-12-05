@@ -269,10 +269,19 @@ static void builtin_boot_sh2(uint8_t *p, int slave, int cartridge)
     memset(p, 0, slave ? 1024 : 2048);
     for (unsigned i = 0; i < vector_end; i += 4)
         boot_long(p, i, 0x200);
-    boot_long(p, 0, 0x270);
+    boot_long(p, 0, 0x3c0);
     boot_long(p, 4, slave ? 0x0603f800 : 0x06040000);
-    boot_long(p, 8, 0x270);
+    boot_long(p, 8, 0x3c0);
     boot_long(p, 12, slave ? 0x0603f800 : 0x06040000);
+    static const uint16_t cache_entry[] = {
+        0xd103, /* mov.l ccr,r1 */
+        0xe011, /* enable + purge */
+        0x2100, /* mov.b r0,@r1 */
+        0xaf53, /* bra 0x270 */
+        0x0009, 0x0009, 0x0009, 0x0009,
+        0xffff, 0xfe92,
+    };
+    boot_words(p,0x3c0,cache_entry,sizeof(cache_entry));
     if (slave) {
         boot_words(p, 0x200, slave_program, sizeof(slave_program));
         boot_words(p, 0x270, slave_entry, sizeof(slave_entry));

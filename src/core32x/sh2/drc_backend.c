@@ -25,6 +25,7 @@ u8 *tcache;
 static SH2 *executing;
 static bool ready, flush_pending, translation_fallback;
 static unsigned depth;
+bool kega_drc_can_translate(void) { return depth <= 1 && !flush_pending; }
 #ifdef _WIN32
 static DWORD old_protection;
 #endif
@@ -123,7 +124,7 @@ static void setup_maps(SH2 *s) {
         read_maps[i][w][b].mask=0;
         /* Each entry covers 32 MiB. The SDRAM chip select mirrors the
            same 256 KiB in every window, including cache-through aliases. */
-        if (s->p_sdram && (((u32)b << SH2_READ_SHIFT) & 0xc6000000u)==0x06000000u) {
+        if (s->p_sdram && b>=16 && (((u32)b << SH2_READ_SHIFT) & 0xc6000000u)==0x06000000u) {
             read_maps[i][w][b].addr=(uptr)s->p_sdram >> 1;
             read_maps[i][w][b].mask=0x3ffffu & ~((1u << w)-1);
         }
@@ -184,7 +185,11 @@ void kega_sh2_drc_reset_stats(void) {
 void kega_sh2_drc_get_budget_stats(KegaSh2DrcBudgetStats *stats) { if(stats) *stats=budget_stats; }
 void kega_sh2_drc_flush(void) {
     if(!ready) return;
-    if(depth) { flush_pending=true; kega_sh2_end_run((KegaSh2 *)executing); }
+    if(depth) {
+        flush_pending=true;
+        for(unsigned i=0;i<2;i++)if(kega_drc_cpus[i]->state&SH2_IN_DRC)
+            kega_sh2_end_run((KegaSh2 *)kega_drc_cpus[i]);
+    }
     else if(!kega_drc_failed) sh2_drc_flush_all();
 }
 void kega_sh2_drc_invalidate(KegaSh2 *cpu, u32 a, size_t length) {
@@ -209,7 +214,8 @@ void kega_sh2_drc_invalidate(KegaSh2 *cpu, u32 a, size_t length) {
     } else return;
     /* Current translated block remains allocated, but its following instruction
      * must not execute from a stale translation after a self/peer code write. */
-    if(depth) kega_sh2_end_run((KegaSh2 *)executing);
+    if(depth)for(unsigned i=0;i<2;i++)if(kega_drc_cpus[i]->state&SH2_IN_DRC)
+        kega_sh2_end_run((KegaSh2 *)kega_drc_cpus[i]);
 }
 int kega_drc_execute(SH2 *s, int budget) {
     unsigned i=!!s->is_slave;
@@ -218,8 +224,9 @@ int kega_drc_execute(SH2 *s, int budget) {
     if((unsigned)budget>budget_stats.max_budget[i]) budget_stats.max_budget[i]=(unsigned)budget;
     ++budget_stats.calls[i]; budget_stats.requested_cycles[i]+=(unsigned)budget;
     ++budget_stats.histogram[i][bin];
-    /* A nested peer executes reference code: no live caller code is recycled. */
-    if(depth || kega_drc_failed || !ready || s->delay || budget>262144) {
+    /* Nested execution may reuse hot blocks, but must never translate/recycle
+     * code underneath its suspended caller. Tiny slices favor the interpreter. */
+    if((depth && (budget<8 || flush_pending)) || kega_drc_failed || !ready || s->delay || budget>262144) {
         bool nested=depth!=0;
         int left=sh2_execute_interpreter(s,budget);
         uint64_t done=(uint64_t)((int64_t)s->cycles_timeslice-left);
@@ -237,25 +244,36 @@ int kega_drc_execute(SH2 *s, int budget) {
     unsigned slot=(s->pc >> 3) & (ARRAY_SIZE(s->branch_cache)-1);
     if(s->branch_cache[slot].pc==s->pc && s->branch_cache[slot].idle_loop==1 &&
        !s->test_irq && s->pending_level<=(int)((s->sr >> 4) & 15)) {
+        /* A hot idle loop still fetches through the architectural cache. */
+        kega_sh2_cache_fetch(s,s->pc,1u<<((s->pc&15)/2));
+        kega_sh2_cache_fetch(s,s->pc+2,1u<<(((s->pc+2)&15)/2));
         unsigned used=3u*((unsigned)(budget+2)/3u);
         ++kega_drc_stats.jit_calls[i];
         kega_drc_stats.jit_cycles[i]+=used;
         s->icount=budget-(int)used;
         return s->icount;
     }
+    SH2 *parent=executing;
+    bool parent_fallback=translation_fallback;
     translation_fallback=false;
     executing=s; ++depth;
     int left=sh2_execute_drc(s,budget);
-    --depth; executing=NULL;
-    if(flush_pending) { flush_pending=false; if(!kega_drc_failed) sh2_drc_flush_all(); }
+    bool fallback=translation_fallback;
+    --depth; executing=parent;translation_fallback=parent_fallback;
+    if(!depth && flush_pending) { flush_pending=false; if(!kega_drc_failed) sh2_drc_flush_all(); }
     /* Translation failures return through the normal generated register flush.
      * Spend the remaining budget, rather than claiming unexecuted cycles. */
     ++kega_drc_stats.jit_calls[i];
-    if((translation_fallback || kega_drc_failed) && left>0) {
+    if((fallback || kega_drc_failed) && left>0) {
         kega_drc_stats.jit_cycles[i]+=(uint64_t)((int64_t)s->cycles_timeslice-left);
         int remaining=sh2_execute_interpreter(s,left);
-        ++kega_drc_stats.fallback_interpreter_calls[i];
-        kega_drc_stats.fallback_interpreter_cycles[i]+=(uint64_t)((int64_t)left-remaining);
+        if(depth) {
+            ++kega_drc_stats.nested_interpreter_calls[i];
+            kega_drc_stats.nested_interpreter_cycles[i]+=(uint64_t)((int64_t)left-remaining);
+        } else {
+            ++kega_drc_stats.fallback_interpreter_calls[i];
+            kega_drc_stats.fallback_interpreter_cycles[i]+=(uint64_t)((int64_t)left-remaining);
+        }
         return remaining;
     }
     /* A callback IRQ is accepted after its instruction, as in the interpreter. */

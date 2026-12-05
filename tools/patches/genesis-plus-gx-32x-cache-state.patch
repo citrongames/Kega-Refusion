@@ -1,0 +1,11 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3718,7 +3718,7 @@
+    if (kegarefusion_32x_attached)
+    {
+       int loaded;
+-      if (!data || size != STATE_SIZE + kegarefusion_32x_state_size()) return false;
++      if (!data || size <= STATE_SIZE) return false;
+       if (!kegarefusion_32x_state_prepare((const uint8_t *)data + STATE_SIZE, size - STATE_SIZE)) return false;
+       fast_savestates = false;
+       kegarefusion_32x_state_begin_load();

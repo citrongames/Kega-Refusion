@@ -317,7 +317,8 @@ struct ring_buffer {
 enum { BL_JMP=1, BL_LDJMP, BL_JCCBLX };
 struct block_link {
   short tcache_id;
-  short type;                // BL_JMP et al
+  unsigned short type:15;    // BL_JMP et al
+  unsigned short is_slave:1; // owner of the instruction-cache view
   u32 target_pc;
   void *jump;                // insn address
   void *blx;                 // block link/exit  area if any
@@ -331,7 +332,8 @@ struct block_link {
 
 struct block_entry {
   u32 pc;
-  u32 idle_loop;
+  u16 idle_loop;
+  u16 is_slave;              // private SH-2 cache view, shared bounded arena
   u8 *tcache_ptr;            // translated block for above PC
   struct block_entry *next;  // chain in hash_table with same pc hash
   struct block_entry *prev;
@@ -353,6 +355,7 @@ struct block_desc {
   u8 *tcache_ptr;            // start address of block in cache
   u16 crc;                   // crc of insns and literals
   u16 active;                // actively used or deactivated?
+  int is_slave;              // instruction-cache view used for translation
   struct block_list *list;
 #if (DRC_DEBUG & 2)
   int refcount;
@@ -589,7 +592,7 @@ static struct block_entry *dr_get_entry(u32 pc, int is_slave, int *tcache_id)
   be = HASH_FUNC(hash_tables[*tcache_id], pc, HASH_TABLE_SIZE(*tcache_id) - 1);
   if (be != NULL) // don't ask... gcc code generation hint
   for (; be != NULL; be = be->next)
-    if (be->pc == pc)
+    if (be->pc == pc && be->is_slave == is_slave)
       return be;
 
   return NULL;
@@ -916,6 +919,7 @@ static struct block_link *dr_prepare_ext_branch(struct block_entry *owner, u32 p
 
   // prepare link and add to outgoing list of owner
   bl->tcache_id = tcache_id;
+  bl->is_slave = is_slave;
   bl->target_pc = pc;
   bl->jump = tcache_ptr;
   bl->blx = NULL;
@@ -1077,14 +1081,14 @@ static void dr_rm_block_entry(struct block_desc *bd, int tcache_id, u32 nolit, i
 }
 
 static struct block_desc *dr_find_inactive_block(int tcache_id, u16 crc,
-  u32 addr, int size, u32 addr_lit, int size_lit)
+  u32 addr, int size, u32 addr_lit, int size_lit, int is_slave)
 {
   struct block_list **head = &inactive_blocks[tcache_id];
   struct block_list *current;
 
   for (current = *head; current != NULL; current = current->next) {
     struct block_desc *block = current->block;
-    if (block->crc == crc && block->addr == addr && block->size == size &&
+    if (block->is_slave == is_slave && block->crc == crc && block->addr == addr && block->size == size &&
         block->addr_lit == addr_lit && block->size_lit == size_lit)
     {
       rm_from_block_lists(block);
@@ -1123,6 +1127,7 @@ static struct block_desc *dr_add_block(int entries, u32 addr, int size,
   bd->tcache_ptr = tcache_ptr;
   bd->crc = crc;
   bd->active = 0;
+  bd->is_slave = is_slave;
   bd->list = NULL;
   bd->entry_count = 0;
 #if (DRC_DEBUG & 2)
@@ -1142,7 +1147,7 @@ static void dr_link_blocks(struct block_entry *be, int tcache_id)
 
   while (bl != NULL) {
     next = bl->next;
-    if (bl->target_pc == pc && (!bl->tcache_id || bl->tcache_id == tcache_id)) {
+    if (bl->target_pc == pc && bl->is_slave == be->is_slave && (!bl->tcache_id || bl->tcache_id == tcache_id)) {
       rm_from_hashlist_unresolved(bl, bl->tcache_id);
       dr_block_link(be, bl, 1);
     }
@@ -2784,6 +2789,41 @@ static void emit_sync_t_to_sr(void)
   }
 }
 
+/* Known literal address: keep live guest registers in the JIT register cache.
+ * Only a miss calls the ordinary bus/cache handler; a hit reads the real cached
+ * value (never a guessed constant) and already is this set's MRU way. */
+static void emit_cached_literal(sh2_reg_e dst,u32 address,int size)
+{
+  emit_sync_t_to_sr();
+  int result=rcache_get_reg(dst,RC_GR_WRITE,NULL);
+  int tag=rcache_get_tmp(),index=rcache_get_tmp();
+  u8 *done;
+  // CCR changes clear all MRU tags: a valid tag also proves CE is enabled.
+  emith_ctx_read(tag,(int)kega_sh2_cache_tag_offset()+((address>>4)&63)*4);
+  emith_and_r_imm(tag,0xfffff);
+  emith_cmp_r_imm(tag,address>>10);
+  EMITH_JMP_START(DCOND_NE);
+  emith_ctx_read(index,(int)kega_sh2_cache_data_offset()+((address>>4)&63)*4);
+  emith_add_r_imm(index,offsetof(SH2,data_array)+(address&15));
+  if(size==1)emith_read16s_r_r_r(result,CONTEXT_REG,index);
+  else {emith_read_r_r_r(result,CONTEXT_REG,index);emit_le_swap(result);}
+  done=tcache_ptr;
+  emith_jump_patchable(tcache_ptr);
+  EMITH_JMP_END(DCOND_NE);
+  unsigned saved=rcache_used_hregs_mask()&~(1u<<result);
+  emith_save_caller_regs(saved);
+  emith_pass_arg_imm(0,address);
+  emith_pass_arg_r(1,CONTEXT_REG);
+  if(size==1)emith_abicall(p32x_sh2_read16);
+  else emith_abicall(p32x_sh2_read32);
+  emith_move_r_r(result,RET_REG);
+  if(size==1)emith_sext(result,result,16);
+  emith_restore_caller_regs(saved);
+  emith_jump_patch(done,tcache_ptr,NULL);
+  rcache_free_tmp(index);rcache_free_tmp(tag);
+  rcache_set_x16(result,size==1,0);
+}
+
 // rd = @(arg0)
 static int emit_memhandler_read(int size)
 {
@@ -3272,7 +3312,7 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id);
 static void REGPARM(2) *sh2_translate(SH2 *sh2, int tcache_id)
 {
   ++kega_drc_stats.cache_misses;
-  if (kega_drc_failed) return NULL;
+  if (kega_drc_failed || !kega_drc_can_translate()) return NULL;
   if (setjmp(kega_drc_guard)) { kega_drc_guarded = 0; return NULL; }
   kega_drc_guarded = 1;
   void *code = sh2_translate_impl(sh2, tcache_id);
@@ -3344,7 +3384,7 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
 
   // if there is already a translated but inactive block, reuse it
   block = dr_find_inactive_block(tcache_id, crc, base_pc, end_pc - base_pc,
-    base_literals, end_literals - base_literals);
+    base_literals, end_literals - base_literals, sh2->is_slave);
 
 #if (DRC_DEBUG & (256|512))
   // remove any (partial) old blocks which might get in the way, to make sure
@@ -3508,6 +3548,7 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
       {
         entry = &block->entryp[v];
         entry->pc = pc;
+        entry->is_slave = sh2->is_slave;
         entry->idle_loop = 0;
         entry->tcache_ptr = tcache_ptr;
         entry->links = entry->o_links = NULL;
@@ -3663,6 +3704,28 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
       emith_restore_caller_regs(tmp);
     }
 #endif
+
+    /* The most recently used way in a set needs neither a lookup nor an
+       LRU update. Runtime metadata is invalidated on replacement/purge. */
+    if (pc < 0x20000000u && ((pc & 15u) == 0 || (op_flags[i] & OF_BTARGET))) {
+      unsigned cache_mask = 0;
+      for(u32 at=pc;at<end_pc && (at&~15u)==(pc&~15u);at+=2)cache_mask|=1u<<((at&15)/2);
+      emit_sync_t_to_sr();
+      tmp2 = rcache_get_tmp();
+      emith_ctx_read(tmp2, (int)kega_sh2_cache_tag_offset()+((pc>>4)&63)*4);
+      emith_and_r_imm(tmp2,0xfffffu|(cache_mask<<20));
+      emith_cmp_r_imm(tmp2,(pc>>10)|(cache_mask<<20));
+      EMITH_JMP_START(DCOND_EQ);
+      tmp = rcache_used_hregs_mask();
+      emith_save_caller_regs(tmp);
+      emith_pass_arg_r(0, CONTEXT_REG);
+      emith_pass_arg_imm(1, pc);
+      emith_pass_arg_imm(2, cache_mask);
+      emith_abicall(kega_drc_cache_fetch);
+      emith_restore_caller_regs(tmp);
+      EMITH_JMP_END(DCOND_EQ);
+      rcache_free_tmp(tmp2);
+    }
 
     // emit blx area if limits are approached
     if (blx_target_count && (blx_target_count > ARRAY_SIZE(blx_targets)-4 || 
@@ -3866,8 +3929,9 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
 
     case OP_LOAD_POOL:
 #if PROPAGATE_CONSTANTS
-      if ((opd->imm && opd->imm >= base_pc && opd->imm < end_literals) ||
-          p32x_sh2_mem_is_rom(opd->imm, sh2))
+      if ((opd->imm >= 0x20000000u || !(sh2->peri_regs[0x90/4]&0x100)) &&
+          ((opd->imm && opd->imm >= base_pc && opd->imm < end_literals) ||
+           p32x_sh2_mem_is_rom(opd->imm, sh2)))
       {
         if (opd->size == 2)
           u = FETCH32(opd->imm);
@@ -3878,6 +3942,10 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
       else
 #endif
       {
+        if(opd->imm && opd->imm<0x20000000u) {
+          emit_cached_literal(GET_Rn(),opd->imm,opd->size);
+          goto end_op;
+        }
         if (opd->imm != 0) {
           tmp = rcache_get_tmp_arg(0);
           emith_move_r_imm(tmp, opd->imm);
@@ -4675,10 +4743,17 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
         switch (GET_Fx())
         {
         case 1: // TAS.B @Rn  0100nnnn00011011
-          // XXX: is TAS working on 32X?
+          // TAS reads the bus, then writes through to a resident cache line.
           sr  = rcache_get_reg(SHR_SR, RC_GR_RMW, NULL);
           FLUSH_CYCLES(sr);
-          rcache_get_reg_arg(0, GET_Rn(), NULL);
+          tmp = rcache_get_tmp_arg(0);
+          tmp2 = rcache_get_reg(GET_Rn(), RC_GR_READ, NULL);
+          emith_move_r_r(tmp, tmp2);
+          rcache_free(tmp2);
+          emith_cmp_r_imm(tmp, 0x20000000u);
+          EMITH_SJMP_START(DCOND_HS);
+          emith_or_r_imm(tmp, 0x20000000u);
+          EMITH_SJMP_END(DCOND_HS);
           tmp = emit_memhandler_read(0);
           emith_clr_t_cond(sr);
           emith_cmp_r_imm(tmp, 0);
@@ -5296,6 +5371,28 @@ end_op:
   return block_entry_ptr;
 }
 
+static void emit_cache_read_hit(int size,int a,int tag,int index,int base) {
+  emith_tst_r_imm(a,0xe0000000u);
+  EMITH_JMP_START(DCOND_NE);
+  // CCR changes clear all MRU tags: a valid tag also proves CE is enabled.
+  emith_lsr(index,a,2);emith_and_r_imm(index,252);
+  emith_add_r_r_ptr_imm(base,CONTEXT_REG,(int)kega_sh2_cache_tag_offset());
+  emith_read_r_r_r(tag,base,index);emith_and_r_imm(tag,0xfffff);
+  emith_lsr(RET_REG,a,10);emith_cmp_r_r(tag,RET_REG);
+  EMITH_JMP_START(DCOND_NE);
+  emith_add_r_r_ptr_imm(base,CONTEXT_REG,(int)kega_sh2_cache_data_offset());
+  emith_read_r_r_r(index,base,index);
+  emith_and_r_r_imm(tag,a,15u&~((1u<<size)-1));
+  emith_add_r_r(index,tag);
+  emith_add_r_r_ptr_imm(base,CONTEXT_REG,offsetof(SH2,data_array));
+  if(size==0) {emit_le_ptr8(index);emith_read8s_r_r_r(RET_REG,base,index);}
+  else if(size==1)emith_read16s_r_r_r(RET_REG,base,index);
+  else {emith_read_r_r_r(RET_REG,base,index);emit_le_swap(RET_REG);}
+  emith_ret();
+  EMITH_JMP_END(DCOND_NE);
+  EMITH_JMP_END(DCOND_NE);
+}
+
 static void sh2_generate_utils(void)
 {
   int arg0, arg1, arg2, arg3, sr, tmp, tmp2;
@@ -5328,6 +5425,7 @@ static void sh2_generate_utils(void)
 
   // d = sh2_drc_read8(u32 a)
   sh2_drc_read8 = (void *)tcache_ptr;
+  emit_cache_read_hit(0,arg0,arg1,arg2,arg3);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read8_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);
@@ -5343,6 +5441,7 @@ static void sh2_generate_utils(void)
 
   // d = sh2_drc_read16(u32 a)
   sh2_drc_read16 = (void *)tcache_ptr;
+  emit_cache_read_hit(1,arg0,arg1,arg2,arg3);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read16_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);
@@ -5357,6 +5456,7 @@ static void sh2_generate_utils(void)
 
   // d = sh2_drc_read32(u32 a)
   sh2_drc_read32 = (void *)tcache_ptr;
+  emit_cache_read_hit(2,arg0,arg1,arg2,arg3);
   emith_ctx_read_ptr(arg1, offsetof(SH2, read32_map));
   EMITH_HINT_COND(DCOND_CS);
   emith_sh2_rcall(arg0, arg1, arg2, arg3);

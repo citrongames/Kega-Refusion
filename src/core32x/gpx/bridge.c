@@ -903,12 +903,14 @@ int kegarefusion_32x_state_prepare(const void *data,size_t size)
 {
     const uint8_t *p=data;uint64_t base,now,limit=MCYCLES_PER_LINE*313u;
     if(ctx)ctx->restore.ready=0;
-    if(!p || size!=kegarefusion_32x_state_size() || !snapshot_storage() || ctx->main_running ||
+    const size_t ram_size=ctx && ctx->ram_cart?16+ctx->ram_cart_bytes:0;
+    if(!p || !ctx || size<GPX32X_STATE_HEADER+ram_size ||
+       size>kegarefusion_32x_state_size() || !snapshot_storage() || ctx->main_running ||
        memcmp(p,"KR32X001",8) || get32(p+8)!=(ctx->ram_cart?2u:1u) || get32(p+12)!=size || get32(p+52)!=ctx->boot_identity ||
        get32(p+32)>limit || get32(p+36)>255 || get32(p+40)>313 ||
        get32(p+44)!=(unsigned)ctx->has_cart_rom)return 0;
     if(ctx->ram_cart) {
-        const uint8_t *r=p+GPX32X_STATE_HEADER+kega32x_state_encoded_size();
+        const uint8_t *r=p+size-ram_size;
         unsigned pages=ctx->ram_cart_bytes>>21;
         if(memcmp(r,"RAMC",4) || get32(r+4)!=ctx->ram_cart_bytes ||
            get32(r+8)>=pages || get32(r+12)>=pages ||
@@ -917,7 +919,7 @@ int kegarefusion_32x_state_prepare(const void *data,size_t size)
     }
     base=get64(p+16);
     if(base>UINT64_MAX-limit*2 ||
-       !kega32x_state_decode(ctx->snapshot,p+GPX32X_STATE_HEADER,kega32x_state_encoded_size()))return 0;
+       !kega32x_state_decode(ctx->snapshot,p+GPX32X_STATE_HEADER,size-GPX32X_STATE_HEADER-ram_size))return 0;
     /* Match every machine setter precondition before GPX mutates its state. */
     {
         const Kega32xBusState *live=&kega32x_machine_bus(ctx->machine)->s;

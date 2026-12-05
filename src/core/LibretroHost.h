@@ -322,6 +322,7 @@ private:
     quint64 ticksPerFrame_ = 0;
     QByteArray serializeCore(bool includeClock, qsizetype prefix = 0, qsizetype suffix = 0) const;
     QByteArray captureMoviePayload(bool checksum, bool includeClock) const;
+    qsizetype nativeStatePayloadSize(qsizetype bytes) const;
     bool restoreCore(const char* data, qsizetype size, bool transactional = true);
     struct Api;
     bool initialize(QString& error);

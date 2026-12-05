@@ -56,3 +56,15 @@ The optional substitute 32X boot programs in src/core32x/gpx/bootrom.h
 adapt pico/32x/memory.c at the same commit. Guest SH-2 code performs the
 cartridge setup done in pico/32x/32x.c upstream. The boot programs are
 emulator replacements, not Sega firmware dumps.
+
+Kega SH7604 cache integration (2026-12-05): compiler.c emits bounded runtime
+cache fetch/read-hit paths and avoids folding cached literal pools. The cache
+controller and serialized metadata live in src/core32x/sh2/sh2_interpreter.c,
+not in donor MD/CD code. Substitute boot programs enable/purge CCR like the
+original 32X firmware. No game-specific ROM-write workaround was imported.
+
+The SH-2 TAS read uses the host RBT callback to bypass cached data while its
+write still updates a resident line (SH7604 hardware manual 8.4.4). Translation
+entries/links distinguish both CPUs' private instruction-cache views without
+increasing the shared executable arena. Nested peer execution may reuse hot
+blocks, but cannot translate or recycle code under a suspended caller.

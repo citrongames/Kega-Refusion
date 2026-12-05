@@ -9,7 +9,8 @@
 enum { WIRE_HEADER = 24, BUS_BYTES = 628, PWM_BYTES = 45,
        CPU_BYTES = 4776, SOC_BYTES = 591,
        CONTROL_BYTES = BUS_BYTES + PWM_BYTES + CPU_BYTES*2 + SOC_BYTES*2 + 24,
-       MEMORY_BYTES = 512*1024, WIRE_BYTES = WIRE_HEADER + CONTROL_BYTES + MEMORY_BYTES };
+       MEMORY_BYTES = 512*1024, LEGACY_WIRE_BYTES = WIRE_HEADER + CONTROL_BYTES + MEMORY_BYTES,
+       CACHE_BYTES = (256*4+64)*2, WIRE_BYTES = LEGACY_WIRE_BYTES+CACHE_BYTES };
 static const uint8_t magic[8] = {'K','3','2','X','S','T','0','1'};
 static unsigned irq_level(const Kega32xBusState *s,unsigned cpu)
 {
@@ -172,6 +173,12 @@ static void control_wire(Wire *w,Kega32xControlState *s)
     u64(w,&s->now);
     assert(w->position==WIRE_HEADER+CONTROL_BYTES);
 }
+static void cache_wire(Wire *w,Kega32xControlState *s) {
+    for(unsigned c=0;c<2;c++) {
+        for(unsigned n=0;n<256;n++)u32(w,&s->cpu[c].cache_tags[n]);
+        for(unsigned n=0;n<64;n++)u8(w,&s->cpu[c].cache_lru[n]);
+    }
+}
 static int overlap(const void *a,size_t as,const void *b,size_t bs)
 {
     uintptr_t x=(uintptr_t)a,y=(uintptr_t)b;
@@ -202,24 +209,33 @@ static void memory_read(Wire *w,Kega32xMemory *m)
 }
 int kega32x_state_encode(const Kega32xMachineState *s,void *output,size_t capacity)
 {
-    Kega32xControlState control;Wire w;uint32_t version=2,length=WIRE_BYTES-WIRE_HEADER,vint,zero=0;
+    Kega32xControlState control;Wire w;uint32_t version=3,length=WIRE_BYTES-WIRE_HEADER,vint,zero=0;
     if(!s || !output || capacity<WIRE_BYTES || !kega32x_control_state_validate(&s->control) ||
        overlap(s,sizeof(*s),output,WIRE_BYTES))return 0;
     control=s->control;vint=control.bus.vint_armed;memcpy(output,magic,8);
     /* V2 uses one reserved header word without shifting the existing payload. */
     w=(Wire){output,NULL,8,WIRE_BYTES,0};u32(&w,&version);u32(&w,&length);u32(&w,&vint);u32(&w,&zero);
-    control_wire(&w,&control);memory_write(&w,&s->memory);assert(w.position==WIRE_BYTES);return 1;
+    control_wire(&w,&control);memory_write(&w,&s->memory);cache_wire(&w,&control);assert(w.position==WIRE_BYTES);return 1;
 }
 int kega32x_state_decode(Kega32xMachineState *s,const void *input,size_t size)
 {
     Kega32xControlState control={0};Wire w;uint32_t version=0,length=0,zero1=0,zero2=0;
-    if(!s || !input || size!=WIRE_BYTES || memcmp(input,magic,8) || overlap(s,sizeof(*s),input,size))return 0;
+    if(!s || !input || (size!=WIRE_BYTES && size!=LEGACY_WIRE_BYTES) || memcmp(input,magic,8) || overlap(s,sizeof(*s),input,size))return 0;
     w=(Wire){NULL,input,8,size,1};u32(&w,&version);u32(&w,&length);u32(&w,&zero1);u32(&w,&zero2);
-    if((version!=1 && version!=2) || length!=WIRE_BYTES-WIRE_HEADER || zero2 ||
+    if(version<1 || version>3 || length!=size-WIRE_HEADER || zero2 ||
+       (version==3 ? size!=WIRE_BYTES : size!=LEGACY_WIRE_BYTES) ||
        (version==1 ? zero1!=0 : zero1>3))return 0;
     control.version=KEGA32X_MACHINE_STATE_VERSION;control_wire(&w,&control);
     control.bus.vint_armed=(uint8_t)zero1;
+    if(version==3) {
+        Wire cache_reader=w;cache_reader.position=LEGACY_WIRE_BYTES;
+        cache_wire(&cache_reader,&control);
+    } else for(unsigned c=0;c<2;c++) {
+        if(control.cpu[c].version!=1)return 0;
+        control.cpu[c].version=KEGA_SH2_STATE_VERSION;
+        for(unsigned n=0;n<256;n++)control.cpu[c].cache_tags[n]=0x80000;
+    }
     if(!kega32x_control_state_validate(&control))return 0;
     /* All rejection paths precede the first destination write. */
-    s->control=control;memory_read(&w,&s->memory);assert(w.position==WIRE_BYTES);return 1;
+    s->control=control;memory_read(&w,&s->memory);assert(w.position==LEGACY_WIRE_BYTES);return 1;
 }

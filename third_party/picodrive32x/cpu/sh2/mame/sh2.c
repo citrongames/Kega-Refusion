@@ -1752,7 +1752,7 @@ INLINE void TAS(sh2_state *sh2, UINT32 n)
 	UINT32 temp;
 	sh2->ea = sh2->r[n];
 	/* Bus Lock enable */
-	temp = RB( sh2, sh2->ea );
+	temp = RBT( sh2, sh2->ea );
 	if (temp == 0)
 		sh2->sr |= T;
 	else

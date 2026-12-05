@@ -35,6 +35,10 @@ struct KegaSh2 {
     KegaSh2CoverageCallback coverage;
     void *coverage_user;
     unsigned coverage_mask;
+    uint32_t cache_tags[256];
+    uint8_t cache_lru[64];
+    uint8_t cache_code[256];
+    uint32_t cache_fast_tag[64],cache_fast_offset[64];
 
 };
 
@@ -96,7 +100,7 @@ static void cover_access(KegaSh2 *c, SH2 *s, unsigned kind, uint32_t address, un
         kega_sh2_cover_storage(c, kind, address, NULL, width);
 }
 
-static uint8_t raw_read8(SH2 *s, uint32_t a) {
+static uint8_t bus_read8(SH2 *s, uint32_t a) {
     uint32_t offset;
     const void *base=plain_base(s,a,&offset);
     if (base) {
@@ -108,7 +112,7 @@ static uint8_t raw_read8(SH2 *s, uint32_t a) {
     if (page) return (uint8_t)(page[index] >> ((a & 1) ? 0 : 8));
     KegaSh2 *c = owner(s); return c->host.read8(c->host.user, c, a);
 }
-static uint16_t raw_read16(SH2 *s, uint32_t a) {
+static uint16_t bus_read16(SH2 *s, uint32_t a) {
     uint32_t offset;
     const void *base=plain_base(s,a,&offset);
     if (base) return plain_word(base,offset & ~1u);
@@ -117,14 +121,14 @@ static uint16_t raw_read16(SH2 *s, uint32_t a) {
     if (page) return page[index];
     KegaSh2 *c = owner(s); return c->host.read16(c->host.user, c, a);
 }
-static uint16_t fetch16(SH2 *s, uint32_t a) {
+static uint16_t bus_fetch16(SH2 *s, uint32_t a) {
     uint32_t offset;
     const void *base=(a & 1u) ? NULL : plain_base(s,a,&offset);
     if (base) return plain_word(base,offset);
     KegaSh2 *c = owner(s);
-    return c->host.fetch16 ? c->host.fetch16(c->host.user, c, a) : raw_read16(s, a);
+    return c->host.fetch16 ? c->host.fetch16(c->host.user, c, a) : bus_read16(s, a);
 }
-static uint32_t raw_read32(SH2 *s, uint32_t a) {
+static uint32_t bus_read32(SH2 *s, uint32_t a) {
     uint32_t offset;
     const void *base=plain_base(s,a,&offset);
     if (base) {
@@ -137,28 +141,6 @@ static uint32_t raw_read32(SH2 *s, uint32_t a) {
     if (page && index < 0x7fff) return ((uint32_t)page[index] << 16) | page[index + 1];
     KegaSh2 *c = owner(s); return c->host.read32(c->host.user, c, a);
 }
-static uint8_t read8(SH2 *s, uint32_t a) {
-    KegaSh2 *c=owner(s);
-    if (c->coverage_mask & KEGA_SH2_COV_READ) cover_access(c,s,KEGA_SH2_COV_READ,a,1);
-    uint8_t value=raw_read8(s,a);
-    if(__builtin_expect((c->debug_mask & 2u)!=0,0))c->debug(c->debug_user,2,a,value,1);
-    return value;
-}
-static uint16_t read16(SH2 *s, uint32_t a) {
-    KegaSh2 *c=owner(s);
-    if (c->coverage_mask & KEGA_SH2_COV_READ) cover_access(c,s,KEGA_SH2_COV_READ,a,2);
-    uint16_t value=raw_read16(s,a);
-    if(__builtin_expect((c->debug_mask & 2u)!=0,0))c->debug(c->debug_user,2,a,value,2);
-    return value;
-}
-static uint32_t read32(SH2 *s, uint32_t a) {
-    KegaSh2 *c=owner(s);
-    if (c->coverage_mask & KEGA_SH2_COV_READ) cover_access(c,s,KEGA_SH2_COV_READ,a,4);
-    uint32_t value=raw_read32(s,a);
-    if(__builtin_expect((c->debug_mask & 2u)!=0,0))c->debug(c->debug_user,2,a,value,4);
-    return value;
-}
-
 /* Plain machine RAM has no write side effects other than translated code
    invalidation. Check the affected native word(s), including unaligned
    guest addresses and physical mirrors, before changing their contents. */
@@ -188,7 +170,7 @@ static inline bool store_plain(SH2 *s, uint32_t a, uint32_t v, unsigned size) {
     memcpy(base+offset,&word,sizeof(word));
     return true;
 }
-static void raw_write8(SH2 *s, uint32_t a, uint8_t v) {
+static void bus_write8(SH2 *s, uint32_t a, uint8_t v) {
     if (store_plain(s,a,v,1)) return;
     KegaSh2 *c = owner(s);
 #ifdef KEGA_SH2_DRC
@@ -196,7 +178,7 @@ static void raw_write8(SH2 *s, uint32_t a, uint8_t v) {
 #endif
     c->host.write8(c->host.user, c, a, v);
 }
-static void raw_write16(SH2 *s, uint32_t a, uint16_t v) {
+static void bus_write16(SH2 *s, uint32_t a, uint16_t v) {
     if (store_plain(s,a,v,2)) return;
     KegaSh2 *c = owner(s);
 #ifdef KEGA_SH2_DRC
@@ -204,13 +186,196 @@ static void raw_write16(SH2 *s, uint32_t a, uint16_t v) {
 #endif
     c->host.write16(c->host.user, c, a, v);
 }
-static void raw_write32(SH2 *s, uint32_t a, uint32_t v) {
+static void bus_write32(SH2 *s, uint32_t a, uint32_t v) {
     if (store_plain(s,a,v,4)) return;
     KegaSh2 *c = owner(s);
 #ifdef KEGA_SH2_DRC
     kega_sh2_drc_invalidate(c,a,4);
 #endif
     c->host.write32(c->host.user, c, a, v);
+}
+
+/* SH7604 functional unified cache: 64 sets, four 16-byte ways,
+ * write-through/no-write-allocate. Timing remains the existing bus model. */
+static unsigned cache_ccr(SH2 *s) { return (s->peri_regs[0x90/4]>>8)&255; }
+static inline __attribute__((always_inline)) int cache_lookup(KegaSh2 *c,uint32_t a) {
+    unsigned set=(a>>4)&63,tag=a>>10;
+    if((c->cache_fast_tag[set]&0xfffff)==tag)return (int)(c->cache_fast_offset[set]/16);
+    if(c->cache_tags[192+set]==tag)return 192+set;
+    if(c->cache_tags[128+set]==tag)return 128+set;
+    if(c->cache_tags[64+set]==tag)return 64+set;
+    if(c->cache_tags[set]==tag)return set;
+    return -1;
+}
+static inline __attribute__((always_inline)) void cache_used(KegaSh2 *c,unsigned index) {
+    static const uint8_t clear[4]={0x38,0x26,0x15,0x0b};
+    static const uint8_t setbits[4]={0,0x20,0x14,0x0b};
+    unsigned set=index&63,way=index>>6;
+    if((c->cache_fast_tag[set]&0xfffff)==c->cache_tags[index])return;
+    c->cache_fast_tag[set]=c->cache_tags[index]|((uint32_t)c->cache_code[index]<<20);
+    c->cache_fast_offset[set]=index*16;
+    c->cache_lru[set]=(c->cache_lru[set]&~clear[way])|setbits[way];
+}
+static void cache_mark_code(KegaSh2 *c,unsigned index,unsigned mask) {
+    c->cache_code[index]|=(uint8_t)mask;
+    if((c->cache_fast_tag[index&63]&0xfffff)==c->cache_tags[index])
+        c->cache_fast_tag[index&63]=c->cache_tags[index]|((uint32_t)c->cache_code[index]<<20);
+}
+static unsigned cache_victim(KegaSh2 *c,unsigned set,unsigned ccr) {
+    unsigned lru=c->cache_lru[set],way;
+    if(ccr&8)way=(lru&1)?2:3;
+    else if((lru&0x38)==0x38)way=0;
+    else if((lru&0x26)==6)way=1;
+    else if((lru&0x15)==1)way=2;
+    else way=3;
+    return way*64+set;
+}
+static inline __attribute__((always_inline)) uint32_t cache_value(SH2 *s,unsigned index,uint32_t a,unsigned size) {
+    const uint16_t *words=(const uint16_t *)(const void *)s->data_array;
+    unsigned off=index*8+((a&15)&~(size-1))/2;
+    if(size==1)return (words[off]>>((a&1)?0:8))&255;
+    if(size==2)return words[off];
+    return ((uint32_t)words[off]<<16)|words[off+1];
+}
+static inline __attribute__((always_inline)) void cache_store(SH2 *s,unsigned index,uint32_t a,uint32_t v,unsigned size) {
+    uint16_t *words=(uint16_t *)(void *)s->data_array;
+    unsigned off=index*8+((a&15)&~(size-1))/2;
+    if(size==1) { unsigned shift=(a&1)?0:8;words[off]=(words[off]&~(255u<<shift))|((v&255)<<shift); }
+    else if(size==2)words[off]=(uint16_t)v;
+    else {words[off]=(uint16_t)(v>>16);words[off+1]=(uint16_t)v;}
+}
+/* Translation metadata is not architectural state. Discard translated
+ * code only when removing a line would actually change its instruction words. */
+static void cache_discard_code(KegaSh2 *c,unsigned index) {
+    c->cache_fast_tag[index&63]=UINT32_MAX;
+#ifdef KEGA_SH2_DRC
+    if(c->cache_code[index] && !(c->cache_tags[index]&0x80000)) {
+        uint32_t a=(c->cache_tags[index]<<10)|((index&63)<<4);
+        if(c->host.can_idle_fetch && !c->host.can_idle_fetch(c->host.user,c,a,16)) {
+            kega_sh2_drc_flush();c->cache_code[index]=0;return;
+        }
+        uint32_t offset;
+        const uint8_t *plain=plain_base(&c->core,a,&offset);
+        const uint16_t *page=plain?NULL:rom_page(&c->core,a);
+        const uint8_t *mapped=plain?plain+offset:page?(const uint8_t *)(page+((a&0xffff)/2)):NULL;
+        /* Purging an unchanged native line need not peek eight separate words. */
+        if(!mapped || memcmp(c->core.data_array+index*16,mapped,16)) {
+            for(unsigned n=0;n<8;n++)if((c->cache_code[index]&(1u<<n)) &&
+                cache_value(&c->core,index,a+n*2,2)!=bus_fetch16(&c->core,a+n*2)) {
+                kega_sh2_drc_flush();break;
+            }
+        }
+    }
+#endif
+    c->cache_code[index]=0;
+}
+static unsigned cache_fill(KegaSh2 *c,SH2 *s,uint32_t a,unsigned ccr) {
+    unsigned index=cache_victim(c,(a>>4)&63,ccr);
+    cache_discard_code(c,index);
+    uint32_t base=a&~15u,offset;
+    const uint8_t *plain=plain_base(s,base,&offset);
+    const uint16_t *page=plain?NULL:rom_page(s,base);
+    /* Native-word mappings cannot cross a 4 KiB/64 KiB boundary here.
+     * MMIO still performs its four bus transfers. */
+    if(plain)memcpy(s->data_array+index*16,plain+offset,16);
+    else if(page)memcpy(s->data_array+index*16,page+((base&0xffff)/2),16);
+    else for(unsigned n=0;n<16;n+=4)cache_store(s,index,base+n,bus_read32(s,base+n),4);
+    c->cache_tags[index]=a>>10;
+    return index;
+}
+static inline __attribute__((always_inline)) uint32_t cache_read(SH2 *s,uint32_t a,unsigned size,bool code) {
+    KegaSh2 *c=owner(s);unsigned ccr=cache_ccr(s);int index;
+    if(a<0x20000000u && (ccr&1)) {
+        index=cache_lookup(c,a);
+        if(index<0 && !(ccr&(code?2:4))) {
+            index=(int)cache_fill(c,s,a,ccr);
+        }
+        if(index>=0) {cache_used(c,(unsigned)index);if(code)cache_mark_code(c,(unsigned)index,1u<<((a&15)/2));return cache_value(s,(unsigned)index,a,size);}
+    }
+    if((a>>29)==3 && size==4) {
+        unsigned set=(a>>4)&63;uint32_t tag=c->cache_tags[(ccr>>6)*64+set];
+        return ((tag&0x7ffff)<<10)|((uint32_t)c->cache_lru[set]<<4)|((tag&0x80000)?0:2);
+    }
+    if(code)return bus_fetch16(s,a);
+    return size==1?bus_read8(s,a):size==2?bus_read16(s,a):bus_read32(s,a);
+}
+void kega_sh2_cache_control(KegaSh2 *c,unsigned value) {
+    if(!c)return;
+    memset(c->cache_fast_tag,255,sizeof(c->cache_fast_tag));
+    unsigned count=(value&0x10)?256:0;
+    for(unsigned n=0;n<count;n++) {cache_discard_code(c,n);c->cache_tags[n]=0x80000;}
+    if(count)memset(c->cache_lru,0,sizeof(c->cache_lru));
+#ifdef KEGA_SH2_DRC
+    if((value^cache_ccr(&c->core))&1)kega_sh2_drc_flush();
+#endif
+}
+static inline __attribute__((always_inline)) void cache_write(SH2 *s,uint32_t a,uint32_t v,unsigned size) {
+    KegaSh2 *c=owner(s);unsigned ccr=cache_ccr(s);
+    if((a>>29)==2) {
+        int index=cache_lookup(c,a&0x1fffffff);
+        while(index>=0) {cache_discard_code(c,(unsigned)index);c->cache_tags[index]|=0x80000;index=cache_lookup(c,a&0x1fffffff);}
+        return;
+    }
+    if((a>>29)==3) {
+        if(size==4) {
+            unsigned set=(a>>4)&63,index=(ccr>>6)*64+set;
+            cache_discard_code(c,index);
+#ifdef KEGA_SH2_DRC
+            /* Changing the tag can make existing bytes executable elsewhere. */
+            kega_sh2_drc_flush();
+#endif
+            c->cache_tags[index]=((a>>10)&0x7ffff)|((a&4)?0:0x80000);
+            c->cache_lru[set]=(v>>6)&63;
+        }
+        return;
+    }
+#ifdef KEGA_SH2_DRC
+    if((a&0xe0000000u)==0xc0000000u) {
+        unsigned index=(a&0xfff)/16,mask=(size==4?3u:1u)<<(((a&15)&~(size-1))/2);
+        if((c->cache_code[index]&mask) && cache_value(s,index,a,size)!=v)kega_sh2_drc_flush();
+    }
+#endif
+    /* SH7604 8.4.3: cache-through writes also update resident lines. */
+    if(a<0x40000000u && (ccr&1)) {
+        int index=cache_lookup(c,a&0x1fffffffu);
+        if(index>=0) {
+#ifdef KEGA_SH2_DRC
+            unsigned mask=(size==4?3u:1u)<<(((a&15)&~(size-1))/2);
+            if((c->cache_code[index]&mask) && cache_value(s,(unsigned)index,a,size)!=v)kega_sh2_drc_flush();
+#endif
+            cache_store(s,(unsigned)index,a,v,size);cache_used(c,(unsigned)index);
+        }
+    }
+    if(size==1)bus_write8(s,a,(uint8_t)v);else if(size==2)bus_write16(s,a,(uint16_t)v);else bus_write32(s,a,v);
+}
+static uint8_t raw_read8(SH2 *s,uint32_t a) {return (uint8_t)cache_read(s,a,1,false);}
+static uint16_t raw_read16(SH2 *s,uint32_t a) {return (uint16_t)cache_read(s,a,2,false);}
+static uint32_t raw_read32(SH2 *s,uint32_t a) {return cache_read(s,a,4,false);}
+static uint16_t fetch16(SH2 *s,uint32_t a) {return (uint16_t)cache_read(s,a,2,true);}
+static void raw_write8(SH2 *s,uint32_t a,uint8_t v) {cache_write(s,a,v,1);}
+static void raw_write16(SH2 *s,uint32_t a,uint16_t v) {cache_write(s,a,v,2);}
+static void raw_write32(SH2 *s,uint32_t a,uint32_t v) {cache_write(s,a,v,4);}
+
+static uint8_t read8(SH2 *s, uint32_t a) {
+    KegaSh2 *c=owner(s);
+    if (c->coverage_mask & KEGA_SH2_COV_READ) cover_access(c,s,KEGA_SH2_COV_READ,a,1);
+    uint8_t value=raw_read8(s,a);
+    if(__builtin_expect((c->debug_mask & 2u)!=0,0))c->debug(c->debug_user,2,a,value,1);
+    return value;
+}
+static uint16_t read16(SH2 *s, uint32_t a) {
+    KegaSh2 *c=owner(s);
+    if (c->coverage_mask & KEGA_SH2_COV_READ) cover_access(c,s,KEGA_SH2_COV_READ,a,2);
+    uint16_t value=raw_read16(s,a);
+    if(__builtin_expect((c->debug_mask & 2u)!=0,0))c->debug(c->debug_user,2,a,value,2);
+    return value;
+}
+static uint32_t read32(SH2 *s, uint32_t a) {
+    KegaSh2 *c=owner(s);
+    if (c->coverage_mask & KEGA_SH2_COV_READ) cover_access(c,s,KEGA_SH2_COV_READ,a,4);
+    uint32_t value=raw_read32(s,a);
+    if(__builtin_expect((c->debug_mask & 2u)!=0,0))c->debug(c->debug_user,2,a,value,4);
+    return value;
 }
 
 static void write8(SH2 *s, uint32_t a, uint8_t value) {
@@ -238,6 +403,8 @@ typedef uint16_t UINT16;
 typedef uint32_t UINT32;
 #define sh2_state SH2
 #define RB(s,a) read8((s),(a))
+/* TAS bypasses the cache only for its read (SH7604 8.4.4). */
+#define RBT(s,a) read8((s), (a)<0x20000000u ? (a)|0x20000000u : (a))
 #define RW(s,a) read16((s),(a))
 #define RL(s,a) read32((s),(a))
 #define WB(s,a,v) write8((s),(a),(uint8_t)(v))
@@ -441,8 +608,9 @@ bool kega_sh2_reset(KegaSh2 *cpu) {
     memset(s->rts_cache, -1, sizeof(s->rts_cache));
     memset(s->branch_cache, -1, sizeof(s->branch_cache));
     cpu->cycles = 0; cpu->stop = false;
+    kega_sh2_cache_control(cpu,0x10);
     /* Reset vector reads are initialization, outside an executing CPU slice. */
-    s->pc = raw_read32(s, 0); s->r[15] = raw_read32(s, 4); s->sr = I;
+    s->pc = bus_read32(s, 0); s->r[15] = bus_read32(s, 4); s->sr = I;
     return true;
 }
 uint32_t kega_sh2_run(KegaSh2 *cpu, uint32_t budget) {
@@ -530,6 +698,8 @@ bool kega_sh2_get_state(const KegaSh2 *cpu, KegaSh2State *state) {
 #undef EXPORT
     state->state &= ~(SH2_STATE_RUN | SH2_IN_DRC);
     state->cycles = cpu->cycles;
+    memcpy(state->cache_tags,cpu->cache_tags,sizeof(state->cache_tags));
+    memcpy(state->cache_lru,cpu->cache_lru,sizeof(state->cache_lru));
     return true;
 }
 bool kega_sh2_validate_state(const KegaSh2State *state) {
@@ -540,6 +710,8 @@ bool kega_sh2_validate_state(const KegaSh2State *state) {
         (state->state & (SH2_STATE_RUN | SH2_IN_DRC))) return false;
     pending = state->pending_irl > state->pending_int_irq
         ? state->pending_irl : state->pending_int_irq;
+    for(unsigned n=0;n<256;n++)if(state->cache_tags[n]>0xfffff)return false;
+    for(unsigned n=0;n<64;n++)if(state->cache_lru[n]>63)return false;
     if (state->pending_level != pending || state->poll_cnt > INT_MAX) return false;
     return true;
 }
@@ -552,6 +724,10 @@ bool kega_sh2_set_state(KegaSh2 *cpu, const KegaSh2State *state) {
     STATE_FIELDS(IMPORT)
 #undef IMPORT
     cpu->cycles = state->cycles;
+    memcpy(cpu->cache_tags,state->cache_tags,sizeof(cpu->cache_tags));
+    memcpy(cpu->cache_lru,state->cache_lru,sizeof(cpu->cache_lru));
+    memset(cpu->cache_code,0,sizeof(cpu->cache_code));
+    memset(cpu->cache_fast_tag,255,sizeof(cpu->cache_fast_tag));
     cpu->core.icount = 0; cpu->core.cycles_timeslice = 0;
     cpu->core.rts_cache_idx = 0;
     memset(cpu->core.rts_cache, -1, sizeof(cpu->core.rts_cache));
@@ -570,7 +746,31 @@ u32 kega_sh2_host_read(SH2 *s,u32 a,unsigned width) {
 void kega_sh2_host_write(SH2 *s,u32 a,u32 v,unsigned width) {
     if(width==8) raw_write8(s,a,(uint8_t)v); else if(width==16) raw_write16(s,a,(uint16_t)v); else raw_write32(s,a,v);
 }
-u16 kega_sh2_host_fetch(SH2 *s,u32 a) { return fetch16(s,a); }
+u16 kega_sh2_host_fetch(SH2 *s,u32 a) {
+    int index;
+    if(a<0x20000000u && (cache_ccr(s)&1) && (index=cache_lookup(owner(s),a))>=0) {
+        cache_mark_code(owner(s),(unsigned)index,1u<<((a&15)/2));
+        return (uint16_t)cache_value(s,(unsigned)index,a,2);
+    }
+    return bus_fetch16(s,a); /* Translation is a side-effect-free peek. */
+}
+size_t kega_sh2_cache_tag_offset(void) {return offsetof(KegaSh2,cache_fast_tag);}
+size_t kega_sh2_cache_data_offset(void) {return offsetof(KegaSh2,cache_fast_offset);}
+void kega_sh2_cache_fetch(SH2 *s,u32 a,unsigned mask) {
+    unsigned ccr=cache_ccr(s);
+    if(a>=0x20000000u || !(ccr&1))return;
+    KegaSh2 *c=owner(s);
+    int index=cache_lookup(c,a);
+    if(index<0) {
+        if(ccr&2) {(void)bus_fetch16(s,a);return;}
+        index=(int)cache_fill(c,s,a,ccr);
+    }
+    /* The translated instruction already has its value. Perform only the
+     * architectural line allocation/LRU access and mark the executed words. */
+    cache_used(c,(unsigned)index);
+    cache_mark_code(c,(unsigned)index,mask);
+}
+
 bool kega_sh2_host_fetch_is_pure(SH2 *s,u32 a,size_t bytes) {
     KegaSh2 *c=owner(s);
     /* Legacy DRC hosts already promise pure code fetches. A supplied predicate

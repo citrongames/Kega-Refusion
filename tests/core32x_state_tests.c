@@ -46,7 +46,7 @@ int main(void)
     Trace actual={0},baseline;unsigned i;
     saved=malloc(sizeof(*saved));decoded=malloc(sizeof(*decoded));before=malloc(sizeof(*before));
     wire=malloc(bytes);other=malloc(bytes);expected=malloc(bytes);
-    CHECK(saved && decoded && before && wire && other && expected && bytes==535743);
+    CHECK(saved && decoded && before && wire && other && expected && bytes==537919);
     program(master,0x06000100);program(slave,0x06000104);
     host.userdata=&actual;host.audio_delta=audio;
     m=kega32x_machine_create(&host,master,sizeof(master),slave,sizeof(slave),0,0);CHECK(m);
@@ -71,16 +71,18 @@ int main(void)
     kega32x_bus_write16(bus,KEGA32X_M68K,0x34,4,1000);
     kega32x_bus_write16(bus,KEGA32X_M68K,0x36,8,1000);
     CHECK(kega32x_machine_get_state(m,saved));CHECK(kega32x_state_validate(saved));
+    saved->control.cpu[0].cache_tags[99]=0x1234;
+    saved->control.cpu[0].cache_lru[35]=0x2a;
     CHECK(kega32x_state_encode(saved,wire,bytes));
-    CHECK(!memcmp(wire,"K32XST01",8) && wire[8]==2 && !wire[9] && !wire[10] && !wire[11]);
-    CHECK(wire[bytes-2]==0xb2 && wire[bytes-1]==0xa1);
+    CHECK(!memcmp(wire,"K32XST01",8) && wire[8]==3 && !wire[9] && !wire[10] && !wire[11]);
+    CHECK(wire[535741]==0xb2 && wire[535742]==0xa1);
     CHECK(wire[24+11431+262144-2]==0xd4 && wire[24+11431+262144-1]==0xc3);
     CHECK(kega32x_state_decode(decoded,wire,bytes));
     CHECK(kega32x_state_encode(decoded,other,bytes) && !memcmp(wire,other,bytes));
     memset(before,0x5a,sizeof(*before));memcpy(decoded,before,sizeof(*decoded));
     CHECK(decode_rejects(decoded,wire,bytes-1,before));CHECK(decode_rejects(decoded,wire,bytes+1,before));
     memcpy(other,wire,bytes);other[0]^=1;CHECK(decode_rejects(decoded,other,bytes,before));
-    memcpy(other,wire,bytes);other[8]=3;CHECK(decode_rejects(decoded,other,bytes,before));
+    memcpy(other,wire,bytes);other[8]=4;CHECK(decode_rejects(decoded,other,bytes,before));
     memcpy(other,wire,bytes);other[16]=1;CHECK(decode_rejects(decoded,other,bytes,before));
     memcpy(other,wire,bytes);other[20]=1;CHECK(decode_rejects(decoded,other,bytes,before));
     memcpy(other,wire,bytes);other[24+614]=9;CHECK(decode_rejects(decoded,other,bytes,before));
@@ -99,6 +101,7 @@ int main(void)
     CHECK(!kega32x_machine_set_state(m,decoded) && actual.count==i);
     CHECK(kega32x_machine_get_state(m,before) && kega32x_state_encode(before,other,bytes) && !memcmp(other,expected,bytes));
     CHECK(kega32x_state_decode(decoded,wire,bytes));
+    CHECK(kega32x_machine_set_state(m,decoded));
     actual.count=0;future(m);baseline=actual;
     CHECK(kega32x_machine_get_state(m,before) && kega32x_state_encode(before,expected,bytes));
     CHECK(kega32x_machine_set_state(m,decoded));
@@ -135,10 +138,15 @@ int main(void)
     /* Version 1 kept the same payload with the VINT header word reserved.
        Restore the already asserted signal and wait for the next real edge. */
     memcpy(other,wire,bytes);other[8]=1;other[16]=0;
-    CHECK(kega32x_state_decode(decoded,other,bytes) &&
+    const size_t legacy=bytes-2176;
+    uint32_t legacy_payload=(uint32_t)legacy-24;
+    for(unsigned n=0;n<4;n++)other[12+n]=(uint8_t)(legacy_payload>>(8*n));
+    other[24+628+45]=1;other[24+628+45+4776]=1;
+    CHECK(kega32x_state_decode(decoded,other,legacy) &&
           decoded->control.version==KEGA32X_MACHINE_STATE_VERSION &&
           decoded->control.bus.vint_armed==0 &&
           decoded->control.bus.irq_pending[1]==KEGA32X_IRQ_VINT);
+    CHECK(decoded->control.cpu[0].cache_tags[0]==0x80000);
     CHECK(kega32x_machine_set_state(m,decoded));
     kega32x_bus_write16(bus,KEGA32X_MASTER,0,8,1600);
     CHECK(!bus->s.irq_pending[0] && bus->s.irq_pending[1]==KEGA32X_IRQ_VINT);

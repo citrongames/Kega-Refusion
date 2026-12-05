@@ -14,7 +14,7 @@ typedef struct Fixture {
     uint8_t memory[0x2000];
     unsigned reads[3], writes[3], notifications, acknowledgements, fetches;
     uint64_t reported_cycles;
-    bool clear_irq, stop_on_write, nested;
+    bool clear_irq, stop_on_write, nested, read_only;
     uint32_t wait, raise_at;
     KegaSh2 *peer;
 } Fixture;
@@ -27,11 +27,11 @@ static void put32(Fixture *f, uint32_t a, uint32_t v) {
     put16(f, a, (uint16_t)(v >> 16)); put16(f, a + 2, (uint16_t)v);
 }
 static uint8_t rb(void *user, KegaSh2 *cpu, uint32_t a) {
-    Fixture *f = user; (void)cpu;
+    a &= 0x1fffffffu; Fixture *f = user; (void)cpu;
     assert(a < sizeof(f->memory)); ++f->reads[0]; return f->memory[a];
 }
 static uint16_t rw(void *user, KegaSh2 *cpu, uint32_t a) {
-    Fixture *f = user;
+    a &= 0x1fffffffu; Fixture *f = user;
     assert(a + 1 < sizeof(f->memory)); ++f->reads[1];
     if (f->raise_at && f->raise_at == a) {
         f->raise_at = 0; assert(kega_sh2_set_irq(cpu, 8));
@@ -47,22 +47,22 @@ static uint16_t fetch(void *user, KegaSh2 *cpu, uint32_t a) {
     Fixture *f = user; ++f->fetches; return rw(user, cpu, a);
 }
 static uint32_t rl(void *user, KegaSh2 *cpu, uint32_t a) {
-    Fixture *f = user; (void)cpu;
+    a &= 0x1fffffffu; Fixture *f = user; (void)cpu;
     assert(a + 3 < sizeof(f->memory)); ++f->reads[2];
     return (uint32_t)f->memory[a] << 24 | (uint32_t)f->memory[a + 1] << 16 |
         (uint32_t)f->memory[a + 2] << 8 | f->memory[a + 3];
 }
 static void wb(void *user, KegaSh2 *cpu, uint32_t a, uint8_t v) {
-    Fixture *f = user;
-    assert(a < sizeof(f->memory)); ++f->writes[0]; f->memory[a] = v;
+    a &= 0x1fffffffu; Fixture *f = user;
+    assert(a < sizeof(f->memory)); ++f->writes[0]; if(!f->read_only)f->memory[a] = v;
     if (f->wait) assert(kega_sh2_add_wait_cycles(cpu, f->wait));
     if (f->stop_on_write) kega_sh2_end_run(cpu);
 }
 static void ww(void *user, KegaSh2 *cpu, uint32_t a, uint16_t v) {
-    Fixture *f = user; (void)cpu; ++f->writes[1]; put16(f, a, v);
+    a &= 0x1fffffffu; Fixture *f = user; (void)cpu; ++f->writes[1]; if(!f->read_only)put16(f, a, v);
 }
 static void wl(void *user, KegaSh2 *cpu, uint32_t a, uint32_t v) {
-    Fixture *f = user; (void)cpu; ++f->writes[2]; put32(f, a, v);
+    a &= 0x1fffffffu; Fixture *f = user; (void)cpu; ++f->writes[2]; if(!f->read_only)put32(f, a, v);
 }
 static unsigned ack(void *user, KegaSh2 *cpu, unsigned level) {
     Fixture *f = user; ++f->acknowledgements;
@@ -163,7 +163,30 @@ static void test_debug_irq(KegaSh2 *cpu, Fixture *f) {
     }
 }
 
+static void test_cache(void) {
+    Fixture f={0};KegaSh2 *cpu=create(&f,false);
+    f.read_only=true;
+    const uint16_t code[]={0x6312,0x2102,0x6412,0x6522,0x2602,0x6862,0x2702,0x6912,0x0009};
+    for(unsigned n=0;n<sizeof(code)/2;n++)put16(&f,0x100+n*2,code[n]);
+    put32(&f,0x1000,0x12345678);put32(&f,0x1800,0x10203040);
+    KegaSh2State st=state(cpu);st.pc=0x20000100;st.r[0]=0xa1b2c3d4;
+    st.r[1]=0x1000;st.r[2]=0x20001000;st.r[6]=0x1800;st.r[7]=0x40001000;
+    st.peri_regs[0x90/4]=0x100;assert(kega_sh2_set_state(cpu,&st));
+    assert(kega_sh2_run(cpu,4)==4);
+    st=state(cpu);
+    assert(st.r[3]==0x12345678 && st.r[4]==0xa1b2c3d4 && st.r[5]==0x12345678);
+    assert(rl(&f,cpu,0x1000)==0x12345678); /* ROM itself remains immutable. */
+    KegaSh2State saved=st;
+    assert(kega_sh2_run(cpu,4)==4);st=state(cpu);
+    assert(st.r[8]==0x10203040 && st.r[9]==0x12345678); /* No allocation on write miss; purge. */
+    assert(kega_sh2_set_state(cpu,&saved));f.reported_cycles=saved.cycles;
+    assert(kega_sh2_run(cpu,4)==4);KegaSh2State again=state(cpu);
+    assert(!memcmp(&st,&again,sizeof(st)));
+    kega_sh2_destroy(cpu);
+}
+
 int main(void) {
+    test_cache();
     Fixture master = {0}, slave = {0};
     KegaSh2 *a = create(&master, false), *b = create(&slave, true);
     kega_sh2_set_peer(a, b); kega_sh2_set_peer(b, a);
