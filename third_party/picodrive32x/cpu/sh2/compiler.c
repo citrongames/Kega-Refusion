@@ -3382,6 +3382,8 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
   if (base_literals == end_literals) // map empty lit section to end of code
     base_literals = end_literals = end_pc;
 
+  kega_sh2_cache_code_range(sh2,base_pc,end_pc);
+
   // if there is already a translated but inactive block, reuse it
   block = dr_find_inactive_block(tcache_id, crc, base_pc, end_pc - base_pc,
     base_literals, end_literals - base_literals, sh2->is_slave);

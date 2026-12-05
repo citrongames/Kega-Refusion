@@ -749,10 +749,22 @@ void kega_sh2_host_write(SH2 *s,u32 a,u32 v,unsigned width) {
 u16 kega_sh2_host_fetch(SH2 *s,u32 a) {
     int index;
     if(a<0x20000000u && (cache_ccr(s)&1) && (index=cache_lookup(owner(s),a))>=0) {
-        cache_mark_code(owner(s),(unsigned)index,1u<<((a&15)/2));
+        /* Compilation also peeks at literal pools for analysis/CRC. Only
+         * runtime instruction fetches may mark bytes as translated code. */
         return (uint16_t)cache_value(s,(unsigned)index,a,2);
     }
     return bus_fetch16(s,a); /* Translation is a side-effect-free peek. */
+}
+/* Mark only decoded instruction words, never the literal pool scanned by
+ * the compiler. Include resident future lines so self-modifying code cannot
+ * change a compiled instruction before its runtime fetch guard is reached. */
+void kega_sh2_cache_code_range(SH2 *s,u32 start,u32 end) {
+    if(start>=0x20000000u || !(cache_ccr(s)&1))return;
+    KegaSh2 *c=owner(s);
+    for(u32 a=start;a<end;a+=2) {
+        int index=cache_lookup(c,a);
+        if(index>=0)cache_mark_code(c,(unsigned)index,1u<<((a&15)/2));
+    }
 }
 size_t kega_sh2_cache_tag_offset(void) {return offsetof(KegaSh2,cache_fast_tag);}
 size_t kega_sh2_cache_data_offset(void) {return offsetof(KegaSh2,cache_fast_offset);}

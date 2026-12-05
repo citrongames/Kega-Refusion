@@ -68,3 +68,7 @@ write still updates a resident line (SH7604 hardware manual 8.4.4). Translation
 entries/links distinguish both CPUs' private instruction-cache views without
 increasing the shared executable arena. Nested peer execution may reuse hot
 blocks, but cannot translate or recycle code under a suspended caller.
+
+Compiler cache-code tracking marks decoded instruction ranges only; literal
+pool analysis/CRC peeks are pure reads and cannot turn data writes into full
+translation flushes (After Burner regression, 2026-12-05).

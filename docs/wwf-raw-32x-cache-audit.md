@@ -2,6 +2,8 @@
 
 Date: 2026-12-05. Baseline: `5353f25`. Scope: the shared 32X and CD+32X hardware, not a game-specific patch.
 
+Follow-up: [After Burner carrier-start regression](afterburner-32x-cache-regression.md) found and corrected literal-pool peeks incorrectly marked as code. The original audit did not cover that game.
+
 ## Defect and fix
 
 WWF Raw computes palette values in a resident SH-2 cache line backed by **read-only cartridge ROM**. The slave code around `$023E4C14` writes intermediate values at `$023E4C8C`, `$023E4C90` and `$023E4C94`; the palette store around `$023E4CC4` subsequently writes the 32X palette window `$20004200–$200043FF`. Ignoring all ROM writes lost these intermediate cached values, leaving logos, backgrounds, portraits and statistics missing. Making the ROM writable would hide the defect rather than implement the device.

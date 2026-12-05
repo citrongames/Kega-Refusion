@@ -39,6 +39,7 @@ bool kega_drc_code_same_span(u32, u32, SH2 *);
 u16 kega_drc_fetch16(SH2 *, u32);
 size_t kega_sh2_cache_tag_offset(void);
 size_t kega_sh2_cache_data_offset(void);
+void kega_sh2_cache_code_range(SH2 *s,u32 start,u32 end);
 void kega_sh2_cache_fetch(SH2 *,u32,unsigned);
 void kega_drc_cache_fetch(SH2 *,u32,unsigned);
 void *p32x_sh2_get_mem_ptr(u32, u32 *, SH2 *);

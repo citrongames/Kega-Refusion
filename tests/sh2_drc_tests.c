@@ -484,7 +484,61 @@ static void cached_self_modification(void) {
     assert(r16(b,NULL,0x02000304)==0xe001);
     kega_sh2_drc_disable();kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);free(a);free(b);free(peer);
 }
+/* A literal is data even when the compiler peeks at it for CRC/analysis.
+ * Updating a resident ROM-backed variable must not recycle unrelated code. */
+static void cached_literal_write_loop(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+    assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+    const uint16_t code[]={0xd13f,0x7101,0x2212,0xaffb,9};
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;
+        for(unsigned n=0;n<5;n++)put(f,0x400+n*2,code[n]);
+        w32(f,NULL,0x02000500,20);f->readonly_rom=true;
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=0x02000400;st.r[2]=0x02000500;st.peri_regs[0x90/4]=0x100;
+        unsigned line=192+0x10;st.cache_tags[line]=st.r[2]>>10;
+        uint16_t words[8]={0,20,0,0,0,0,0,0};
+        memcpy(st.data_array+line*16,words,sizeof(words));
+        assert(kega_sh2_set_state(f->cpu,&st));
+    }
+    assert(kega_sh2_drc_enable(b->cpu,peer->cpu));kega_sh2_drc_reset_stats();
+    for(unsigned n=0;n<100;n++) {
+        unsigned used[2]={0,0};
+        while(used[0]<60)used[0]+=kega_sh2_run(a->cpu,60-used[0]);
+        while(used[1]<60)used[1]+=kega_sh2_run(b->cpu,60-used[1]);
+        assert(used[0]==used[1]);compare(a,b);
+    }
+    KegaSh2State st;assert(kega_sh2_get_state(b->cpu,&st));assert(st.r[1]==1020);
+    assert(r32(b,NULL,0x02000500)==20);
+    KegaSh2DrcStats stats;kega_sh2_drc_get_stats(&stats);assert(stats.cache_misses<8);
+    kega_sh2_drc_disable();kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);
+    free(a);free(b);free(peer);
+}
+static void cached_future_instruction_write(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+    assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;
+        put(f,0x300,0x2211);for(unsigned n=1;n<8;n++)put(f,0x300+n*2,9);
+        put(f,0x310,0xe001);put(f,0x312,0xaffe);put(f,0x314,9);
+        f->readonly_rom=true;
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=0x02000300;st.r[1]=0xe007;st.r[2]=0x02000310;st.peri_regs[0x90/4]=0x100;
+        unsigned line=192+0x31;st.cache_tags[line]=st.r[2]>>10;
+        uint16_t words[8]={0xe001,0xaffe,9,0,0,0,0,0};
+        memcpy(st.data_array+line*16,words,sizeof(words));
+        assert(kega_sh2_set_state(f->cpu,&st));
+    }
+    assert(kega_sh2_drc_enable(b->cpu,peer->cpu));
+    for(unsigned j=0;j<2;j++) {Fixture *f=j?b:a;unsigned used=0;while(used<90)used+=kega_sh2_run(f->cpu,90-used);}
+    compare(a,b);
+    KegaSh2State st;assert(kega_sh2_get_state(b->cpu,&st));assert(st.r[0]==7);
+    assert(r16(b,NULL,0x02000310)==0xe001);
+    kega_sh2_drc_disable();kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);
+    free(a);free(b);free(peer);
+}
 int main(void) {
+    cached_literal_write_loop();cached_future_instruction_write();
     cache_alias_tas();private_cached_code();cache_replacement();hot_nested_peer();
     hardware_cache();cached_self_modification();
     rom_page_reads();
