@@ -39,6 +39,25 @@ void set_cpu_sr(void (*set_reg)(m68k_register_t, unsigned), unsigned value)
 }
 unsigned cpu_stopped(const m68ki_cpu_core *cpu) { return cpu->stopped; }
 void set_cpu_cycles(m68ki_cpu_core *cpu, unsigned cycles) { cpu->cycles = cycles; }
+void set_cpu_stopped(m68ki_cpu_core *cpu, unsigned flags) { cpu->stopped = flags; }
+static void discard_dma(unsigned length) { (void)length; }
+void arm_completion(external_t *storage, unsigned gfx_completion)
+{
+  cd_hw_t *cd = &storage->cd_hw;
+  cd->regs[0x32 >> 1].byte.l = 0;
+  if (gfx_completion) {
+    cd->regs[0x02 >> 1].byte.l = 0;
+    cd->regs[0x58 >> 1].byte.h = 0x80;
+    cd->regs[0x64 >> 1].byte.l = 0;
+    cd->gfx_hw.cycles = 0;
+    cd->gfx_hw.cyclesPerLine = 16;
+  } else {
+    cd->cdc_hw.cycles[0] = 0;
+    cd->cdc_hw.dbc.w = 7;
+    cd->cdc_hw.ifctrl = 0;
+    cd->cdc_hw.dma_w = discard_dma;
+  }
+}
 int prg_ram_accessible(const m68ki_cpu_core *cpu)
 {
   return !cpu->memory_map[0x42].read16 && !cpu->memory_map[0x42].write16;
@@ -95,6 +114,8 @@ def build_native(source, directory):
         function.argtypes, function.restype = [P], U
     native.set_cpu_sr.argtypes, native.set_cpu_sr.restype = [P, U], None
     native.set_cpu_cycles.argtypes, native.set_cpu_cycles.restype = [P, U], None
+    native.set_cpu_stopped.argtypes, native.set_cpu_stopped.restype = [P, U], None
+    native.arm_completion.argtypes, native.arm_completion.restype = [P, U], None
     native.load_sub_program.argtypes = [P, C.POINTER(C.c_uint16), U]
     native.load_sub_program.restype = None
     return native
@@ -220,6 +241,43 @@ class Fixture:
                          disabled, busreq, reset)),
         }
 
+
+    def polling_stop_checks(self):
+        results = []
+        # Enter polling through an original program, assert real BUSREQ/RESET,
+        # then modify the polled mailbox while replacing the Sub CPU program.
+        for runner_name in ("s68k_run", "kegarefusion_s68k_run"):
+            runner = self.function(runner_name, None, U)
+            for width in (8, 16):
+                for control in (0, 3):
+                    self.reset()
+                    self.write8(RESET_BUSREQ, control)
+                    before = self.native.cpu_pc(self.sub)
+                    write = self.write8 if width == 8 else self.write16
+                    write(0xA12010, 0x12)
+                    retained = self.native.cpu_stopped(self.sub) == HALT
+                    runner(4096)
+                    results.append({"path": runner_name, "width": width,
+                                    "control": control, "pass": bool(retained and
+                                        self.native.cpu_pc(self.sub) == before and
+                                        self.native.prg_ram_accessible(self.main))})
+        # The same idle flags are woken by DMA, GFX and the reverse mailbox.
+        # Seed the combined flags directly to isolate each completion source.
+        for hardware_stop in (0, 1, 2, 4):
+            for kind, poll_mask in (("cdc", 1 << 4), ("gfx", 1 << 8)):
+                self.reset(poll=False)
+                self.native.set_cpu_stopped(self.sub, hardware_stop | poll_mask)
+                self.native.arm_completion(self.address("ext"), int(kind == "gfx"))
+                update = self.function("cdc_dma_update" if kind == "cdc" else "gfx_update", None, U)
+                update(4096)
+                results.append({"path": kind, "stop": hardware_stop,
+                                "pass": self.native.cpu_stopped(self.sub) == hardware_stop})
+            self.reset(poll=False)
+            self.native.set_cpu_stopped(self.main, hardware_stop | (3 << 16))
+            self.sub_write(0xFF8020, 0x1234)
+            results.append({"path": "main_mailbox", "stop": hardware_stop,
+                            "pass": self.native.cpu_stopped(self.main) == hardware_stop})
+        return results
 
     def rte_boundary(self, runner_name):
         self.reset(poll=False)
@@ -352,18 +410,19 @@ def main():
             cases = [fixture.checks(8), fixture.checks(16)]
             rte = [fixture.rte_boundary(name) for name in ("s68k_run", "kegarefusion_s68k_run")]
             outside_runner = fixture.external_sr_write()
+            polling_stops = fixture.polling_stop_checks()
         finally:
             core.close()
     compatibility = {
         "ordinary_md": md_abi,
         "sega_cd": cd_abi,
-        "pass": all(value.endswith("-md-vdp-v6") and cd_abi[purpose] == value + "-scd-irq-v1"
+        "pass": all(value.endswith("-md-vdp-v6") and cd_abi[purpose] == value + "-scd-irq-v1-scd-idle-v1"
                     for purpose, value in md_abi.items()),
     }
-    passed = all(case["pass"] for case in cases + rte) and compatibility["pass"] and outside_runner
+    passed = all(case["pass"] for case in cases + rte + polling_stops) and compatibility["pass"] and outside_runner
     report = {"pass": passed, "core_sha256": hashlib.sha256(core_path.read_bytes()).hexdigest(),
               "results": cases, "rte_boundary": rte, "external_sr_write": outside_runner,
-              "compatibility": compatibility}
+              "compatibility": compatibility, "polling_stops": polling_stops}
     summary = json.dumps(report, indent=2) + "\n"
     if args.output:
         args.output.write_text(summary)

@@ -1,0 +1,63 @@
+Preserve real 68000 STOP/HALT/DTACK stops when CD register polling wakes.
+A bus grant can coexist with a polling idle; BIOS reloads must not release it.
+Shared CD/CD+32X code; no state layout change.
+
+--- a/core/mem68k.c
++++ b/core/mem68k.c
+@@ -294,7 +294,8 @@
+     s68k.cycles = cycles + ((m68k_cycles()* SCYCLES_PER_LINE) / MCYCLES_PER_LINE);
+ 
+     /* restart SUB-CPU */
+-    s68k.stopped = 0;
++    /* Drop polling idle only; preserve STOP, HALT and /DTACK wait. */
++    s68k.stopped &= 7;
+ #ifdef LOG_SCD
+     error("s68k started from %d cycles\n", cycles);
+ #endif
+--- a/core/cd_hw/scd.c
++++ b/core/cd_hw/scd.c
+@@ -501,7 +501,8 @@
+     m68k.cycles = cycles;
+ 
+     /* restart MAIN-CPU */
+-    m68k.stopped = 0;
++    /* Drop polling idle only; preserve STOP, HALT and /DTACK wait. */
++    m68k.stopped &= 7;
+ #ifdef LOG_SCD
+     error("m68k started from %d cycles\n", cycles);
+ #endif
+--- a/core/cd_hw/cdc.c
++++ b/core/cd_hw/cdc.c
+@@ -451,7 +451,8 @@
+       }
+ 
+       /* restart SUB-CPU */
+-      s68k.stopped = 0;
++      /* DMA completion cannot release STOP, HALT or /DTACK wait. */
++      s68k.stopped &= 7;
+ #ifdef LOG_SCD
+       error("s68k started from %d cycles\n", s68k.cycles);
+ #endif
+--- a/core/cd_hw/gfx.c
++++ b/core/cd_hw/gfx.c
+@@ -719,7 +719,8 @@
+           }
+ 
+           /* restart SUB-CPU */
+-          s68k.stopped = 0;
++          /* GFX completion cannot release STOP, HALT or /DTACK wait. */
++          s68k.stopped &= 7;
+ #ifdef LOG_SCD
+           error("s68k started from %d cycles\n", s68k.cycles);
+ #endif
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3925,7 +3925,7 @@
+ #define SMS_VDP_ABI(id) ((system_hw >= SYSTEM_MARKIII && system_hw < SYSTEM_MD) ? id "-sms-vdp-v1" : id)
+ /* CD IRQ ordering changes execution, not the serialized state layout. */
+ #define X32_IRQ_ABI(id) (kegarefusion_32x_attached ? id "-32x-irq-v2" : id)
+-#define SCD_IRQ_ABI(id) ((system_hw == SYSTEM_MCD) ? X32_IRQ_ABI(id "-scd-irq-v1") : X32_IRQ_ABI(id))
++#define SCD_IRQ_ABI(id) ((system_hw == SYSTEM_MCD) ? X32_IRQ_ABI(id "-scd-irq-v1-scd-idle-v1") : X32_IRQ_ABI(id))
+ #define MD_FIFO_ABI(id) ((((system_hw & SYSTEM_PBC) == SYSTEM_MD) && !kr_firecore_active) ? SCD_IRQ_ABI(id "-md-vdp-v6") : SMS_VDP_ABI(id))
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
