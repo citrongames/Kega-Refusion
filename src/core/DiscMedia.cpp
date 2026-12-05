@@ -1,6 +1,7 @@
 #include "i18n/Localization.h"
 #include "DiscMedia.h"
 #include "CoreFileSystem.h"
+#include "../core32x/cd_loader.h"
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
@@ -34,9 +35,17 @@ bool readableFile(const QString& path, QString& error) {
 int headerStart(const QByteArray& header) {
     return header.startsWith("SEGADISCSYSTEM") ? 0 : header.mid(16,14) == "SEGADISCSYSTEM" ? 16 : -1;
 }
-bool headerNeeds32x(const QByteArray& header) {
+bool headerNeeds32x(QFile& file, const QByteArray& header) {
     const int start = headerStart(header);
-    return start >= 0 && header.mid(start + 0x100, 8) == "SEGA 32X";
+    if (start < 0) return false;
+    if (header.mid(start + 0x100, 8) == "SEGA 32X") return true;
+    const auto offset = kega_cd_sub_boot_offset(
+        reinterpret_cast<const uint8_t*>(header.constData() + start), size_t(header.size() - start));
+    if (!offset) return false;
+    const qint64 position = qint64(offset / 2048) * (start ? 2352 : 2048) + start;
+    if (position > file.size() - 2048 || !file.seek(position)) return false;
+    const auto boot = file.read(2048);
+    return kega_cd32x_loader(reinterpret_cast<const uint8_t*>(boot.constData()), size_t(boot.size()));
 }
 int headerRegion(const QByteArray& header) {
     const int start = headerStart(header);
@@ -120,14 +129,14 @@ bool DiscMedia::inspect(const QString& path, DiscImage& image, QString& error) {
         if (first.open(QIODevice::ReadOnly)) {
             const auto header = first.read(0x220);
             region = headerRegion(header);
-            needs32x = headerNeeds32x(header);
+            needs32x = headerNeeds32x(first, header);
         }
     } else {
         const auto header = source.read(0x220);
         if (extension == "chd" ? !header.startsWith("MComprHD") : !(region = headerRegion(header))) {
             error = Localization::text(QStringLiteral("Файл не похож на образ Sega CD: %1")).arg(info.fileName()); return false;
         }
-        if (extension != "chd") needs32x = headerNeeds32x(header);
+        if (extension != "chd") needs32x = headerNeeds32x(source, header);
         if (source.size() <= 0 || source.size() > 8LL*1024*1024*1024) {
             error = Localization::text(QStringLiteral("Некорректный размер образа Sega CD.")); return false;
         }

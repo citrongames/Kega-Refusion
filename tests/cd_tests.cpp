@@ -4,6 +4,8 @@
 #include "core/RewindBuffer.h"
 #include "net/NetplayTimeline.h"
 #include "core/CoreFileSystem.h"
+#include "core/DiscMedia.h"
+#include "core32x/cd_loader.h"
 #include <QCryptographicHash>
 
 #include <QCoreApplication>
@@ -124,6 +126,88 @@ void testBackupRewind(LibretroHost& host, const QString& corePath) {
             "invalid CD backup envelope mutated the current state");
     std::printf("CD backup rewind: internal %lld + external %lld bytes and partial format restored; no file writes\n",
         static_cast<long long>(original[0].size()),static_cast<long long>(original[1].size()));
+}
+
+void testCd32xDetection(const QString& corePath, const QString& biosSourcePath) {
+    QTemporaryDir temp;
+    require(temp.isValid(), "detector temporary directory failed");
+    const auto put16 = [](QByteArray& b, int at, unsigned n) {
+        b[at] = char(n >> 8); b[at + 1] = char(n);
+    };
+    const auto put32 = [&](QByteArray& b, int at, unsigned n) {
+        put16(b, at, n >> 16); put16(b, at + 2, n);
+    };
+    // Original generated instructions: relocated references and call targets,
+    // no commercial loader bytes or disc hashes.
+    QByteArray boot(2048, 0);
+    for (int i : {0x80, 0x98}) {
+        put16(boot, i, 0x41fa);
+        put16(boot, i + 2, (i == 0x80 ? 0x200 : 0x220) - (i + 2));
+        put16(boot, i + 4, 0x6100); put16(boot, i + 6, 0x500 - (i + 6));
+        put16(boot, i + 8, 0x41f9); put32(boot, i + 10, i == 0x80 ? 0xc0000 : 0xc0800);
+        put16(boot, i + 14, 0x43f9); put32(boot, i + 16, 0x6000);
+        put16(boot, i + 20, 0x6100); put16(boot, i + 22, 0x540 - (i + 22));
+    }
+    boot.replace(0x200, 13, QByteArray("MARSCODE.BIN\0", 13));
+    boot.replace(0x220, 13, QByteArray("SUBTL32X.BIN\0", 13));
+    const auto detects = [](const QByteArray& b) {
+        return kega_cd32x_loader(reinterpret_cast<const uint8_t*>(b.constData()), size_t(b.size()));
+    };
+    require(detects(boot), "generated loader not recognized");
+    QByteArray broken = boot; broken[0x8d] = 2;
+    require(!detects(broken), "wrong load destination recognized");
+    broken = boot; put16(broken, 0x82, 0xff00);
+    require(!detects(broken), "out-of-bounds name reference recognized");
+    broken = boot; put16(broken, 0x9e, 0x1234);
+    require(!detects(broken), "different lookup routines recognized");
+    require(!detects(boot.left(2047)), "truncated loader recognized");
+    QByteArray plainBoot(2048, 0);
+    plainBoot.replace(0x200, 13, QByteArray("MARSCODE.BIN\0", 13));
+    plainBoot.replace(0x220, 13, QByteArray("SUBTL32X.BIN\0", 13));
+    require(!detects(plainBoot), "strings without executable loader recognized");
+
+    QByteArray positive = makeDisc('D');
+    positive.replace(0x100, 16, "SEGA GENESIS    ");
+    put32(positive, 0x40, 0x1000); put32(positive, 0x44, 2048);
+    positive.replace(0x1000, 2048, boot);
+    QByteArray plain = positive; plain.replace(0x1000, 2048, plainBoot);
+    const QString iso = temp.filePath("arbitrary.iso"), ordinary = temp.filePath("ordinary.iso");
+    writeFile(iso, positive); writeFile(ordinary, plain);
+    DiscImage image; QString error;
+    require(DiscMedia::inspect(iso,image,error) && image.needs32x, "ISO loader detection failed");
+    require(DiscMedia::inspect(ordinary,image,error) && !image.needs32x, "ordinary ISO became 32X");
+    QByteArray relocated = positive; put32(relocated,0x40,0x2000);
+    relocated.replace(0x1000,2048,QByteArray(2048,0)); relocated.replace(0x2000,2048,boot);
+    const QString moved = temp.filePath("relocated.iso"); writeFile(moved,relocated);
+    require(DiscMedia::inspect(moved,image,error) && image.needs32x, "declared Sub Program offset ignored");
+    QByteArray raw;
+    for (int offset=0; offset<positive.size(); offset+=2048) {
+        QByteArray sector(2352,0); sector[15]=1;
+        sector.replace(16,2048,positive.mid(offset,2048)); raw+=sector;
+    }
+    writeFile(temp.filePath("arbitrary.bin"),raw);
+    const QString cue=temp.filePath("arbitrary.cue");
+    writeFile(cue,"FILE \"arbitrary.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n");
+    require(DiscMedia::inspect(cue,image,error) && image.needs32x, "raw CUE loader detection failed");
+    const QString shortIso=temp.filePath("short.iso"); writeFile(shortIso,positive.left(0x1000+100));
+    require(DiscMedia::inspect(shortIso,image,error) && !image.needs32x, "short disc misdetected");
+    QByteArray malformed=positive; put32(malformed,0x40,0xfffff800);
+    const QString badOffset=temp.filePath("offset.iso"); writeFile(badOffset,malformed);
+    require(DiscMedia::inspect(badOffset,image,error) && !image.needs32x, "out-of-file loader recognized");
+
+    const QString data=temp.filePath("data");
+    require(!SegaCdBios::importDirectory(biosSourcePath,data,error).isEmpty(), "detector BIOS import failed");
+    LibretroHost host(corePath,data);
+    QLibrary library(corePath);
+    using Features = unsigned (*)();
+    const auto features=reinterpret_cast<Features>(library.resolve("retro_kegarefusion_core_features"));
+    require(features,"core features unavailable");
+    for (const auto& entry : {qMakePair(iso,true),qMakePair(ordinary,false),qMakePair(cue,true),
+                              qMakePair(moved,true),qMakePair(badOffset,false)}) {
+        require(host.load(entry.first,error), "generated detector disc failed to mount");
+        require(bool(features() & 2u)==entry.second,"native detection or per-mount cache failed");
+    }
+    std::puts("CD32X loader: generated ISO/CUE, relocation, negatives and mount-cache checks passed");
 }
 
 void testCd(const QString& corePath, const QString& biosSourcePath) {
@@ -426,6 +510,7 @@ int main(int argc, char** argv) {
                              QString::fromLocal8Bit(argv[3]),QString::fromLocal8Bit(argv[4]));
             return 0;
         }
+        testCd32xDetection(QString::fromLocal8Bit(argv[1]), QString::fromLocal8Bit(argv[2]));
         testCd(QString::fromLocal8Bit(argv[1]), QString::fromLocal8Bit(argv[2]));
         std::puts("Sega CD BIOS, disc transport, states and BRAM integration passed");
         return 0;

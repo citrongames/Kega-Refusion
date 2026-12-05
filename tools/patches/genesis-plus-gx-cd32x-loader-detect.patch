@@ -1,0 +1,77 @@
+Recognize the Digital Pictures CD+32X boot loader using the shared bounded
+code detector. Decode one Sub Program sector; no filename/hash database.
+
+--- a/core/cd_hw/cdd.c
++++ b/core/cd_hw/cdd.c
+@@ -416,9 +416,41 @@
+   return bufferptr;
+ }
+ 
++#include "../kega32x/cd_loader.h"
++
+ /* Cached decoded sector-zero data. Does not seek or disturb the live drive. */
+ static uint8 achievement_header[512];
+ static int achievement_header_valid;
++/* Boot-code hardware requirement, cached only for the mounted content. */
++static int cd32x_loader = -1;
++int cdd_cd32x_loader(void)
++{
++  uint8 sector[2048];
++  uint32 offset;
++  int saved_lba, saved_index;
++  int64_t saved_position;
++  if (cd32x_loader >= 0) return cd32x_loader;
++  cd32x_loader = 0;
++  if (!cdd.loaded || !achievement_header_valid || kr_megald_active ||
++      !cdd.toc.tracks[0].type) return 0;
++  offset = kega_cd_sub_boot_offset(achievement_header, sizeof(achievement_header));
++  /* cdd_read_data uses signed native offsets, including CHD's 2448-byte frames. */
++  if (!offset || offset / 2048 > 0x7fffffff / 2448 ||
++      offset / 2048 >= (uint32)cdd.toc.tracks[0].end) return 0;
++  saved_lba = cdd.lba;
++  saved_index = cdd.index;
++  saved_position = cdd.toc.tracks[0].fd ? cdStreamTell(cdd.toc.tracks[0].fd) : -1;
++  cdd.index = 0;
++  cdd.lba = offset / 2048;
++  memset(sector, 0, sizeof(sector));
++  cdd_read_data(sector, NULL);
++  cd32x_loader = kega_cd32x_loader(sector, sizeof(sector));
++  if (saved_position >= 0) cdStreamSeek(cdd.toc.tracks[0].fd, saved_position, SEEK_SET);
++  cdd.lba = saved_lba;
++  cdd.index = saved_index;
++  return cd32x_loader;
++}
++
+ /* Content-derived compatibility, not serialized drive state. Cleared on every
+  * mount/unmount. Only the known old Road Rash executable gets this exception. */
+ static int legacy_roadrash = -1;
+@@ -1432,6 +1464,7 @@
+ {
+   if (kr_megald_active) kr_megald_close();
+   achievement_header_valid = 0;
++  cd32x_loader = -1;
+   legacy_roadrash = -1;
+   legacy_pinball = -1;
+   if (cdd.loaded)
+--- a/core/cd_hw/cdd.h
++++ b/core/cd_hw/cdd.h
+@@ -135,6 +135,7 @@
+ extern int cdd_get_achievement_header(uint8 *out, unsigned size);
+ extern void cdd_unload(void);
+ extern int cdd_legacy_roadrash(void);
++extern int cdd_cd32x_loader(void);
+ extern int cdd_legacy_pinball(void);
+ extern void cdd_read_data(uint8 *dst, uint8 *subheader);
+ extern void cdd_seek_audio(int index, int lba);
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -4188,7 +4188,8 @@
+       ((system_hw == SYSTEM_MD) || (system_hw == SYSTEM_MCD));
+    bool legacy_cd32x = system_hw == SYSTEM_MCD && cdd_legacy_roadrash() &&
+       (!attachment.value || strcmp(attachment.value, "disconnected"));
+-   if (!forced && !legacy_cd32x && memcmp(rominfo.consoletype, "SEGA 32X", 8) != 0 && strcasecmp(extension, "32x") != 0)
++   bool loader_cd32x = system_hw == SYSTEM_MCD && cdd_cd32x_loader();
++   if (!forced && !legacy_cd32x && !loader_cd32x && memcmp(rominfo.consoletype, "SEGA 32X", 8) != 0 && strcasecmp(extension, "32x") != 0)
+       return true;
+    struct retro_variable ram = { "kegarefusion_cd32x_ram_cart", NULL };
+    unsigned ram_mb = 0;

@@ -8,9 +8,9 @@ not `SEGA 32X`. The frontend `DiscMedia::headerNeeds32x()` and native
 32X disconnected. This is not a failure of 32X execution or the preceding CD
 soft-reset fix.
 
-## Per-disc verification
+## Original investigation: per-disc verification
 
-Current core: commit `a70d589`. Each image was read in place with isolated saves,
+Baseline core: commit `a70d589`. Each image was read in place with isolated saves,
 at 59.922743 Hz, using the same Start input and 2,400-frame run.
 
 | Disc | Auto | 32X Connected |
@@ -33,15 +33,44 @@ USA/Brazil RE-1 discs 1–3 and USA/Brazil disc 4. All declare `SEGA GENESIS`,
 but use product code `GM T-162035-00` and lack both loader names in that region.
 This is a header/content comparison only, not a runtime test of those editions.
 
-A follow-up fix can recognize this validated CD+32X loader in addition to the
-standard console header. Keep the read bounded to the boot area, support raw
-and cooked sectors and the core's decoded CHD path, and retain an ordinary-CD
-negative fixture. Do not scan entire discs for loose `MARS` strings or infer
-hardware from user filenames. The matched loader is a known format signature,
-not a universal proof that every arbitrary CD referencing MARS requires 32X.
+## Implemented fix and verification
 
-No emulator code or image was modified for this investigation. For the current
-build, choose **32X: Connected**, then reopen the image or power-reset it.
-Local evidence: ignored `build/slam-city-detection/` (header inventory, all eight
-run reports and screenshots). The temporary probe only exposes the existing
-host expansion setting; no game patches or RAM cartridges were used.
+A shared detector now recognizes the executable Digital Pictures CD+32X loader
+in both frontend inspection and the native core, in addition to the standard
+`SEGA 32X` header. It follows the header-declared Sub Program offset and checks
+two PC-relative file lookups, their referenced `MARSCODE.BIN` / `SUBTL32X.BIN`
+names, matching lookup/read routines and load destinations `$0C0000` / `$0C0800`.
+Disc filenames, game titles, product codes and content hashes are not detection
+inputs. This recognizes this loader family, not arbitrary future CD+32X code.
+
+Reads are bounded to one additional 2 KiB boot sector per inspection/mount,
+with file/track bounds checks. Native results are cached until unmount; no work
+is added to the per-frame path. The native decoded-sector reader covers CUE,
+ISO and CHD; real CHD content was not exercised in this check. Existing CPU,
+video, audio, timing and state formats are unchanged.
+
+All eight real images were read in place, with isolated saves, in **Auto** at
+59.922743 Hz for 2,400 frames each:
+
+| Disc | CD+32X edition | Ordinary CD edition |
+| --- | --- | --- |
+| 1 — Fingers | 32X active; title/menu | 32X inactive |
+| 2 — Juice | 32X active; title/menu | 32X inactive |
+| 3 — Mad Dog | 32X active; title/menu | 32X inactive |
+| 4 — Smash | 32X active; title/menu | 32X inactive |
+
+For every CD+32X disc, the entire run's PCM hash and final frame hash exactly
+match the pre-fix **Connected** baseline. These are startup/menu checks, not
+complete gameplay or disc-swap playthroughs.
+
+Generated original fixtures in `cd_tests` cover cooked ISO and raw CUE,
+relocated code/references and Sub Program offsets, bare strings without code,
+wrong destinations/call targets, truncated data, out-of-bounds references and
+repeated positive/negative mounts to catch stale detection. All passed, as did
+the existing Sega CD BIOS, transport, state and BRAM integration tests.
+
+Local evidence: ignored `build/slam-city-detection/` contains the baseline;
+`fix/` contains generated-test/build logs, eight run reports/screenshots and
+`real-discs.json`. No user images were copied or modified, and no commercial
+ROM/loader bytes are included in the repository. Windows Release binaries were
+built for the final testbuild deployment.
