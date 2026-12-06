@@ -27,7 +27,7 @@ namespace {
 int usage(const QString& detail = {}) {
     if (!detail.isEmpty()) std::fprintf(stderr, "%s\n", qPrintable(detail));
     std::fprintf(stderr, "Usage: core32x_game_probe CORE BIOS_SOURCE GAME FRAMES OUTPUT.png "
-                         "[--no-input|--start-pulses|--play] [--filter=0..4] [--auto-fix-checksum] [--ram-cart=4|8|16] [--state-check] [--reset-check] [--checkpoint=N] [--record-rewind] [--reset-at=N] [--start-at=N] [--play-at=N] [--save-state=PATH] [--load-state=PATH] [--port2-disconnected] [--buttons=FRAME:COUNT:MASK] [--p2-buttons=FRAME:COUNT:MASK]... [--gun=menacer|justifier] [--companion-pad] [--sports-pad]\n");
+                         "[--no-input|--start-pulses|--play] [--filter=0..4] [--auto-fix-checksum] [--cd-connected] [--ram-cart=4|8|16] [--state-check] [--reset-check] [--checkpoint=N] [--record-rewind] [--reset-at=N] [--start-at=N] [--play-at=N] [--save-state=PATH] [--load-state=PATH] [--port2-disconnected] [--buttons=FRAME:COUNT:MASK] [--p2-buttons=FRAME:COUNT:MASK]... [--gun=menacer|justifier] [--companion-pad] [--sports-pad]\n");
     return 2;
 }
 void require(bool ok, const QString& error) {
@@ -165,7 +165,7 @@ int main(int argc, char** argv) {
     ControllerType gun = ControllerType::Pad;
     Cd32xRamCart ramCart = Cd32xRamCart::Disabled;
     constexpr unsigned gunPlayer = 1;
-    bool companionPad = false, autoFixChecksum = false, sportsPad = false;
+    bool companionPad = false, autoFixChecksum = false, sportsPad = false, cdConnected = false;
     bool inputSpecified = false, stateCheck = false, resetCheck = false, filterSpecified = false;
     int filter = 0, checkpoint = 0, extraStart = -1, extraPlay = -1, resetAt = -1;
     QString saveRawState, loadRawState;
@@ -182,6 +182,8 @@ int main(int argc, char** argv) {
             inputSpecified = true;
             if (option == QLatin1String("--start-pulses")) input = Input::StartPulses;
             else if (option == QLatin1String("--play")) input = Input::Play;
+        } else if (option == QLatin1String("--cd-connected")) {
+            cdConnected = true;
         } else if (option == QLatin1String("--sports-pad")) {
             sportsPad = true;
         } else if (option == QLatin1String("--auto-fix-checksum")) {
@@ -283,8 +285,9 @@ int main(int argc, char** argv) {
         QString cdImportError;
         const auto cdImported = SegaCdBios::importDirectory(source, temp.path(), cdImportError);
         LibretroHost host(core, temp.path());
+        if (cdConnected) host.setExpansionDevices(ExpansionMode::Connected, ExpansionMode::Auto);
         if (ramCart != Cd32xRamCart::Disabled) {
-            host.setExpansionDevices(ExpansionMode::Auto, ExpansionMode::Connected);
+            host.setExpansionDevices(cdConnected ? ExpansionMode::Connected : ExpansionMode::Auto, ExpansionMode::Connected);
             host.setCd32xRamCart(ramCart);
         }
         host.message = [](const QString& text) { std::fprintf(stderr, "[core] %s\n", qPrintable(text)); };
@@ -452,7 +455,7 @@ int main(int argc, char** argv) {
         QJsonObject result{
             {"core", core}, {"game", game}, {"output_png", output},
             {"isolated_data", true}, {"is_cd", host.isCd()},
-            {"paprium_cd_active", initialPapriumCdActive},
+            {"paprium_cd_active", initialPapriumCdActive}, {"cd_connected_requested", cdConnected},
             {"ram_cart_requested_mib", int(ramCart)},
             {"initial_core_features", int(initialFeatures)}, {"core_features", int(benchmarkFeatures)},
             {"bios_32x_imported", labels(x32Imported)}, {"bios_cd_imported", labels(cdImported)},
