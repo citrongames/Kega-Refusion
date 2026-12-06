@@ -10,6 +10,7 @@ Start with the overview for current features and basic use, or the build guide f
 - [Release versions, assets and update notes](releasing.md)
 - [Architecture and resource-management rules](architecture.md)
 - [Lua scripting implementation plan and progress](lua-scripting-plan.md)
+- [Agreed gamepad interface plan — not yet implemented](gamepad-ui-plan.md)
 - [Verification record](verification.md)
 - [Adding an interface translation](../languages/README.md)
 - [Project licensing and core exception](../LICENSING.md)

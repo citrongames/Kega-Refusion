@@ -69,3 +69,9 @@
 - Reuse the existing movie input, emulation-thread ownership, state restoration and rewind infrastructure. Bound caches and undo history; do not retain per-frame screenshots or duplicate full histories.
 - Preserve future input after edits, invalidate affected state caches, and protect normal battery saves and external side effects during replay.
 - Implementation was authorized on 2026-12-03. Continue in the documented phase order; do not advertise unfinished editor UI or seeking. The native soft-reset replay defect was fixed and checked in Phase 1; retain its serialized reset-phase state when extending replay or state formats.
+
+## Gamepad interface roadmap
+
+- Follow [the agreed gamepad interface plan](docs/gamepad-ui-plan.md) when this work is authorized; update the phase checklist and validation evidence.
+- The approved design is a shelf for recent games, a list for the full library, and a DuckStation-style in-game menu. Keep the desktop interface and reuse the same session, commands, settings and input services.
+- The plan was preserved on 2026-12-06. Implementation is not authorized by saving it; wait for an explicit instruction to begin. Do not treat the mockups as implemented features.
