@@ -78,7 +78,7 @@ int main(int argc,char** argv){
     // batches must not arrive under the replacement's identity.
     clock.restart();for(int i=0;i<100;++i)catalog.browse(i%2?games:root.filePath("games/日本"));
     require(clock.elapsed()<250,"browser cancellation blocked GUI");waitUntil([&]{return !catalog.browsing();});
-    QSettings settings(root.filePath("data/settings.ini"),QSettings::IniFormat);settings.setValue("ui/language","en");settings.setValue("recent/files",QStringList{root.filePath("gone.md"),a,b});settings.sync();
+    QSettings settings(root.filePath("data/settings.ini"),QSettings::IniFormat);settings.setValue("files/lastDirectory",games);settings.setValue("ui/language","en");settings.setValue("recent/files",QStringList{root.filePath("gone.md"),a,b});settings.sync();
     Localization::initialize(argc>1?QString::fromLocal8Bit(argv[1]):QString(),data);
     GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);menu.configureLibrary(settings,data);menu.show();menu.showLibrary();
     auto* library=menu.library();require(library&&library->isVisible(),"library open failed");
@@ -127,12 +127,50 @@ int main(int argc,char** argv){
     library->navigate(MenuNavigation::Down);library->navigate(MenuNavigation::Down);
     QString chosen;int chosenIndex=-1;QObject::connect(library,&GamepadLibrary::openRequested,[&](const QString&,int member,const QString& name,qint64){chosen=name;chosenIndex=member;});
     library->confirm(true);library->confirm(false);require(chosen=="Beta.gg"&&chosenIndex==1,"archive selection lost member identity");
-    // Open a directory using only navigation and the on-screen path input.
-    library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});require(library->page()==GamepadLibrary::Page::Files,"archive Back did not open containing directory");
-    library->confirm(true);library->confirm(false);
+    // Back restores the caller, including archives opened from Recent.
+    library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Recent,"archive Back lost its Recent origin");
+    auto click=[&](GamepadLibrary* browser,QPoint point){
+        browser->grab();
+        QMouseEvent down(QEvent::MouseButtonPress,point,point,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QMouseEvent up(QEvent::MouseButtonRelease,point,point,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(browser,&down);QApplication::sendEvent(browser,&up);
+    };
+    auto toolbar=[&](GamepadLibrary* browser,int index,int count){click(browser,QPoint(28+(1280-56)/count*index+20,145));};
+    toolbar(library,2,6);waitUntil([&]{return !library->catalog()->browsing();});
+    require(library->page()==GamepadLibrary::Page::Files,"Open file did not enter browser");
+    toolbar(library,1,3);require(library->page()==GamepadLibrary::Page::Folders,"folders page missing");
+    library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});
+    require(library->page()==GamepadLibrary::Page::Files,"Folders Back jumped to All instead of Files");
+    library->navigate(MenuNavigation::Confirm);require(library->page()==GamepadLibrary::Page::Folders,"Back did not restore toolbar focus");
+    toolbar(library,0,4);waitUntil([&]{return !library->catalog()->browsing();});
+    require(library->page()==GamepadLibrary::Page::Files,"Add folder browser missing");
+    library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Folders,"Add folder cancel lost origin");
+    toolbar(library,0,4);waitUntil([&]{return !library->catalog()->browsing();});
+    toolbar(library,1,3);require(library->page()==GamepadLibrary::Page::Folders,"Add folder completion lost origin");
+    require(settings.value("library/folders").toStringList().contains(games),"folder was not added");
+    click(library,QPoint(50,249));waitUntil([&]{return !library->catalog()->browsing();});
+    require(library->page()==GamepadLibrary::Page::Files,"saved root folder did not open");
+    library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Folders,"saved root Back lost folder list");
+    library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});
+    require(library->page()==GamepadLibrary::Page::Files,"nested folder operations lost file-browser origin");
+    // Open a directory using the on-screen path input.
+    toolbar(library,0,3);
     QKeyEvent wipe(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);for(int i=0;i<games.size();++i)library->handleKey(&wipe);
     QKeyEvent pathText(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,games+"/日本");library->handleKey(&pathText);library->handleKey(&accept);
     waitUntil([&]{return !library->catalog()->browsing();});require(library->rows().size()==2&&library->rows().first().parent&&library->rows().last().path==b,"gamepad path browser did not enter Unicode directory");
+    library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});
+    require(library->rows().size()>2,"typed path Back did not return to previous directory");
+    library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Recent,"Files Back lost root tab");
+    // Each root tab and an archive entered through Files retain their own origin.
+    for(auto page:{GamepadLibrary::Page::All,GamepadLibrary::Page::Favorites}){
+        library->selectPage(page);toolbar(library,2,6);waitUntil([&]{return !library->catalog()->browsing();});
+        int row=-1;for(int i=0;i<library->rows().size();++i)if(library->rows()[i].path==zip)row=i;
+        require(row>=0,"archive fixture absent from file browser");click(library,QPoint(50,249+row*54));
+        waitUntil([&]{return !library->catalog()->browsing();});require(library->page()==GamepadLibrary::Page::Archive,"file archive did not open");
+        library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});
+        require(library->page()==GamepadLibrary::Page::Files,"archive Back lost Files origin");
+        library->navigate(MenuNavigation::Back);require(library->page()==page,"Files Back lost root tab");
+    }
     // Repeated tab/back/open does not create windows, pollers or retained jobs.
     for(int i=0;i<30;++i){library->selectPage(GamepadLibrary::Page::All);library->navigate(MenuNavigation::Back);menu.showLibrary();}
     menu.hide();waitUntil([&]{return library->catalog()->idle();});settle(100);require(menu.findChildren<GamepadLibrary*>().size()==1,"library widgets accumulated");require(menu.cursor().shape()!=Qt::BlankCursor,"hidden menu retained cursor override");
@@ -159,12 +197,31 @@ int main(int argc,char** argv){
     choose({"glslp"});waitUntil([&]{return !picker->catalog()->browsing();});
     menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Down);menu.setConfirmPressed(true);menu.setConfirmPressed(false);
     waitUntil([&]{return !picker->catalog()->browsing();});require(picker->rows().size()==1&&picker->rows().first().parent,"subdirectory omitted parent entry");
+    menu.navigate(MenuNavigation::Back);waitUntil([&]{return !picker->catalog()->browsing();});
+    require(picker->isVisible()&&picker->rows().size()==3,"Back closed picker instead of returning from child folder");
     picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
-    require(picker->rows().size()==3&&picker->rows().last().path==preset,"parent entry did not return to containing folder");menu.navigate(MenuNavigation::Back);
+    require(picker->rows().size()==1,"Back did not restore selected child folder");
+    picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
+    require(picker->rows().size()==3&&picker->rows().last().path==preset,"parent entry did not return to containing folder");
+    menu.navigate(MenuNavigation::Back);waitUntil([&]{return !picker->catalog()->browsing();});
+    require(picker->rows().size()==1,"parent traversal did not preserve Back origin");
+    menu.navigate(MenuNavigation::Back);menu.navigate(MenuNavigation::Back);
+    require(!picker->isVisible(),"Back at picker entry did not cancel");
     menu.chooseFile("Root",QDir::rootPath(),{"glslp"},[&](const QString&){++picked;return true;});
     waitUntil([&]{return !picker->catalog()->browsing();});require(picker->rows().first().parent,"root lacks Computer parent");
     picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
     require(!picker->rows().isEmpty()&&!picker->rows().first().parent&&picker->rows().first().directory,"root parent did not open locations");menu.navigate(MenuNavigation::Back);
+    // History stays bounded, and rapid Back works before asynchronous reloads finish.
+    choose({"glslp"});waitUntil([&]{return !picker->catalog()->browsing();});
+    for(int i=0;i<35;++i){
+        click(picker,QPoint(50,303));waitUntil([&]{return !picker->catalog()->browsing();});
+        require(picker->rows().size()==1,"deep navigation did not enter child");
+        picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
+    }
+    for(int i=0;i<32;++i){require(picker->isVisible(),"bounded history lost initial picker screen");menu.navigate(MenuNavigation::Back);}
+    require(picker->isVisible(),"history did not retain entry location");menu.navigate(MenuNavigation::Back);
+    require(!picker->isVisible(),"navigation history grew beyond its bound");
+    waitUntil([&]{return picker->catalog()->idle();});
     // Rejecting a malformed file keeps the picker open for another choice.
     menu.chooseFile("Choose shader",presets,{"glslp"},[&](const QString&){++picked;picker->setMessage("Invalid preset");return false;});
     waitUntil([&]{return !picker->catalog()->browsing();});picker->navigate(MenuNavigation::Down);picker->navigate(MenuNavigation::Down);picker->navigate(MenuNavigation::Down);picker->activateSelected();

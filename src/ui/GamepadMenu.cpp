@@ -334,7 +334,7 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     clearMousePress();
     if(hoveredTab_>=0 || hoveredDepth_>=0){hoveredTab_=hoveredDepth_=hoveredRow_=-1;update();}
     const auto rows = visibleEntries();
-    if (navigation == MenuNavigation::Back) { if(backPage())return; if (section_ && !title_.isEmpty()) selectSection(0); else emit backRequested(); return; }
+    if (navigation == MenuNavigation::Back) { if(backPage())return; emit backRequested(); return; }
     if (navigation == MenuNavigation::Previous || navigation == MenuNavigation::Next) { if(pages_.isEmpty())selectSection(1-section_); return; }
     if (rows.isEmpty()) return;
     if (navigation == MenuNavigation::Up || navigation == MenuNavigation::Down) {

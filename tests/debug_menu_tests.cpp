@@ -1422,6 +1422,10 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     session.setPaused(true);settle();press(*view,Qt::Key_F10);settle();require(menu->isVisible()&&paused,"paused game menu failed");
     press(*menu,Qt::Key_Escape);settle();const int manual=frames;settle(100);require(paused&&frames==manual,"closing menu cleared manual pause");
     session.setPaused(false);settle();press(*view,Qt::Key_Escape);settle();require(menu->isVisible(),"Escape did not open game menu");
+    menu->navigate(MenuNavigation::Next);
+    press(*menu,Qt::Key_Escape);settle();
+    require(!menu->isVisible()&&!paused,"Escape from System root did not immediately resume game");
+    press(*view,Qt::Key_Escape);settle();require(menu->isVisible(),"menu did not reopen after System Back");
     settings.sync();require(settings.value("ui/startInGamepadMode").toBool(),"selected couch mode was not remembered");
     // Disabled shared actions cannot execute; navigation sees later availability changes.
     auto* selected=menu->selectedAction();selected->setEnabled(false);int invoked=0;

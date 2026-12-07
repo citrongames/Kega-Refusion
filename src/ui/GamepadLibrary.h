@@ -5,6 +5,7 @@
 #include <QWidget>
 #include <QSettings>
 #include <QTimer>
+#include <optional>
 class GamepadMenu;
 class QKeyEvent;
 class GamepadLibrary final : public QWidget {
@@ -75,7 +76,19 @@ private:
     void updateRows();
     void ensureSelection();
     void requestPictures();
-    void browse(const QString& path);
+    // Only navigation metadata is retained, never directory rows or pictures.
+    struct Location {
+        Page page;
+        QString directory, query, filter, selectedPath;
+        int selectedMember=-1, selected=0, first=0, toolbar=-1, tab=-1, toolbarReturn=0;
+        bool folderChoice=false;
+    };
+    QVector<Location> history_;
+    std::optional<Location> restoring_;
+    Location location() const;
+    void rememberLocation();
+    void restoreLocation(const Location& location);
+    void browse(const QString& path, bool remember=true);
     void enterKeyboard(bool path);
     void finishKeyboard();
     enum class KeyAction { Text, Backspace, Shift, AltGr, Language, Space, Clear, Done, Close };
