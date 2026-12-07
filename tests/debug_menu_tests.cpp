@@ -1230,6 +1230,40 @@ void testMenuPages() {
     menu.hide();require(!menu.activePage(),"hidden menu retained page subscriptions");
 }
 
+void testMenuCascade() {
+    GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);menu.setGameTitle("Cascade");
+    QMenu first("Picture"),second("Shader"),third("Parameters");
+    QAction alternative("Other setting",&first),leaf("Value",&third);
+    first.addMenu(&second);first.addAction(&alternative);second.addMenu(&third);third.addAction(&leaf);
+    menu.addEntry(first.menuAction());menu.show();
+    QAction* invoked=nullptr;QObject::connect(&menu,&GamepadMenu::activated,[&](QAction* a){invoked=a;});
+    auto click=[&](QPoint p){
+        QMouseEvent down(QEvent::MouseButtonPress,QPointF(p),QPointF(p),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QMouseEvent up(QEvent::MouseButtonRelease,QPointF(p),QPointF(p),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(&menu,&down);QApplication::sendEvent(&menu,&up);
+    };
+    menu.navigate(MenuNavigation::Right);require(menu.activePage()==&first,"Right on root submenu changed section");
+    auto frame=menu.grab().toImage();require(frame.pixelColor(550,400)==frame.pixelColor(100,400)&&frame.pixelColor(550,400)!=QColor(Qt::black),"submenu did not open on the right");
+    require(frame.pixelColor(1150,400)==QColor(Qt::black),"cascade covered unused game area");
+    menu.navigate(MenuNavigation::Up);require(menu.selectedAction()->text()=="Back","submenu return label is not Back");
+    // Drawn arrow is geometry, independent of symbol font availability.
+    require(menu.grab().toImage().pixelColor(589,195)!=frame.pixelColor(550,400),"Back arrow missing");
+    menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Right);
+    require(menu.activePage()==&second,"second column failed to open");
+    click(QPoint(100,300));require(invoked==&alternative&&menu.activePage()==&first,"click in scrolled parent used child coordinates");
+    menu.navigate(MenuNavigation::Up);menu.navigate(MenuNavigation::Right);menu.navigate(MenuNavigation::Right);
+    require(menu.activePage()==&third,"deep cascade did not scroll into view");
+    if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_CASCADE_SCREENSHOT");!output.isEmpty()) require(menu.grab().save(output),"cascade screenshot failed");
+    for(const QSize size:{QSize(640,480),QSize(1280,720),QSize(1920,720),QSize(3840,2160)}){
+        menu.resize(size);require(!menu.grab().isNull(),"cascade resize rendering failed");
+        require(menu.selectedAction()==&leaf,"cascade resize lost selection");
+    }
+    menu.resize(1280,720);menu.navigate(MenuNavigation::Back);require(menu.activePage()==&second,"deep Back did not restore parent");
+    menu.navigate(MenuNavigation::Back);require(menu.activePage()==&first,"second Back did not restore parent");
+    menu.navigate(MenuNavigation::Back);require(!menu.activePage(),"cascade did not realign to root");
+    require(menu.grab().toImage().pixelColor(550,400)==QColor(Qt::black),"closed column remained on screen");
+}
+
 void testMenuBackdrop() {
     GamepadMenu menu;
     menu.resize(1280,720);menu.show();
@@ -1384,6 +1418,7 @@ int main(int argc, char** argv) {
             testMenuAppearance();
             testMenuBackdrop();
             testMenuPages();
+            testMenuCascade();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
         }

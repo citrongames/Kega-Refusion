@@ -18,7 +18,7 @@
 
 GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("gamepadMenu"));
-    backAction_=new QAction(Localization::text(QStringLiteral("Вернуться к меню")),this);
+    backAction_=new QAction(Localization::text(QStringLiteral("Назад")),this);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
 #if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
@@ -54,31 +54,49 @@ void GamepadMenu::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
 }
 int GamepadMenu::tabAt(const QPoint& point) const {
-    if(!pages_.isEmpty())return -1;
-    if(point.y()<int(118*scale()) || point.y()>=int(160*scale()) || !panelRect().contains(point))return -1;
-    return point.x()>=panelRect().width()/2?1:0;
+    if(firstDepth()!=0)return -1;
+    if(point.y()<int(118*scale()) || point.y()>=int(160*scale()) || !panelRect(0).contains(point))return -1;
+    return point.x()>=panelRect(0).width()/2?1:0;
 }
-int GamepadMenu::rowAt(const QPoint& point) const {
-    if(!rowsRect().contains(point))return -1;
-    const int offset=point.y()-rowsRect().top();
+int GamepadMenu::columnWidth() const {
+    const int natural=std::min(width(),int(540*scale()));
+    return pages_.isEmpty()?natural:std::min(natural,std::max(1,width()/2));
+}
+int GamepadMenu::firstDepth() const {
+    return std::max(0,int(pages_.size())+1-std::max(1,width()/std::max(1,columnWidth())));
+}
+int GamepadMenu::depthAt(const QPoint& point) const {
+    for(int depth=firstDepth();depth<=pages_.size();++depth)if(panelRect(depth).contains(point))return depth;
+    return -1;
+}
+int GamepadMenu::firstAt(int depth) const { return depth<pages_.size()?pages_[depth].parentFirst:first_; }
+int GamepadMenu::selectionAt(int depth) const { return depth<pages_.size()?pages_[depth].parentSelection:selected_; }
+int GamepadMenu::rowAt(const QPoint& point,int depth) const {
+    if(depth<0)depth=pages_.size();
+    const auto area=rowsRect(depth);
+    if(!area.contains(point))return -1;
+    const int offset=point.y()-area.top();
     if(offset%rowHeight()>=rowHeight()-int(5*scale()))return -1;
-    const int row=first_+offset/rowHeight();
-    const int count=std::max(1,rowsRect().height()/rowHeight());
-    return row<visibleEntries().size() && row<first_+count?row:-1;
+    const int row=firstAt(depth)+offset/rowHeight();
+    const int count=std::max(1,area.height()/rowHeight());
+    return row<visibleEntries(depth).size() && row<firstAt(depth)+count?row:-1;
 }
 void GamepadMenu::mouseMoveEvent(QMouseEvent* event) {
     if(!pointerMoved(event->globalPosition().toPoint()))return;
     const auto point=event->position().toPoint();
-    const int row=rowAt(point), tab=tabAt(point);
+    const int depth=depthAt(point),row=depth>=0?rowAt(point,depth):-1,tab=tabAt(point);
     if(pressSource_==PressSource::Mouse && (pressedRow_>=0 || pressedTab_>=0)) {
-        const bool inside=pressedRow_>=0?row==pressedRow_:tab==pressedTab_;
+        const bool inside=pressedBounds_.contains(point);
         if(inside!=pressedInside_){pressedInside_=inside;update();}
-    } else if(row>=0 && row!=selected_) { clearMousePress();selected_=row;update(); }
-    if(tab!=hoveredTab_) {hoveredTab_=tab;update();}
+    } else if(depth==pages_.size() && row>=0 && row!=selected_) { clearMousePress();selected_=row;update(); }
+    if(depth!=hoveredDepth_ || row!=hoveredRow_ || tab!=hoveredTab_) {
+        hoveredDepth_=depth;hoveredRow_=row;hoveredTab_=tab;update();
+    }
 }
 void GamepadMenu::leaveEvent(QEvent*) {
-    if(hoveredTab_>=0){hoveredTab_=-1;update();}
+    if(hoveredTab_>=0 || hoveredDepth_>=0){hoveredTab_=hoveredDepth_=hoveredRow_=-1;update();}
 }
+
 void GamepadMenu::setBackground(const QImage& image, double aspect, bool stretch) {
     clearBackground();
     if (image.isNull()) return;
@@ -124,14 +142,18 @@ void GamepadMenu::setDeviceHints(const QString& name, const QString& confirm, co
     device_ = name; confirm_ = confirm; back_ = back; if (isVisible()) update();if(library_)library_->refresh();
 }
 qreal GamepadMenu::scale() const { return std::clamp(std::min(height()/720.0, width()/1100.0), 0.72, 2.5); }
-QRect GamepadMenu::panelRect() const { return QRect(0, 0, std::min(width(), int(540*scale())), height()); }
+QRect GamepadMenu::panelRect(int depth) const {
+    if(depth<0)depth=pages_.size();
+    return QRect((depth-firstDepth())*columnWidth(),0,columnWidth(),height());
+}
 int GamepadMenu::rowHeight() const { return int(52*scale()); }
-QRect GamepadMenu::rowsRect() const { const int m = int(26*scale()); return panelRect().adjusted(m, int(172*scale()), -m, -int(114*scale())); }
-QVector<GamepadMenu::Entry> GamepadMenu::visibleEntries() const {
+QRect GamepadMenu::rowsRect(int depth) const { const int m = int(26*scale()); return panelRect(depth).adjusted(m, int(172*scale()), -m, -int(114*scale())); }
+QVector<GamepadMenu::Entry> GamepadMenu::visibleEntries(int depth) const {
+    if(depth<0)depth=pages_.size();
     QVector<Entry> rows;
-    if(!pages_.isEmpty()) {
+    if(depth>0) {
         rows.push_back({backAction_,0,false});
-        if(auto* menu=activePage())for(auto* action:menu->actions())
+        if(auto* menu=pages_[depth-1].menu.data())for(auto* action:menu->actions())
             if(action->isVisible() && !action->isSeparator() && !qobject_cast<QWidgetAction*>(action))
                 rows.push_back({action,0,action->property("gamepadAdjustable").toBool()});
     }else for(const auto& entry:entries_)
@@ -142,7 +164,7 @@ QMenu* GamepadMenu::activePage() const { return pages_.isEmpty()?nullptr:pages_.
 void GamepadMenu::openPage(QMenu* menu) {
     if(!menu || !menu->isEnabled() || pages_.size()>=8)return;
     for(const auto& page:pages_)if(page.menu==menu)return;
-    clearMousePress();hoveredTab_=-1;
+    clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;
     pages_.push_back({menu,selected_,first_});
     menu->installEventFilter(this);selected_=1;first_=0;
     emit pageOpened(menu);
@@ -160,7 +182,8 @@ bool GamepadMenu::backPage() {
     ensureSelection();update();return true;
 }
 bool GamepadMenu::eventFilter(QObject* object,QEvent* event) {
-    if(object==activePage() && (event->type()==QEvent::ActionAdded ||
+    const bool pageObject=std::any_of(pages_.cbegin(),pages_.cend(),[object](const Page& page){return page.menu==object;});
+    if(pageObject && (event->type()==QEvent::ActionAdded ||
        event->type()==QEvent::ActionRemoved || event->type()==QEvent::ActionChanged)) {
         // QAction is shared with the desktop menu. No polling or second state model.
         clearMousePress();ensureSelection();if(isVisible())update();
@@ -184,17 +207,21 @@ void GamepadMenu::activateAction(QAction* action) {
     if(action->menu())openPage(action->menu());else emit activated(action);
 }
 void GamepadMenu::ensureSelection() {
-    const auto rows = visibleEntries();
-    selected_ = std::clamp(selected_, 0, std::max(0, int(rows.size())-1));
-    const int count = std::max(1, rowsRect().height()/rowHeight());
-    first_ = std::clamp(first_, 0, std::max(0, int(rows.size())-count));
-    if (selected_ < first_) first_ = selected_;
-    if (selected_ >= first_+count) first_ = selected_-count+1;
+    for(int depth=0;depth<=pages_.size();++depth){
+        const auto rows=visibleEntries(depth);
+        int& selected=depth<pages_.size()?pages_[depth].parentSelection:selected_;
+        int& first=depth<pages_.size()?pages_[depth].parentFirst:first_;
+        selected=std::clamp(selected,0,std::max(0,int(rows.size())-1));
+        const int count=std::max(1,rowsRect(depth).height()/rowHeight());
+        first=std::clamp(first,0,std::max(0,int(rows.size())-count));
+        if(selected<first)first=selected;
+        if(selected>=first+count)first=selected-count+1;
+    }
 }
 QAction* GamepadMenu::selectedAction() const {
     const auto rows=visibleEntries(); return selected_ < rows.size() ? rows[selected_].action.data() : nullptr;
 }
-void GamepadMenu::resetSelection() { clearPages();if(library_)library_->hide(); section_=title_.isEmpty()?1:0; selected_=title_.isEmpty()?3:0; first_=0; ensureSelection(); update(); }
+void GamepadMenu::resetSelection() { clearPages();if(library_)library_->hide(); section_=0; selected_=title_.isEmpty()?1:0; first_=0; ensureSelection(); update(); }
 void GamepadMenu::selectSection(int section) { clearPages();section_=section; selected_=first_=0; ensureSelection(); update(); }
 void GamepadMenu::usePointer() { if(cursor().shape()!=Qt::ArrowCursor)setCursor(Qt::ArrowCursor); }
 bool GamepadMenu::pointerMoved(const QPoint& point) {
@@ -207,7 +234,7 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     if(!pointer)useNavigation();
     if(library_&&library_->isVisible()){library_->navigate(navigation);return;}
     clearMousePress();
-    if(hoveredTab_>=0){hoveredTab_=-1;update();}
+    if(hoveredTab_>=0 || hoveredDepth_>=0){hoveredTab_=hoveredDepth_=hoveredRow_=-1;update();}
     const auto rows = visibleEntries();
     if (navigation == MenuNavigation::Back) { if(backPage())return; if (section_ && !title_.isEmpty()) selectSection(0); else emit backRequested(); return; }
     if (navigation == MenuNavigation::Previous || navigation == MenuNavigation::Next) { if(pages_.isEmpty())selectSection(1-section_); return; }
@@ -219,6 +246,7 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     auto entry = rows[selected_];
     if (navigation == MenuNavigation::Left || navigation == MenuNavigation::Right) {
         if (entry.adjustable && actionAvailable(entry.action)) emit adjusted(entry.action, navigation == MenuNavigation::Left ? -1 : 1);
+        else if(navigation==MenuNavigation::Right && entry.action->menu())activateAction(entry.action);
         else if(pages_.isEmpty())selectSection(1-section_);
         else if(navigation==MenuNavigation::Left)backPage();
         else if(entry.action->menu())activateAction(entry.action);
@@ -250,7 +278,7 @@ bool GamepadMenu::handleKey(QKeyEvent* event) {
 void GamepadMenu::resizeEvent(QResizeEvent*) { clearMousePress();ensureSelection();if(library_)library_->setGeometry(rect()); }
 void GamepadMenu::clearMousePress() {
     if(pressedRow_<0 && pressedTab_<0)return;
-    pressedRow_=pressedTab_=-1;pressedInside_=false;pressedAction_.clear();pressSource_=PressSource::None;update();
+    pressedRow_=pressedTab_=-1;pressedBounds_={};pressedInside_=false;pressedAction_.clear();pressSource_=PressSource::None;update();
 }
 void GamepadMenu::cancelPress() { clearMousePress();if(library_)library_->cancelPress(); }
 void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
@@ -270,18 +298,21 @@ void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
         if(valid && isVisible() && isEnabled() && action->isEnabled())activateAction(action);
     }
 }
-void GamepadMenu::hideEvent(QHideEvent*) { clearPages();clearMousePress();hoveredTab_=-1;unsetCursor();if(library_)library_->hide(); }
+void GamepadMenu::hideEvent(QHideEvent*) { clearPages();clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;unsetCursor();if(library_)library_->hide(); }
 void GamepadMenu::mousePressEvent(QMouseEvent* event) {
     usePointer();
     if(event->button()!=Qt::LeftButton || !isEnabled())return;
     clearMousePress();
     const auto point=event->position().toPoint();
-    const int tab=tabAt(point),row=rowAt(point);
-    if(tab>=0) {pressedTab_=tab;pressedInside_=true;pressSource_=PressSource::Mouse;update();return;}
+    const int tab=tabAt(point),depth=depthAt(point),row=depth>=0?rowAt(point,depth):-1;
+    if(tab>=0) {pressedTab_=tab;pressedBounds_=QRect(tab*panelRect(0).width()/2,int(118*scale()),panelRect(0).width()/2,int(42*scale()));pressedInside_=true;pressSource_=PressSource::Mouse;update();return;}
     if(row<0)return;
-    selected_=row;
+    const auto area=rowsRect(depth);
+    const QRect bounds(area.x(),area.y()+(row-firstAt(depth))*rowHeight(),area.width(),rowHeight()-int(5*scale()));
+    while(pages_.size()>depth)backPage();
+    selected_=row;ensureSelection();
     auto* action=selectedAction();
-    if(action && action->isEnabled()) {pressedRow_=row;pressedAction_=action;pressedInside_=true;pressSource_=PressSource::Mouse;}
+    if(action && action->isEnabled()) {pressedRow_=row;pressedBounds_=bounds;pressedAction_=action;pressedInside_=true;pressSource_=PressSource::Mouse;}
     update();
 }
 void GamepadMenu::mouseReleaseEvent(QMouseEvent* event) {
@@ -289,10 +320,11 @@ void GamepadMenu::mouseReleaseEvent(QMouseEvent* event) {
     const auto point=event->position().toPoint();
     const int tab=pressedTab_, row=pressedRow_;
     const QPointer<QAction> action=pressedAction_;
+    const QRect bounds=pressedBounds_;
     clearMousePress();
     if(!isEnabled())return;
     if(tab>=0) {if(tabAt(point)==tab)selectSection(tab);return;}
-    if(row<0 || rowAt(point)!=row || !action || !action->isEnabled())return;
+    if(row<0 || !bounds.contains(point) || !action || !action->isEnabled())return;
     const auto rows=visibleEntries();
     if(row>=rows.size() || rows[row].action!=action)return;
     selected_=row;
@@ -302,6 +334,8 @@ void GamepadMenu::mouseReleaseEvent(QMouseEvent* event) {
 }
 void GamepadMenu::wheelEvent(QWheelEvent* event) {
     usePointer();
+    const int depth=depthAt(event->position().toPoint());
+    if(depth>=0)while(pages_.size()>depth)backPage();
     if (event->angleDelta().y()) navigate(event->angleDelta().y()>0 ? MenuNavigation::Up : MenuNavigation::Down, true);
     event->accept();
 }
@@ -324,56 +358,75 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
         p.setRenderHint(QPainter::SmoothPixmapTransform);
         p.drawImage(destination,background_);
     }
-    p.fillRect(rect(), QColor(0,0,0,65)); p.fillRect(panelRect(), panel);
+    p.fillRect(rect(), QColor(0,0,0,65));
     const qreal s=scale(); const int margin=int(26*s);
     auto fontSize = [&](int pixels, bool bold=false) { QFont f=font(); f.setPixelSize(int(pixels*s)); f.setBold(bold); p.setFont(f); };
     auto label = [&](QRect rect, const QString& value, QColor color) {
         p.setPen(color); p.drawText(rect, Qt::AlignVCenter|Qt::AlignLeft, p.fontMetrics().elidedText(value, Qt::ElideRight, rect.width()));
     };
-    fontSize(16,true); label(QRect(margin,int(20*s),panelRect().width()-2*margin,int(28*s)),QStringLiteral("KEGA REFUSION"),accentText);
-    fontSize(26,true); label(QRect(margin,int(57*s),panelRect().width()-2*margin,int(46*s)),
-        title_,text);
-    fontSize(19,true);
-    if(!pages_.isEmpty()){
-        QString heading=activePage()?activePage()->title():Localization::text(QStringLiteral("Назад"));heading.remove(QLatin1Char('&'));
-        label(QRect(margin,int(119*s),panelRect().width()-2*margin,int(40*s)),heading,accentText);
-    }else for(int i=0;i<2;++i) {
-        QRect tab(margin+i*(panelRect().width()-2*margin)/2,int(119*s),(panelRect().width()-2*margin)/2,int(40*s));
-        if(i==hoveredTab_)p.fillRect(tab, QColor(accent.red(),accent.green(),accent.blue(),dark?28:45));
-        if(i==pressedTab_ && pressedInside_)p.fillRect(tab,QColor(accent.red(),accent.green(),accent.blue(),100));
-        label(tab,Localization::text(i?QStringLiteral("Система"):QStringLiteral("Игра")),i==section_?accentText:muted);
-        if(i==section_) p.fillRect(QRect(tab.x(),tab.bottom()-2,tab.width()-margin,3),accent);
-    }
-    const auto rows=visibleEntries(); const auto area=rowsRect(); const int count=std::max(1,area.height()/rowHeight());
-    for(int n=first_;n<std::min(int(rows.size()),first_+count);++n) {
-        const auto& entry=rows[n]; auto* action=entry.action.data(); if(!action)continue;
-        QRect row(area.x(),area.y()+(n-first_)*rowHeight(),area.width(),rowHeight()-int(5*s));
-        const bool current=n==selected_;
-        if(current) {
-            const bool pressed=n==pressedRow_ && pressedInside_ && action==pressedAction_;
-            p.setPen(QPen(accent,pressed?3:2));
-            p.setBrush(pressed?(dark?QColor(52,100,110):QColor(174,222,230)):(dark?QColor(36,61,68):QColor(216,239,242)));
-            p.drawRoundedRect(row.adjusted(1,1,-1,-1),7*s,7*s);
+    for(int depth=firstDepth();depth<=pages_.size();++depth){
+        const QRect column=panelRect(depth);const bool active=depth==pages_.size();
+        p.fillRect(column,panel);
+        if(depth>firstDepth())p.fillRect(QRect(column.left(),0,1,height()),OsdPalette::border());
+        if(depth==firstDepth()){
+        fontSize(16,true); label(QRect(column.x()+margin,int(20*s),column.width()-2*margin,int(28*s)),QStringLiteral("KEGA REFUSION"),accentText);
+        fontSize(26,true); label(QRect(column.x()+margin,int(57*s),column.width()-2*margin,int(46*s)),
+            title_,text);
         }
-        fontSize(21,current);
-        QString value=action->text().section(QLatin1Char('\t'),0,0); value.remove(QLatin1Char('&'));
-        label(row.adjusted(int(15*s),0,-int(48*s),0),value, actionAvailable(action)?text:muted);
-        p.setPen(QPen(actionAvailable(action)?accent:muted,2*s)); p.setBrush(Qt::NoBrush);
-        const qreal x=row.right()-25*s, y=row.center().y();
-        if(action->isCheckable()) {
-            p.drawRoundedRect(QRectF(x-9*s,y-9*s,18*s,18*s),3*s,3*s);
-            if(action->isChecked()) { QPainterPath tick; tick.moveTo(x-5*s,y);tick.lineTo(x-1*s,y+4*s);tick.lineTo(x+6*s,y-5*s);p.drawPath(tick); }
-        } else if(action->menu()) {
-            p.drawLine(QPointF(x-3*s,y-6*s),QPointF(x+3*s,y));p.drawLine(QPointF(x+3*s,y),QPointF(x-3*s,y+6*s));
-        } else if(entry.adjustable) {
-            p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y-5*s));p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y+5*s));
-            p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y-5*s));p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y+5*s));
+        fontSize(19,true);
+        if(depth>0){
+            auto* page=pages_[depth-1].menu.data();
+            QString heading=page?page->title():Localization::text(QStringLiteral("Назад"));heading.remove(QLatin1Char('&'));
+            label(QRect(column.x()+margin,int(119*s),column.width()-2*margin,int(40*s)),heading,accentText);
+        }else for(int i=0;i<2;++i) {
+            QRect tab(margin+i*(column.width()-2*margin)/2,int(119*s),(column.width()-2*margin)/2,int(40*s));
+            if(i==hoveredTab_)p.fillRect(tab, QColor(accent.red(),accent.green(),accent.blue(),dark?28:45));
+            if(i==pressedTab_ && pressedInside_)p.fillRect(tab,QColor(accent.red(),accent.green(),accent.blue(),100));
+            label(tab,Localization::text(i?QStringLiteral("Система"):QStringLiteral("Игра")),i==section_?accentText:muted);
+            if(i==section_) p.fillRect(QRect(tab.x(),tab.bottom()-2,tab.width()-margin,3),accent);
+        }
+        const auto rows=visibleEntries(depth); const auto area=rowsRect(depth);
+        const int first=firstAt(depth),selected=selectionAt(depth); const int count=std::max(1,area.height()/rowHeight());
+        for(int n=first;n<std::min(int(rows.size()),first+count);++n) {
+            const auto& entry=rows[n]; auto* action=entry.action.data(); if(!action)continue;
+            QRect row(area.x(),area.y()+(n-first)*rowHeight(),area.width(),rowHeight()-int(5*s));
+            const bool current=n==selected;
+            const bool hover=hoveredDepth_==depth && hoveredRow_==n;
+            if(current || hover) {
+                const bool pressed=active && n==pressedRow_ && pressedInside_ && action==pressedAction_;
+                p.setPen(QPen(active || hover?accent:OsdPalette::border(),pressed?3:2));
+                p.setBrush(pressed?(dark?QColor(52,100,110):QColor(174,222,230)):(dark?QColor(36,61,68):QColor(216,239,242)));
+                p.drawRoundedRect(row.adjusted(1,1,-1,-1),7*s,7*s);
+            }
+            fontSize(21,current && active);
+            QString value=action->text().section(QLatin1Char('\t'),0,0); value.remove(QLatin1Char('&'));
+            const bool back=action==backAction_;
+            const bool available=active?actionAvailable(action):action->isEnabled();
+            label(row.adjusted(int((back?45:15)*s),0,-int(48*s),0),value, available?text:muted);
+            if(back){
+                p.setPen(QPen(text,2*s));const QPointF c(row.left()+24*s,row.center().y());
+                p.drawLine(c+QPointF(7*s,0),c+QPointF(-6*s,0));
+                p.drawLine(c+QPointF(-6*s,0),c+QPointF(0,-6*s));
+                p.drawLine(c+QPointF(-6*s,0),c+QPointF(0,6*s));
+            }
+            p.setPen(QPen(available?accent:muted,2*s)); p.setBrush(Qt::NoBrush);
+            const qreal x=row.right()-25*s, y=row.center().y();
+            if(action->isCheckable()) {
+                p.drawRoundedRect(QRectF(x-9*s,y-9*s,18*s,18*s),3*s,3*s);
+                if(action->isChecked()) { QPainterPath tick; tick.moveTo(x-5*s,y);tick.lineTo(x-1*s,y+4*s);tick.lineTo(x+6*s,y-5*s);p.drawPath(tick); }
+            } else if(action->menu()) {
+                p.drawLine(QPointF(x-3*s,y-6*s),QPointF(x+3*s,y));p.drawLine(QPointF(x+3*s,y),QPointF(x-3*s,y+6*s));
+            } else if(entry.adjustable) {
+                p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y-5*s));p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y+5*s));
+                p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y-5*s));p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y+5*s));
+            }
+        }
+        if(rows.size()>count) {
+            const int h=area.height(); p.fillRect(QRect(column.right()-8,area.y(),3,h),muted);
+            p.fillRect(QRect(column.right()-8,area.y()+h*first/rows.size(),3,std::max(6,h*count/int(rows.size()))),accent);
         }
     }
-    if(rows.size()>count) {
-        const int h=area.height(); p.fillRect(QRect(panelRect().width()-9,area.y(),3,h),muted);
-        p.fillRect(QRect(panelRect().width()-9,area.y()+h*first_/rows.size(),3,std::max(6,h*count/int(rows.size()))),accent);
-    }
+    const QRect column=panelRect();
     QString hint=device_;
     if(auto* action=selectedAction()){
         const auto detail=action->property("gamepadHint").toString();
@@ -383,11 +436,11 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             hint=reason.isEmpty()?Localization::text(QStringLiteral("Недоступно сейчас")):reason;
         }
     }
-    fontSize(15); label(QRect(margin,height()-int(99*s),panelRect().width()-2*margin,int(25*s)),hint,muted);
+    fontSize(15); label(QRect(column.x()+margin,height()-int(99*s),column.width()-2*margin,int(25*s)),hint,muted);
     const QString accept=confirm_.isEmpty()?QStringLiteral("Enter"):confirm_;
     const QString back=back_.isEmpty()?QStringLiteral("Esc"):back_;
-    fontSize(17,true); label(QRect(margin,height()-int(68*s),panelRect().width()-2*margin,int(29*s)),
+    fontSize(17,true); label(QRect(column.x()+margin,height()-int(68*s),column.width()-2*margin,int(29*s)),
         Localization::text(QStringLiteral("%1 — выбрать    %2 — назад")).arg(accept,back),text);
-    fontSize(14); label(QRect(margin,height()-int(35*s),panelRect().width()-2*margin,int(24*s)),
+    fontSize(14); label(QRect(column.x()+margin,height()-int(35*s),column.width()-2*margin,int(24*s)),
         Localization::text(pages_.isEmpty()?QStringLiteral("Влево / вправо — изменить или сменить раздел"):QStringLiteral("Влево — назад, вправо — открыть или изменить")),muted);
 }

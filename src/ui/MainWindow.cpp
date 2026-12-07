@@ -1027,7 +1027,6 @@ void MainWindow::createGamepadMenu() {
     gamepadLowPassAction_->setObjectName(QStringLiteral("gamepadAudioLowPass"));
     gamepadLowPassAction_->setCheckable(true);
     connect(gamepadLowPassAction_,&QAction::triggered,this,&MainWindow::setAudioLowPass);
-    add(QStringLiteral("Библиотека"),1,[this]{gamepadMenu_->showLibrary();});
     gamepadMenu_->addEntry(image->menuAction(),1);gamepadMenu_->addEntry(sound->menuAction(),1);
     add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
     connect(gamepadMenu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
