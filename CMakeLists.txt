@@ -81,6 +81,7 @@ target_link_libraries(core_host PUBLIC Qt6::Core Qt6::Gui rom_archive localizati
 add_library(video_renderer STATIC
     src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h
     src/ui/GameLibrary.cpp src/ui/GameLibrary.h src/ui/GamepadLibrary.cpp src/ui/GamepadLibrary.h
+    src/ui/GamepadKeyboardLayouts.cpp src/ui/GamepadKeyboardLayouts.h
     src/ui/GameView.cpp src/ui/GameView.h src/ui/ShaderPreset.cpp src/ui/ShaderPipeline.cpp src/ui/ShaderPipeline.h
     src/ui/BlarggPass.cpp src/ui/BlarggKernel.cpp
     src/ui/WaylandMouseCapture.cpp src/ui/WaylandMouseCapture.h)

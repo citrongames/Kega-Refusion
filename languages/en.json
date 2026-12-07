@@ -1934,6 +1934,7 @@
     "Избранное: да": "Favorite: yes",
     "Избранное: нет": "Favorite: no",
     "%1 — открыть    %2 — назад    LB / RB или Tab — раздел": "%1 — open    %2 — back    LB / RB or Tab — section",
-    "Вернуться": "Back"
+    "Вернуться": "Back",
+    "Сбросить поиск": "Clear search"
   }
 }

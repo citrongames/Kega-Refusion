@@ -963,6 +963,7 @@ void MainWindow::createGamepadMenu() {
         return action;
     };
     gamepadResumeAction_ = add(QStringLiteral("Вернуться в игру"), 0, [this] { showGamepadMenu(false); });
+    add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();});
     gamepadMenu_->addEntry(saveAction_);
     gamepadMenu_->addEntry(loadAction_);
     gamepadSlotAction_ = new QAction(this);
@@ -972,7 +973,6 @@ void MainWindow::createGamepadMenu() {
     gamepadMenu_->addEntry(resetAction_);
     gamepadMenu_->addEntry(hardResetAction_);
     gamepadMenu_->addEntry(closeGameAction_);
-    add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();});
     gamepadMenu_->addEntry(fullscreenAction_, 1);
     gamepadVolumeAction_ = new QAction(this);
     gamepadMenu_->addEntry(gamepadVolumeAction_, 1, true);

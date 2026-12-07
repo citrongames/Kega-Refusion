@@ -276,7 +276,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
     };
     fontSize(16,true); label(QRect(margin,int(20*s),panelRect().width()-2*margin,int(28*s)),QStringLiteral("KEGA REFUSION"),accentText);
     fontSize(26,true); label(QRect(margin,int(57*s),panelRect().width()-2*margin,int(46*s)),
-        title_.isEmpty()?Localization::text(QStringLiteral("Интерфейс для геймпада")):title_,text);
+        title_,text);
     fontSize(19,true);
     for(int i=0;i<2;++i) {
         QRect tab(margin+i*(panelRect().width()-2*margin)/2,int(119*s),(panelRect().width()-2*margin)/2,int(40*s));

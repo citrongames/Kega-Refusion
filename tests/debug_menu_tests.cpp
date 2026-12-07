@@ -1198,6 +1198,8 @@ void testMenuAppearance() {
         expected=QGuiApplication::styleHints()->colorScheme()==Qt::ColorScheme::Dark;
 #endif
     require(menu.darkTheme()==expected,"automatic theme did not follow system");
+    menu.setGameTitle({});const auto emptyTitle=menu.grab().toImage();const auto background=emptyTitle.pixelColor(10,75);
+    for(int y=60;y<100;++y)for(int x=30;x<480;++x)require(emptyTitle.pixelColor(x,y)==background,"empty menu still draws a mode caption");
 }
 
 void testMenuBackdrop() {
@@ -1269,6 +1271,7 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     view->setFrame(pattern,4.0/3.0);settle();
     const auto gameImage=view->captureGameImage();require(!gameImage.isNull(),"game capture absent");
     toggle->trigger();settle();require(menu->isVisible()&&paused,"menu did not pause real session");
+    menu->navigate(MenuNavigation::Down);require(menu->selectedAction()->text()=="Library","Library is not visible directly below Resume");menu->navigate(MenuNavigation::Up);
     const int stopped=frames;settle(120);require(frames==stopped,"frames continued under local menu pause");
     require(view->captureGameImage()==gameImage,"overlay contaminated native game capture");
     const QImage menuImage=menu->grab().toImage();

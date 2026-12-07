@@ -1,5 +1,6 @@
 #include "ui/GameLibrary.h"
 #include "ui/GamepadLibrary.h"
+#include "ui/GamepadKeyboardLayouts.h"
 #include "ui/GamepadMenu.h"
 #include "i18n/Localization.h"
 #include <QApplication>
@@ -34,7 +35,31 @@ static QByteArray zipFixture(){
     const auto offset=data.size();data+=central;u32(data,0x06054b50);u16(data,0);u16(data,0);u16(data,2);u16(data,2);u32(data,central.size());u32(data,offset);u16(data,0);return data;
 }
 
-int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);try{
+int main(int argc,char** argv){
+    const bool layoutsOnly=argc==2&&QByteArray(argv[1])=="--keyboard-layouts-only";
+    std::unique_ptr<QCoreApplication> application;
+    if(layoutsOnly)application=std::make_unique<QCoreApplication>(argc,argv);
+    else{auto* gui=new QApplication(argc,argv);gui->setQuitOnLastWindowClosed(false);application.reset(gui);}
+    auto& app=*application;try{
+    auto verifyLayouts=[](){
+        GamepadKeyboardLayouts layouts;bool ready=false;
+        QObject::connect(&layouts,&GamepadKeyboardLayouts::changed,[&]{ready=true;});
+        auto read=[&]{ready=false;layouts.refresh();waitUntil([&]{return ready;});};
+#ifndef Q_OS_WIN
+        qputenv("XKB_DEFAULT_LAYOUT","us,de,fr");qputenv("XKB_DEFAULT_VARIANT","");read();
+        require(layouts.layouts().size()==3,"configured XKB layouts not discovered");
+        require(layouts.layouts()[0].normal[13]=="q"&&layouts.layouts()[1].normal[18]=="z"&&layouts.layouts()[2].normal[13]=="a","QWERTY/QWERTZ/AZERTY maps wrong");
+        qputenv("XKB_DEFAULT_LAYOUT","us");read();require(layouts.layouts().size()==1,"unconfigured language was added");
+#else
+        read();
+#endif
+        for(const auto& l:layouts.layouts()){
+            require(l.normal.size()==48&&l.shift.size()==48,"OS layout row sizes wrong");
+            std::printf("Keyboard layout: %s (%s %s %s %s)\n",qPrintable(l.name),qPrintable(l.normal[13]),qPrintable(l.normal[14]),qPrintable(l.normal[15]),qPrintable(l.normal[16]));
+        }
+        require(GamepadKeyboardLayouts::fallback().normal.size()==48,"fallback keyboard malformed");
+    };
+    verifyLayouts();if(app.arguments().contains("--keyboard-layouts-only"))return 0;
     QTemporaryDir temp;require(temp.isValid(),"temp dir");QDir root(temp.path());root.mkpath("games/日本");root.mkpath("data");
     const auto games=root.filePath("games"),data=root.filePath("data"),a=root.filePath("games/Alpha (USA).md"),b=root.filePath("games/日本/Beta (Europe).gg");
     write(a);write(b);write(root.filePath("games/Track 01.bin"));write(root.filePath("games/Disc.cue"),"FILE \"Track 01.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n");
@@ -67,7 +92,17 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
     QKeyEvent favorite(QEvent::KeyPress,Qt::Key_F,Qt::NoModifier);library->handleKey(&favorite);
     require(settings.value("library/favorites").toStringList().contains(a),"favorite did not persist");
     library->navigate(MenuNavigation::Up);library->confirm(true);library->confirm(false);
+    // The initial letter is Q in the familiar QWERTY row, not A in an alphabet grid.
+    library->confirm(true);library->confirm(false);require(library->rows().isEmpty(),"QWERTY key did not update search immediately");
+    library->navigate(MenuNavigation::Back);library->navigate(MenuNavigation::Left);library->confirm(true);library->confirm(false);
+    require(library->rows().size()==2,"standalone Clear search action failed");
+    library->confirm(true);library->confirm(false);
     QKeyEvent query(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,"Alpha");library->handleKey(&query);
+    require(library->rows().size()==1&&library->rows().first().path==a,"live search waited for Enter");
+    if(const auto out=qEnvironmentVariable("KEGA_KEYBOARD_SCREENSHOT");!out.isEmpty())require(menu.grab().save(out),"docked keyboard screenshot failed");
+    // Deletion also updates the visible matches before the keyboard is closed.
+    QKeyEvent liveDelete(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);for(int i=0;i<5;++i)library->handleKey(&liveDelete);
+    require(library->rows().size()==2,"live backspace did not restore matches");library->handleKey(&query);
     QKeyEvent accept(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);library->handleKey(&accept);
     require(library->rows().size()==1&&library->rows().first().path==a,"on-screen search did not filter");
     library->navigate(MenuNavigation::Up);library->confirm(true);library->confirm(false);

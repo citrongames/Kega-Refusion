@@ -1,5 +1,6 @@
 #pragma once
 #include "GameLibrary.h"
+#include "GamepadKeyboardLayouts.h"
 #include "input/MenuNavigation.h"
 #include <QWidget>
 #include <QSettings>
@@ -41,6 +42,10 @@ private:
     GamepadMenu* menu_;
     QSettings& settings_;
     GameLibrary catalog_;
+    GamepadKeyboardLayouts keyboardLayouts_;
+    int layout_=0;
+    QString layoutName_;
+    bool altGr_=false;
     QTimer rebuild_;
     QStringList recent_,favorites_,roots_;
     QString query_,filter_,directory_,message_;
@@ -51,7 +56,7 @@ private:
     bool pointerInside_=false;
     struct Hit { QRect rect; int id; };
     QVector<Hit> hits_;
-    bool folderChoice_=false, keyboard_=false, pathKeyboard_=false, cyrillic_=false, uppercase_=false;
+    bool folderChoice_=false, keyboard_=false, pathKeyboard_=false, uppercase_=false;
     QString edit_;
     int key_=0;
     qreal scale() const;
@@ -66,7 +71,16 @@ private:
     void browse(const QString& path);
     void enterKeyboard(bool path);
     void finishKeyboard();
-    QStringList keys() const;
+    enum class KeyAction { Text, Backspace, Shift, AltGr, Language, Space, Clear, Done, Close };
+    struct KeyboardKey { QString label, text; KeyAction action; int row; qreal x, width; };
+    QVector<KeyboardKey> keyboardKeys_;
+    void rebuildKeyboard();
+    void keyboardEdited();
+    void clearSearch();
+    void closeKeyboard();
+    QRect keyboardRect() const;
+    QRect keyRect(int index) const;
+    int contentBottom() const;
     QStringList toolbarLabels() const;
     int focused() const;
     void focus(int id);
