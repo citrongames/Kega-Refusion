@@ -1368,9 +1368,16 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     require(menu->isVisible() && toggle->isChecked() && !window.menuBar()->isVisible(),"startup gamepad mode missing");
     require(menu->library()&&menu->library()->isVisible(),"startup library absent");
     press(*menu,Qt::Key_Escape);settle();require(menu->isVisible()&&!menu->library()->isVisible(),"library Back did not return to menu");
-    // Cancel with no loaded game returns to the ordinary desktop.
+    // Back without a loaded game stays in couch mode and returns to Library.
     press(*menu,Qt::Key_Escape);settle();
-    require(!menu->isVisible() && !toggle->isChecked() && window.menuBar()->isVisible(),"desktop return failed");
+    require(menu->isVisible()&&menu->library()->isVisible()&&toggle->isChecked()&&!window.menuBar()->isVisible(),"empty root Back left couch mode");
+    settings.sync();require(settings.value("ui/startInGamepadMode").toBool(),"empty root Back cleared mode preference");
+    press(*menu,Qt::Key_Escape);menu->navigate(MenuNavigation::Next);
+    press(*menu,Qt::Key_Escape);settle();
+    require(menu->library()->isVisible()&&toggle->isChecked(),"empty System root Back left couch mode");
+    // Switching to desktop remains an explicit command.
+    toggle->trigger();settle();
+    require(!menu->isVisible()&&!toggle->isChecked()&&window.menuBar()->isVisible(),"explicit desktop return failed");
     QByteArray rom(65536,0);qToBigEndian<quint32>(0xffff00,rom.data());
     for(int i=1;i<64;++i)qToBigEndian<quint32>(i==1?0x200:0x300,rom.data()+4*i);
     rom.replace(0x100,16,"SEGA MEGA DRIVE ");rom[0x1f0]='U';qToBigEndian<quint32>(65535,rom.data()+0x1a4);

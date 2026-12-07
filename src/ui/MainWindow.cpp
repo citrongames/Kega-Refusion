@@ -1088,7 +1088,7 @@ void MainWindow::createGamepadMenu() {
     });
     connect(gamepadMenu_, &GamepadMenu::backRequested, this, [this] {
         if (session_.hasGame()) showGamepadMenu(false);
-        else setGamepadMode(false);
+        else gamepadMenu_->showLibrary();
     });
     connect(this, &MainWindow::volumeChanged, this, [this] { if (gamepadMenuVisible_) refreshGamepadMenu(); });
     connect(input_, &InputManager::systemMenuRequested, this, [this] {
