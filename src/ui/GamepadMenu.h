@@ -5,6 +5,8 @@
 #include <QPointer>
 #include <QVector>
 class QAction;
+class QSettings;
+class GamepadLibrary;
 // A sibling of GameView: UI never enters the game framebuffer or recordings.
 class GamepadMenu final : public QWidget {
     Q_OBJECT
@@ -19,11 +21,19 @@ public:
     void clearBackground();
     void setGameTitle(const QString& title);
     void setDeviceHints(const QString& name, const QString& confirm, const QString& back);
-    void navigate(MenuNavigation navigation);
+    void navigate(MenuNavigation navigation, bool pointer = false);
+    void usePointer();
+    bool pointerMoved(const QPoint& globalPosition);
+    QString confirmLabel() const { return confirm_.isEmpty()?QStringLiteral("Enter"):confirm_; }
+    QString backLabel() const { return back_.isEmpty()?QStringLiteral("Esc"):back_; }
+    void useNavigation();
     void setConfirmPressed(bool pressed, bool keyboard = false);
     void cancelPress();
     bool handleKey(QKeyEvent* event);
     void resetSelection();
+    void configureLibrary(QSettings& settings, const QString& dataPath);
+    void showLibrary();
+    GamepadLibrary* library() const { return library_; }
     QAction* selectedAction() const;
 signals:
     void activated(QAction* action);
@@ -40,6 +50,7 @@ protected:
     void hideEvent(QHideEvent*) override;
     void wheelEvent(QWheelEvent*) override;
 private:
+    GamepadLibrary* library_ = nullptr;
     struct Entry { QPointer<QAction> action; int section; bool adjustable; };
     QVector<Entry> entries_;
     QImage background_;
@@ -47,6 +58,7 @@ private:
     bool backgroundStretch_ = false;
     QString title_, device_, confirm_, back_;
     Theme theme_ = Theme::Automatic;
+    QPoint hiddenPointerPosition_;
     int hoveredTab_ = -1;
     int pressedRow_ = -1, pressedTab_ = -1;
     enum class PressSource { None, Mouse, Keyboard, Gamepad };

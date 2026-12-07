@@ -1,0 +1,254 @@
+#include "GameLibrary.h"
+#include "core/RomArchive.h"
+#include "pico/Header.h"
+#include <QDir>
+#include <QDirIterator>
+#include <QFile>
+#include <QFileInfo>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QSaveFile>
+#include <QImageReader>
+#include <QMutex>
+#include <QMutexLocker>
+#include <QWaitCondition>
+#include <QThread>
+#include <QRunnable>
+#include <functional>
+#include <QRegularExpression>
+#include <atomic>
+#include <algorithm>
+
+struct GameLibrary::Job {
+    std::atomic_bool cancel{false}, done{false};
+    bool started=false;
+    std::function<void()> work;
+    QMutex mutex; QWaitCondition space;
+    QVector<Entry> pending;
+    QVector<QPair<QString,QImage>> images;
+    QString location,error;
+    QStringList missing;
+    bool replace=false;
+    bool push(Entry entry) {
+        QMutexLocker lock(&mutex);
+        while(pending.size()>=2048 && !cancel)space.wait(&mutex,50);
+        if(cancel)return false;
+        pending.push_back(std::move(entry));return true;
+    }
+};
+QString GameLibrary::identity(QString path) {
+    path=QDir::cleanPath(QDir::fromNativeSeparators(path));
+#ifdef Q_OS_WIN
+    path=path.toCaseFolded();
+#endif
+    return path;
+}
+bool GameLibrary::supported(const QString& path) {
+    static const QStringList extensions={"md","gen","bin","atf","pco","smd","sms","gg","sg","68k","32x","cue","iso","chd","m3u","mmi","zip","7z"};
+    return extensions.contains(QFileInfo(path).suffix().toLower());
+}
+QString GameLibrary::systemFor(const QString& path) {
+    const auto ext=QFileInfo(path).suffix().toLower();
+    if(ext=="sms")return "Master System";
+    if(ext=="gg")return "Game Gear";
+    if(ext=="sg")return "SG-1000";
+    if(ext=="32x")return "32X";
+    if(ext=="pco")return "Sega Pico";
+    if(ext=="atf")return "Firecore";
+    if(ext=="mmi")return "MegaLD";
+    if(ext=="cue"||ext=="iso"||ext=="chd"||ext=="m3u")return "Sega CD";
+    if(ext=="zip"||ext=="7z")return "ZIP / 7z";
+    return "Mega Drive";
+}
+QString GameLibrary::title(const Entry& entry) {
+    return entry.directory?QFileInfo(entry.path).fileName():QFileInfo(entry.memberName.isEmpty()?entry.path:entry.memberName).completeBaseName();
+}
+static GameLibrary::Entry makeEntry(const QFileInfo& file) {
+    GameLibrary::Entry e; e.path=file.absoluteFilePath();e.directory=file.isDir();e.size=file.size();e.system=GameLibrary::systemFor(e.path);
+    // Catalog hints only; the existing loader remains authoritative (including
+    // patches, archives, headerless dumps and CD+32X boot-loader detection).
+    if(!e.directory && e.system=="Mega Drive") {
+        QFile f(e.path);
+        if(f.open(QIODevice::ReadOnly)) {
+            const auto header=f.read(512);
+            if(header.size()>=512 && kr_pico_header(header.constData()+256))e.system="Sega Pico";
+            else if(header.mid(0x100,16).contains("32X"))e.system="32X";
+        }
+    }
+    return e;
+}
+GameLibrary::GameLibrary(QString cachePath,QObject* parent):QObject(parent),cachePath_(std::move(cachePath)) {
+    workers_.setMaxThreadCount(3);workers_.setExpiryTimeout(2000);
+    poll_.setInterval(40);connect(&poll_,&QTimer::timeout,this,&GameLibrary::drain);
+}
+void GameLibrary::stop(std::shared_ptr<Job>& job) {
+    if(!job)return;
+    job->cancel=true;job->space.wakeAll();
+    job.reset();
+}
+GameLibrary::~GameLibrary(){stop(scan_);stop(browser_);stop(validation_);stop(pictures_);for(auto& job:retired_)stop(job);workers_.waitForDone();}
+void GameLibrary::retire(std::shared_ptr<Job>& job){
+    if(!job)return;
+    job->cancel=true;job->space.wakeAll();
+    if(job->started&&!job->done)retired_.push_back(job);
+    job.reset();startPoll();
+}
+void GameLibrary::launch(const std::shared_ptr<Job>& job){
+    if(!job||job->started)return;
+    auto* task=QRunnable::create([job]{job->work();});
+    if(workers_.tryStart(task))job->started=true;else delete task;
+}
+void GameLibrary::startPoll(){if(!poll_.isActive())poll_.start();}
+bool GameLibrary::busy()const{return bool(scan_);}
+bool GameLibrary::browsing()const{return bool(browser_);}
+void GameLibrary::load() {
+    if(loaded_||scan_)return;
+    loaded_=true;scan_=std::make_shared<Job>();auto job=scan_;const auto path=cachePath_;
+    job->work=[job=job.get(),path]{
+        QFile file(path);
+        if(file.open(QIODevice::ReadOnly)&&file.size()<=32*1024*1024) {
+            const auto root=QJsonDocument::fromJson(file.readAll()).object();
+            int count=0;
+            if(root.value("version").toInt()==1)for(const auto& item:root.value("games").toArray()) {
+                if(++count>MaxEntries)break;
+                if(job->cancel)break;
+                const auto o=item.toObject();const auto p=o.value("path").toString();
+                if(p.isEmpty()||p.size()>4096||!supported(p))continue;
+                if(!job->push({p,o.value("system").toString(systemFor(p)),qint64(o.value("size").toDouble()),false,-1,{}}))break;
+            }
+        }
+        job->done=true;
+    };launch(job);startPoll();
+}
+void GameLibrary::scan(const QStringList& roots) {
+    retire(pictures_);images_.clear();imageRequest_.clear();
+    retire(scan_);scanned_.clear();missing_.clear();scan_=std::make_shared<Job>();auto job=scan_;job->replace=true;loaded_=true;
+    const auto cache=cachePath_;
+    job->work=[job=job.get(),roots,cache]{
+        QVector<Entry> all; QSet<QString> seen,visited,tracks;
+        QStringList directories=roots;
+        while(!directories.isEmpty()&&!job->cancel) {
+            const QString dir=directories.takeLast();QFileInfo info(dir);
+            if(!info.isDir()){job->error=QStringLiteral("Некоторые папки недоступны.");continue;}
+            const auto key=identity(info.canonicalFilePath());if(visited.contains(key))continue;visited.insert(key);
+            if(visited.size()>MaxEntries){job->error=QStringLiteral("Достигнут предел библиотеки (50000).");job->cancel=true;break;}
+            QDirIterator it(dir,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot);
+            QVector<QFileInfo> files;tracks.clear();
+            while(it.hasNext()&&!job->cancel) {
+                it.next();const auto f=it.fileInfo();
+                if(f.isDir()){if(!f.isSymLink())directories.push_back(f.absoluteFilePath());}
+                else if(supported(f.filePath()))files.push_back(f);
+                if(files.size()+directories.size()>MaxEntries){job->error=QStringLiteral("Достигнут предел библиотеки (50000).");job->cancel=true;break;}
+            }
+            // Do not list the BIN tracks of a CUE as separate cartridges.
+            for(const auto& f:files)if(f.suffix().compare("cue",Qt::CaseInsensitive)==0) {
+                QFile cue(f.filePath());if(!cue.open(QIODevice::ReadOnly)||cue.size()>256*1024)continue;
+                const QString text=QString::fromUtf8(cue.readAll());
+                QRegularExpression re(QStringLiteral("(?im)^\\s*FILE\\s+(?:\"([^\"]+)\"|([^\\s]+))\\s+"));
+                auto matches=re.globalMatch(text);while(matches.hasNext() && tracks.size()<MaxEntries && !job->cancel) {const auto m=matches.next();tracks.insert(identity(QDir(dir).absoluteFilePath(m.captured(1).isEmpty()?m.captured(2):m.captured(1))));}
+            }
+            for(const auto& f:files) {
+                if(job->cancel)break;
+                const auto key=identity(f.absoluteFilePath());if(seen.contains(key)||tracks.contains(key))continue;
+                seen.insert(key);auto e=makeEntry(f);all.push_back(e);if(!job->push(e))break;
+                if(all.size()>=MaxEntries){job->error=QStringLiteral("Достигнут предел библиотеки (50000).");job->cancel=true;break;}
+            }
+        }
+        if(!job->cancel) {
+            QJsonArray rows;for(const auto& e:all)rows.push_back(QJsonObject{{"path",e.path},{"system",e.system},{"size",double(e.size)}});
+            if(job->cancel){job->done=true;return;}
+            QDir().mkpath(QFileInfo(cache).absolutePath());QSaveFile out(cache);
+            if(!out.open(QIODevice::WriteOnly)||out.write(QJsonDocument(QJsonObject{{"version",1},{"games",rows}}).toJson(QJsonDocument::Compact))<0||job->cancel||!out.commit())job->error=QStringLiteral("Не удалось сохранить список библиотеки.");
+        }
+        job->done=true;
+    };launch(job);startPoll();emit changed();
+}
+void GameLibrary::cancelScan(){if(scan_){if(!scan_->replace)loaded_=false;scan_->cancel=true;scan_->space.wakeAll();}}
+void GameLibrary::browse(const QString& directory) {
+    retire(browser_);browser_=std::make_shared<Job>();auto job=browser_;job->location=directory;
+    job->work=[job=job.get(),directory]{
+        if(directory.isEmpty()) {
+            QStringList roots{QDir::homePath()};for(const auto& f:QDir::drives())if(!roots.contains(f.absoluteFilePath()))roots.push_back(f.absoluteFilePath());
+            for(const auto& p:roots){Entry e;e.path=p;e.directory=true;job->push(e);}
+        } else {
+            const QFileInfo dir(directory);
+            if(!dir.isDir()||!dir.isReadable())job->error=QStringLiteral("Папка недоступна.");
+            else {
+                QDirIterator it(directory,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::Readable);
+                int count=0;
+                while(it.hasNext()&&!job->cancel){it.next();const auto f=it.fileInfo();if(f.isDir()||supported(f.filePath())) {if(++count>10000){job->error=QStringLiteral("Достигнут предел папки (10000).");break;}if(!job->push(makeEntry(f)))break;}}
+            }
+        }
+        job->done=true;
+    };launch(job);startPoll();
+}
+void GameLibrary::browseArchive(const QString& path) {
+    retire(browser_);browser_=std::make_shared<Job>();auto job=browser_;job->location=path;
+    job->work=[job=job.get(),path]{
+        QString error;const auto members=RomArchive::list(path,&error);job->error=error;
+        for(const auto& m:members){Entry e{path,systemFor(m.name),m.size,false,m.index,m.name};if(!job->push(e))break;}
+        job->done=true;
+    };launch(job);startPoll();
+}
+void GameLibrary::validate(const QStringList& paths) {
+    retire(validation_);validation_=std::make_shared<Job>();auto job=validation_;
+    job->work=[job=job.get(),paths]{for(const auto& p:paths){if(job->cancel)break;if(!QFileInfo(p).isFile())job->missing.push_back(p);}job->done=true;};
+    launch(job);startPoll();
+}
+void GameLibrary::requestImages(const QStringList& paths) {
+    if(paths==imageRequest_)return;
+    imageRequest_=paths;retire(pictures_);
+    QStringList todo;for(const auto& path:paths.mid(0,12))if(!images_.contains(path))todo.push_back(path);
+    if(todo.isEmpty())return;
+    pictures_=std::make_shared<Job>();auto job=pictures_;
+    job->work=[job=job.get(),todo]{for(const auto& path:todo) {
+        if(job->cancel)break;
+        const QFileInfo f(path);QImage image;
+        for(const auto& suffix:{".png",".jpg",".jpeg"}) {
+            QImageReader reader(QDir(f.absolutePath()).filePath(f.completeBaseName()+suffix));
+            const auto size=reader.size();if(!size.isValid()||size.width()>4096||size.height()>4096)continue;
+            reader.setScaledSize(size.scaled(320,240,Qt::KeepAspectRatio));image=reader.read();if(!image.isNull())break;
+        }
+        QMutexLocker lock(&job->mutex);job->images.push_back({path,std::move(image)});
+    }job->done=true;};launch(job);startPoll();
+}
+void GameLibrary::remove(const QString& path) {
+    const auto id=identity(path);missing_.insert(id);known_.remove(id);entries_.removeIf([&](const Entry& e){return identity(e.path)==id;});emit changed();
+}
+void GameLibrary::stopTransient(){cancelScan();retire(browser_);retire(validation_);retire(pictures_);imageRequest_.clear();}
+void GameLibrary::drain() {
+    retired_.removeIf([](const auto& job){return bool(job->done);});
+    launch(scan_);launch(browser_);launch(validation_);launch(pictures_);
+    if(scan_) {
+        QVector<Entry> batch;{QMutexLocker lock(&scan_->mutex);batch.swap(scan_->pending);scan_->space.wakeAll();}
+        for(auto& e:batch) {
+            if(missing_.contains(identity(e.path)))continue;
+            if(scan_->replace)scanned_.push_back(e);
+            if(entries_.size()<MaxEntries&&!known_.contains(identity(e.path))){known_.insert(identity(e.path));entries_.push_back(std::move(e));}
+        }
+        if(!batch.isEmpty())emit changed();
+        if(scan_->done) {
+            bool empty;{QMutexLocker lock(&scan_->mutex);empty=scan_->pending.isEmpty();}if(empty){
+                const bool cancelled=scan_->cancel;const QString error=scan_->error;
+                if(scan_->replace&&!cancelled){entries_=std::move(scanned_);known_.clear();for(const auto& e:entries_)known_.insert(identity(e.path));}
+                scanned_.clear();stop(scan_);emit changed();emit scanFinished(cancelled,error);
+            }
+        }
+    }
+    if(browser_) {
+        // Accumulate at most 10000 entries; no thousands of queued Qt signals.
+        QVector<Entry> batch;{QMutexLocker lock(&browser_->mutex);batch.swap(browser_->pending);browser_->space.wakeAll();}
+        if(!batch.isEmpty())emit browserReady(browser_->location,batch,{});
+        if(browser_->done) {bool empty;{QMutexLocker lock(&browser_->mutex);empty=browser_->pending.isEmpty();}if(empty){const auto loc=browser_->location,err=browser_->error;stop(browser_);emit browserReady(loc,{},err);}}
+    }
+    if(validation_&&validation_->done){const auto missing=validation_->missing;stop(validation_);emit validated(missing);}
+    if(pictures_) {
+        const bool finished=pictures_->done;
+        QVector<QPair<QString,QImage>> images;{QMutexLocker lock(&pictures_->mutex);images.swap(pictures_->images);}
+        for(auto& pair:images){auto* image=new QImage(std::move(pair.second));images_.insert(pair.first,image);}
+        if(!images.isEmpty())emit imagesChanged();
+        if(finished)stop(pictures_);
+    }
+    if(!scan_&&!browser_&&!validation_&&!pictures_&&retired_.isEmpty())poll_.stop();
+}

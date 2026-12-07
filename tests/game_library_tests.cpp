@@ -1,0 +1,112 @@
+#include "ui/GameLibrary.h"
+#include "ui/GamepadLibrary.h"
+#include "ui/GamepadMenu.h"
+#include "i18n/Localization.h"
+#include <QApplication>
+#include <QTemporaryDir>
+#include <QDir>
+#include <QFile>
+#include <QElapsedTimer>
+#include <QThread>
+#include <QKeyEvent>
+#include <QMouseEvent>
+#include <QTimer>
+#include <QtEndian>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <cstdio>
+#include <stdexcept>
+static void require(bool v,const char* s){if(!v)throw std::runtime_error(s);}
+static void waitUntil(const std::function<bool()>& done,int limit=10000){QElapsedTimer clock;clock.start();while(!done()&&clock.elapsed()<limit){QApplication::processEvents();QThread::msleep(1);}require(done(),"asynchronous operation timed out");}
+static void settle(int ms=100){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(1);}}
+static void write(const QString& path,const QByteArray& data="SEGA test") {QFile f(path);require(f.open(QIODevice::WriteOnly)&&f.write(data)==data.size(),"fixture write failed");}
+
+static QByteArray zipFixture(){
+    QByteArray data,central;
+    auto u16=[](QByteArray& b,quint16 v){char p[2];qToLittleEndian(v,p);b.append(p,2);};
+    auto u32=[](QByteArray& b,quint32 v){char p[4];qToLittleEndian(v,p);b.append(p,4);};
+    for(const QByteArray name:{QByteArray("Alpha.md"),QByteArray("Beta.gg")}){
+        const QByteArray rom(1024,'x');quint32 crc=~quint32(0);for(const unsigned char c:rom){crc^=c;for(int i=0;i<8;++i)crc=(crc>>1)^(0xedb88320u&(0u-(crc&1)));}crc=~crc;
+        const auto offset=data.size();u32(data,0x04034b50);u16(data,20);u16(data,0);u16(data,0);u16(data,0);u16(data,0);u32(data,crc);u32(data,rom.size());u32(data,rom.size());u16(data,name.size());u16(data,0);data+=name;data+=rom;
+        u32(central,0x02014b50);u16(central,20);u16(central,20);u16(central,0);u16(central,0);u16(central,0);u16(central,0);u32(central,crc);u32(central,rom.size());u32(central,rom.size());u16(central,name.size());u16(central,0);u16(central,0);u16(central,0);u16(central,0);u32(central,0);u32(central,offset);central+=name;
+    }
+    const auto offset=data.size();data+=central;u32(data,0x06054b50);u16(data,0);u16(data,0);u16(data,2);u16(data,2);u32(data,central.size());u32(data,offset);u16(data,0);return data;
+}
+
+int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);try{
+    QTemporaryDir temp;require(temp.isValid(),"temp dir");QDir root(temp.path());root.mkpath("games/日本");root.mkpath("data");
+    const auto games=root.filePath("games"),data=root.filePath("data"),a=root.filePath("games/Alpha (USA).md"),b=root.filePath("games/日本/Beta (Europe).gg");
+    write(a);write(b);write(root.filePath("games/Track 01.bin"));write(root.filePath("games/Disc.cue"),"FILE \"Track 01.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n");
+    write(root.filePath("games/readme.txt"));QFile::link(games,root.filePath("games/loop"));
+    GameLibrary catalog(root.filePath("data/library.json"));bool finished=false;QString error;
+    QObject::connect(&catalog,&GameLibrary::scanFinished,[&](bool,const QString& e){finished=true;error=e;});
+    QElapsedTimer clock;clock.start();catalog.scan({games,games+"/日本"});waitUntil([&]{return finished;});
+    require(error.isEmpty()&&catalog.entries().size()==3,"catalog duplicate/CUE-track/extension/symlink filtering failed");
+    std::printf("Scan 3 entries: %lld ms; index bytes: %lld\n",clock.elapsed(),QFileInfo(root.filePath("data/library.json")).size());
+    GameLibrary restored(root.filePath("data/library.json"));restored.load();waitUntil([&]{return !restored.busy();});require(restored.entries().size()==3,"catalog cache restore failed");
+    QStringList missing;bool validated=false;QObject::connect(&catalog,&GameLibrary::validated,[&](const QStringList& paths){missing=paths;validated=true;});
+    catalog.validate({a,root.filePath("gone.md")});waitUntil([&]{return validated;});require(missing==QStringList{root.filePath("gone.md")},"missing-path validation wrong");
+    QVector<GameLibrary::Entry> browsed;QObject::connect(&catalog,&GameLibrary::browserReady,[&](const QString&,const auto& rows,const QString&){browsed+=rows;});
+    catalog.browse(games);waitUntil([&]{return !catalog.browsing();});require(!browsed.isEmpty(),"browser empty");
+    // Rapid cancellation/replacement must return immediately; stale directory
+    // batches must not arrive under the replacement's identity.
+    clock.restart();for(int i=0;i<100;++i)catalog.browse(i%2?games:root.filePath("games/日本"));
+    require(clock.elapsed()<250,"browser cancellation blocked GUI");waitUntil([&]{return !catalog.browsing();});
+    QSettings settings(root.filePath("data/settings.ini"),QSettings::IniFormat);settings.setValue("ui/language","en");settings.setValue("recent/files",QStringList{root.filePath("gone.md"),a,b});settings.sync();
+    Localization::initialize(argc>1?QString::fromLocal8Bit(argv[1]):QString(),data);
+    GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);menu.configureLibrary(settings,data);menu.show();menu.showLibrary();
+    auto* library=menu.library();require(library&&library->isVisible(),"library open failed");
+    waitUntil([&]{return library->rows().size()==2;});
+    require(settings.value("recent/files").toStringList()==QStringList{a,b},"deleted recent was not pruned from shared settings");
+    library->navigate(MenuNavigation::Down);require(menu.cursor().shape()==Qt::BlankCursor,"library pad did not hide cursor");
+    QMouseEvent move(QEvent::MouseMove,QPointF(800,620),QPointF(800,620),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(library,&move);require(menu.cursor().shape()==Qt::ArrowCursor,"library pointer did not restore cursor");
+    int opened=0;QObject::connect(library,&GamepadLibrary::openRequested,[&](const QString&,int,const QString&,qint64){++opened;});
+    library->activateSelected();require(opened==1,"existing recent not selected");
+    // Keyboard and pad operate the same favorite and on-screen search controls.
+    QKeyEvent favorite(QEvent::KeyPress,Qt::Key_F,Qt::NoModifier);library->handleKey(&favorite);
+    require(settings.value("library/favorites").toStringList().contains(a),"favorite did not persist");
+    library->navigate(MenuNavigation::Up);library->confirm(true);library->confirm(false);
+    QKeyEvent query(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,"Alpha");library->handleKey(&query);
+    QKeyEvent accept(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);library->handleKey(&accept);
+    require(library->rows().size()==1&&library->rows().first().path==a,"on-screen search did not filter");
+    library->navigate(MenuNavigation::Up);library->confirm(true);library->confirm(false);
+    for(int i=0;i<5;++i){QKeyEvent backspace(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);library->handleKey(&backspace);}library->handleKey(&accept);
+    require(library->rows().size()==2,"search clear failed");
+    // It existed when listed, then disappeared before confirmation.
+    require(QFile::remove(a),"remove fixture");library->activateSelected();require(opened==1,"deleted selection was launched");require(library->rows().size()==1&&library->rows().first().path==b,"deleted row not removed");
+    library->selectPage(GamepadLibrary::Page::All);settle();
+    for(const QSize size:{QSize(640,480),QSize(1280,720),QSize(1280,800),QSize(1920,1080),QSize(3840,2160)}){menu.resize(size);settle(10);require(library->size()==menu.size(),"library bounds after resize");require(!library->grab().isNull(),"library rendering empty");}
+    menu.resize(1280,720);library->selectPage(GamepadLibrary::Page::Recent);settle();
+    if(const auto out=qEnvironmentVariable("KEGA_LIBRARY_SCREENSHOT");!out.isEmpty())require(menu.grab().save(out),"screenshot failed");
+    // A multi-ROM archive uses the same loader member identity, without unpacking.
+    const auto zip=root.filePath("games/Bundle.zip");write(zip,zipFixture());library->setRecent({zip});library->selectPage(GamepadLibrary::Page::Recent);library->activateSelected();
+    waitUntil([&]{return !library->catalog()->browsing();});require(library->page()==GamepadLibrary::Page::Archive&&library->rows().size()==2,"archive member picker failed");
+    library->navigate(MenuNavigation::Down);library->navigate(MenuNavigation::Down);
+    QString chosen;int chosenIndex=-1;QObject::connect(library,&GamepadLibrary::openRequested,[&](const QString&,int member,const QString& name,qint64){chosen=name;chosenIndex=member;});
+    library->confirm(true);library->confirm(false);require(chosen=="Beta.gg"&&chosenIndex==1,"archive selection lost member identity");
+    // Open a directory using only navigation and the on-screen path input.
+    library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});require(library->page()==GamepadLibrary::Page::Files,"archive Back did not open containing directory");
+    library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Right);library->confirm(true);library->confirm(false);
+    QKeyEvent wipe(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);for(int i=0;i<games.size();++i)library->handleKey(&wipe);
+    QKeyEvent pathText(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,games+"/日本");library->handleKey(&pathText);library->handleKey(&accept);
+    waitUntil([&]{return !library->catalog()->browsing();});require(library->rows().size()==1&&library->rows().first().path==b,"gamepad path browser did not enter Unicode directory");
+    // Repeated tab/back/open does not create windows, pollers or retained jobs.
+    for(int i=0;i<30;++i){library->selectPage(GamepadLibrary::Page::All);library->navigate(MenuNavigation::Back);menu.showLibrary();}
+    menu.hide();waitUntil([&]{return library->catalog()->idle();});settle(100);require(menu.findChildren<GamepadLibrary*>().size()==1,"library widgets accumulated");require(menu.cursor().shape()!=Qt::BlankCursor,"hidden menu retained cursor override");
+    // Larger inventory: event-loop heartbeats continue and rows are bounded.
+    root.mkpath("many");for(int i=0;i<1200;++i)write(root.filePath(QString("many/Game %1.sms").arg(i)));
+    int heartbeats=0;QTimer pulse;QObject::connect(&pulse,&QTimer::timeout,[&]{++heartbeats;});pulse.start(1);finished=false;clock.restart();catalog.scan({root.filePath("many")});waitUntil([&]{return finished;});
+    require(catalog.entries().size()==1200&&heartbeats>10,"scanner starved GUI event loop");std::printf("Scan 1200 entries: %lld ms, GUI heartbeats: %d\n",clock.elapsed(),heartbeats);pulse.stop();
+    finished=false;catalog.scan({root.filePath("many")});catalog.cancelScan();waitUntil([&]{return finished;});require(catalog.entries().size()==1200,"cancel erased prior catalog");
+    // Render a 50000-row cached library without constructing per-row widgets.
+    QJsonArray rows;for(int i=0;i<50000;++i)rows.push_back(QJsonObject{{"path",QString("/catalog/Game %1 (Japan).md").arg(i,5,10,QLatin1Char('0'))},{"system","Mega Drive"},{"size",32768}});
+    const auto big=root.filePath("large");QDir().mkpath(big);write(QDir(big).filePath("library.json"),QJsonDocument(QJsonObject{{"version",1},{"games",rows}}).toJson(QJsonDocument::Compact));
+    QSettings bigSettings(QDir(big).filePath("settings.ini"),QSettings::IniFormat);GamepadMenu bigMenu;bigMenu.configureLibrary(bigSettings,big);bigMenu.resize(1280,720);bigMenu.show();bigMenu.showLibrary();bigMenu.library()->selectPage(GamepadLibrary::Page::All);
+    clock.restart();waitUntil([&]{return !bigMenu.library()->catalog()->busy();},30000);settle(250);require(bigMenu.library()->rows().size()==50000,"large catalog lost rows");
+    std::printf("50000-entry cache ready: %lld ms; child widgets: %lld\n",clock.elapsed(),bigMenu.findChildren<QWidget*>().size());
+    QElapsedTimer paint;paint.start();for(int i=0;i<30;++i){bigMenu.library()->navigate(MenuNavigation::Down);bigMenu.grab();}std::printf("Large-list navigation + paint: %.3f ms/step\n",paint.nsecsElapsed()/30000000.0);
+    require(bigMenu.findChildren<QWidget*>().size()==1,"large library allocated per-row widgets");
+    bigMenu.hide();waitUntil([&]{return bigMenu.library()->catalog()->idle();});
+    std::puts("Game library checks passed");return 0;
+}catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

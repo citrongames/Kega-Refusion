@@ -2,6 +2,7 @@
 #include "i18n/Localization.h"
 #include "MainWindow.h"
 #include "GamepadMenu.h"
+#include "GamepadLibrary.h"
 #include <QGridLayout>
 #include "CpuDebuggerDialog.h"
 #include "TasEditorDialog.h"
@@ -376,7 +377,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     session_.setRewindMemoryMiB(settings_.value(QStringLiteral("emulation/rewindMemoryMiB"), 128).toInt());
     view_->setFastForwardFactor(fastForwardFactor_);
     netplay_ = new NetplayController(session_, dataPath_, settings_, this);
-    connect(netplay_, &NetplayController::openRomRequested, this, &MainWindow::openRom);
+    connect(netplay_, &NetplayController::openRomRequested, this, [this](const QString& path,bool allowPatches){openRom(path,allowPatches);});
     connect(netplay_, &NetplayController::notice, this, [this](const QString& text) {
         view_->showOsd(Localization::text(text), 3000, QStringLiteral("netplay"));
     });
@@ -861,7 +862,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         if (gamepadMode_) showGamepadMenu(true);
         else view_->setFocus();
         refreshGamepadMenu();
-        if (gamepadMode_) gamepadMenu_->resetSelection();
+        if (gamepadMode_) { gamepadMenu_->resetSelection();gamepadMenu_->showLibrary(); }
         updateInputEnabled();
     });
     connect(&session_, &EmulationSession::pausedChanged, this, [this](bool paused) {
@@ -891,7 +892,8 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         closeAfterMovie_ = false;
         updateMovieActions();
         updateInputEnabled();
-        if (!smokeTest_) QMessageBox::warning(this, QStringLiteral("Kega Refusion"), text);
+        if(gamepadMenuVisible_ && gamepadMenu_->library()->isVisible())gamepadMenu_->library()->setMessage(text);
+        else if (!smokeTest_) QMessageBox::warning(this, QStringLiteral("Kega Refusion"), text);
     });
 
     inputTimer_ = new QTimer(this);
@@ -943,6 +945,17 @@ MainWindow::~MainWindow() {
 }
 
 void MainWindow::createGamepadMenu() {
+    gamepadMenu_->configureLibrary(settings_,dataPath_);
+    connect(gamepadMenu_->library(),&GamepadLibrary::openRequested,this,[this](const QString& path,int member,const QString& name,qint64 size) {
+        if(loading_||moviePending_||videoExporting_)return;
+        const RomArchive::Entry entry{name,member,size};
+        openRom(path,true,member>=0?&entry:nullptr);
+    });
+    connect(gamepadMenu_->library(),&GamepadLibrary::missingPaths,this,[this](const QStringList& paths) {
+        for(const auto& path:paths)recentPaths_.removeAll(path);
+        settings_.setValue(QStringLiteral("recent/files"),recentPaths_);
+        updateRecentMenu();
+    });
     auto add = [this](const QString& text, int section, auto callback) {
         auto* action = new QAction(Localization::text(text), this);
         connect(action, &QAction::triggered, this, callback);
@@ -959,11 +972,12 @@ void MainWindow::createGamepadMenu() {
     gamepadMenu_->addEntry(resetAction_);
     gamepadMenu_->addEntry(hardResetAction_);
     gamepadMenu_->addEntry(closeGameAction_);
+    add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();});
     gamepadMenu_->addEntry(fullscreenAction_, 1);
     gamepadVolumeAction_ = new QAction(this);
     gamepadMenu_->addEntry(gamepadVolumeAction_, 1, true);
     gamepadMenu_->addEntry(muteAction_, 1);
-    add(QStringLiteral("Открыть игру… (настольное окно)"), 1, [this] { openGameAction_->trigger(); });
+    add(QStringLiteral("Библиотека"), 1, [this] { gamepadMenu_->showLibrary(); });
     add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
     gamepadThemeAction_=new QAction(this);
     gamepadThemeAction_->setObjectName(QStringLiteral("gamepadThemeAction"));
@@ -994,8 +1008,9 @@ void MainWindow::createGamepadMenu() {
     connect(input_, &InputManager::systemMenuRequested, this, [this] {
         if (!gamepadMode_) setGamepadMode(true);
         else showGamepadMenu(!gamepadMenuVisible_);
+        if(gamepadMenuVisible_)gamepadMenu_->useNavigation();
     });
-    connect(input_, &InputManager::menuNavigated, gamepadMenu_, &GamepadMenu::navigate);
+    connect(input_, &InputManager::menuNavigated, gamepadMenu_, [this](MenuNavigation navigation){gamepadMenu_->navigate(navigation);});
     connect(input_, &InputManager::menuConfirmChanged, gamepadMenu_, [this](bool pressed){gamepadMenu_->setConfirmPressed(pressed);});
     connect(input_, &InputManager::menuNavigationCancelled, gamepadMenu_, &GamepadMenu::cancelPress);
     connect(input_, &InputManager::menuDeviceChanged, gamepadMenu_, &GamepadMenu::setDeviceHints);
@@ -1042,6 +1057,7 @@ void MainWindow::showGamepadMenu(bool visible) {
             view_->aspectMode()==GameView::AspectMode::Stretch);
         gamepadMenu_->setDeviceHints({}, {}, {});
         gamepadMenu_->show(); gamepadMenu_->raise(); gamepadMenu_->setFocus();
+        if(!session_.hasGame())gamepadMenu_->showLibrary();
     } else { gamepadMenu_->hide(); gamepadMenu_->clearBackground(); view_->setFocus(); }
     // Only the existing background-pause reason belongs to this menu.
     // Manual/debugger pauses remain intact, and online sessions continue.
@@ -2320,6 +2336,8 @@ void MainWindow::updateRecentMenu() {
         connect(action, &QAction::triggered, this, [this, path] { openRom(path); });
     }
     recentPaths_ = existing;
+    settings_.setValue(QStringLiteral("recent/files"),recentPaths_);
+    if(gamepadMenu_ && gamepadMenu_->library())gamepadMenu_->library()->setRecent(recentPaths_);
     recentMenu_->setEnabled(!existing.isEmpty() && !videoExporting_);
 }
 
@@ -2431,11 +2449,15 @@ void MainWindow::openGameDialog() {
     else view_->setFocus();
 }
 
-void MainWindow::openRom(const QString& path, bool allowPatches) {
+void MainWindow::openRom(const QString& path, bool allowPatches, const RomArchive::Entry* selectedMember) {
     if(tasDialog_ && !tasDialog_->confirmDiscard())return;
     if (loading_ || videoExporting_) return;
     const QFileInfo file(path);
     if (!file.exists() || !file.isFile()) {
+        if(gamepadMenuVisible_ && gamepadMenu_->library() && gamepadMenu_->library()->isVisible()) {
+            gamepadMenu_->library()->setMessage(Localization::text(QStringLiteral("Файл больше недоступен. Выберите другую игру.")));
+            recentPaths_.removeAll(path);updateRecentMenu();gamepadMenu_->library()->catalog()->remove(path);return;
+        }
         const QString text = Localization::text(QStringLiteral("Файл не найден: %1")).arg(path);
         if (!smokeTest_) QMessageBox::warning(this, QStringLiteral("Kega Refusion"), text);
         return;
@@ -2443,7 +2465,10 @@ void MainWindow::openRom(const QString& path, bool allowPatches) {
     releaseInput();
     setLoadingUi(true, file.fileName());
     std::optional<RomArchive::Entry> archiveEntry;
-    if (RomArchive::isArchive(path)) {
+    if(selectedMember && RomArchive::isArchive(path))archiveEntry=*selectedMember;
+    // The couch browser already listed the archive in a worker. Extraction in
+    // the existing loader revalidates the selected index, name and size.
+    if (RomArchive::isArchive(path) && !archiveEntry) {
         QString error;
         const auto entries = RomArchive::list(path, &error);
         if (!error.isEmpty() || entries.isEmpty()) {
@@ -4398,7 +4423,7 @@ void MainWindow::handleInputCommand(int command, bool pressed, bool keyboard) {
     case NextSlotCommand: setSlot(stateSlot_ + 1); break;
     case PreviousSlotCommand: setSlot(stateSlot_ + 9); break;
     case MenuCommand:
-        if (gamepadMode_) { showGamepadMenu(!gamepadMenuVisible_); break; }
+        if (gamepadMode_) { showGamepadMenu(!gamepadMenuVisible_);if(gamepadMenuVisible_)gamepadMenu_->useNavigation();break; }
         if (isFullScreen()) toggleFullscreenMenu();
         else {
             menuBar()->setFocus();
@@ -4545,7 +4570,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     }
     if (key == Qt::Key_Escape && modifiers == Qt::NoModifier && gamepadMode_) {
         if (shortcutOverride) event->accept();
-        else if (pressed && !keyEvent->isAutoRepeat()) showGamepadMenu(true);
+        else if (pressed && !keyEvent->isAutoRepeat()) {showGamepadMenu(true);gamepadMenu_->useNavigation();}
         return true;
     }
     if (key == Qt::Key_Escape && modifiers == Qt::NoModifier && isFullScreen()) {

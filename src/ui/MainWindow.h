@@ -1,6 +1,7 @@
 #pragma once
 
 #include "GameView.h"
+#include "core/RomArchive.h"
 #include "ControlsPage.h"
 #include "input/ControllerTopology.h"
 #include "../core/Cheats.h"
@@ -62,7 +63,7 @@ public:
     explicit MainWindow(EmulationSession& session, const QString& dataPath,
                         bool smokeTest = false, QWidget* parent = nullptr);
     ~MainWindow() override;
-    void openRom(const QString& path, bool allowPatches = true);
+    void openRom(const QString& path, bool allowPatches = true, const RomArchive::Entry* selectedMember = nullptr);
     void setFullscreenMode(bool enabled);
     bool isMainMenuVisible() const;
     void showOsdDemo();

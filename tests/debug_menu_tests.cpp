@@ -9,6 +9,7 @@
 #include "ui/MainWindow.h"
 #include "ui/GameView.h"
 #include "ui/GamepadMenu.h"
+#include "ui/GamepadLibrary.h"
 #include "ui/OsdPalette.h"
 #include <QStyleHints>
 #include "input/InputManager.h"
@@ -1166,6 +1167,7 @@ void testMenuAppearance() {
     require(activations==0 && menu.grab().toImage()!=hoverImage,"mouse down did not paint a pressed state without executing");
     QMouseEvent up(QEvent::MouseButtonRelease,QPointF(100,245),QPointF(100,245),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
     QApplication::sendEvent(&menu,&up);require(activations==1&&activated==&second,"mouse release did not activate exactly once");
+    require(menu.cursor().shape()!=Qt::BlankCursor,"mouse click hid cursor");
     QApplication::sendEvent(&menu,&down);
     QMouseEvent outside(QEvent::MouseMove,QPointF(1000,245),QPointF(1000,245),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
     QApplication::sendEvent(&menu,&outside);
@@ -1177,7 +1179,11 @@ void testMenuAppearance() {
     require(activations==beforeKeyboard,"keyboard confirm fired before release");
     QKeyEvent enterUp(QEvent::KeyRelease,Qt::Key_Return,Qt::NoModifier);menu.handleKey(&enterUp);
     require(activated==&second,"keyboard confirmation did not follow hovered row");
+    require(menu.cursor().shape()==Qt::BlankCursor,"keyboard did not hide menu cursor");
     menu.navigate(MenuNavigation::Down);require(menu.selectedAction()==&third,"pad navigation did not resume after mouse hover");
+    require(menu.cursor().shape()==Qt::BlankCursor,"gamepad did not hide menu cursor");
+    QApplication::sendEvent(&menu,&move);require(menu.cursor().shape()==Qt::ArrowCursor,"mouse move did not restore menu cursor");
+    menu.navigate(MenuNavigation::Down);
     const int beforePad=activations;const auto beforePadImage=menu.grab().toImage();
     menu.setConfirmPressed(true);require(activations==beforePad&&menu.grab().toImage()!=beforePadImage,"gamepad press did not show held state");
     menu.setConfirmPressed(false);require(activations==beforePad+1&&activated==&third,"gamepad release did not activate selected row");
@@ -1231,7 +1237,8 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     auto* input=window.findChild<InputManager*>();
     auto* view=window.findChild<GameView*>();
     require(menu->isVisible() && toggle->isChecked() && !window.menuBar()->isVisible(),"startup gamepad mode missing");
-    require(menu->selectedAction()->text().contains("Open game"),"startup did not select game opener");
+    require(menu->library()&&menu->library()->isVisible(),"startup library absent");
+    press(*menu,Qt::Key_Escape);settle();require(menu->isVisible()&&!menu->library()->isVisible(),"library Back did not return to menu");
     // Cancel with no loaded game returns to the ordinary desktop.
     press(*menu,Qt::Key_Escape);settle();
     require(!menu->isVisible() && !toggle->isChecked() && window.menuBar()->isVisible(),"desktop return failed");
@@ -1243,7 +1250,15 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     bool paused=false;int frames=0;
     QObject::connect(&session,&EmulationSession::effectivePauseChanged,&window,[&](bool p){paused=p;});
     QObject::connect(&session,&EmulationSession::videoFrameReady,&window,[&]{++frames;});
-    window.openRom(path);settle(700);require(session.hasGame()&&frames>5,"real core did not start menu fixture");
+    toggle->trigger();menu->library()->setRecent({path});menu->library()->selectPage(GamepadLibrary::Page::Recent);
+    menu->library()->activateSelected();settle(700);require(session.hasGame()&&frames>5,"library did not launch the real core fixture");
+    require(!menu->isVisible(),"library did not close after successful load");
+    toggle->trigger();
+    // Removal between listing and click must not send a load/close to the core.
+    const auto removedPath=QDir(dataPath).filePath("removed-menu-fixture.md");QFile removedFile(removedPath);require(removedFile.open(QIODevice::WriteOnly)&&removedFile.write(rom)==rom.size(),"removed fixture write failed");removedFile.close();
+    toggle->trigger();menu->showLibrary();menu->library()->setRecent({removedPath});menu->library()->selectPage(GamepadLibrary::Page::Recent);
+    QFile::remove(removedPath);menu->library()->activateSelected();require(session.hasGame(),"deleted library entry closed the current game");
+    toggle->trigger();const int beforeResume=frames;settle(120);require(frames>beforeResume,"current game did not resume after missing-entry error");
     window.activateWindow();view->setFocus();settle();
     // A colored synthetic game frame makes a missing background observable even
     // when the original test ROM itself has a black backdrop.

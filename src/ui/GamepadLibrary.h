@@ -1,0 +1,77 @@
+#pragma once
+#include "GameLibrary.h"
+#include "input/MenuNavigation.h"
+#include <QWidget>
+#include <QSettings>
+#include <QTimer>
+class GamepadMenu;
+class QKeyEvent;
+class GamepadLibrary final : public QWidget {
+    Q_OBJECT
+public:
+    enum class Page { Recent, All, Favorites, Files, Folders, Archive };
+    explicit GamepadLibrary(GamepadMenu* parent, QSettings& settings, const QString& dataPath);
+    void open();
+    void setRecent(const QStringList& paths);
+    void navigate(MenuNavigation nav);
+    void confirm(bool pressed, bool keyboard=false);
+    void cancelPress();
+    bool handleKey(QKeyEvent* event);
+    void refresh();
+    void setMessage(const QString& message);
+    Page page() const { return page_; }
+    void selectPage(Page page);
+    const QVector<GameLibrary::Entry>& rows() const { return rows_; }
+    GameLibrary* catalog() { return &catalog_; }
+    void activateSelected();
+signals:
+    void backRequested();
+    void openRequested(const QString& path, int member, const QString& memberName, qint64 memberSize);
+    void missingPaths(const QStringList& paths);
+    void favoritesChanged();
+protected:
+    void paintEvent(QPaintEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void mousePressEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void wheelEvent(QWheelEvent*) override;
+    void hideEvent(QHideEvent*) override;
+    void resizeEvent(QResizeEvent*) override;
+private:
+    GamepadMenu* menu_;
+    QSettings& settings_;
+    GameLibrary catalog_;
+    QTimer rebuild_;
+    QStringList recent_,favorites_,roots_;
+    QString query_,filter_,directory_,message_;
+    QVector<GameLibrary::Entry> rows_,files_;
+    Page page_=Page::Recent;
+    int selections_[6]{}, first_=0, toolbar_=-1;
+    int pressed_=-1, pressSource_=0;
+    bool pointerInside_=false;
+    struct Hit { QRect rect; int id; };
+    QVector<Hit> hits_;
+    bool folderChoice_=false, keyboard_=false, pathKeyboard_=false, cyrillic_=false, uppercase_=false;
+    QString edit_;
+    int key_=0;
+    qreal scale() const;
+    bool shelf() const;
+    int columns() const;
+    int visibleRows() const;
+    int& selection();
+    int selection() const { return selections_[int(page_)]; }
+    void updateRows();
+    void ensureSelection();
+    void requestPictures();
+    void browse(const QString& path);
+    void enterKeyboard(bool path);
+    void finishKeyboard();
+    QStringList keys() const;
+    QStringList toolbarLabels() const;
+    int focused() const;
+    void focus(int id);
+    int hit(const QPoint& pos) const;
+    void activate(int id);
+    void toggleFavorite();
+    void goBack();
+};
