@@ -108,7 +108,9 @@ PicoDrive CPU, video or frontend is included.
 
 ## Controller interface sounds
 
-Three effects from [Universal UI Soundpack](https://cyrex-studios.itch.io/universal-ui-soundpack)
+The navigation effect is from [Kenney Interface Sounds](https://kenney.nl/assets/interface-sounds),
+licensed under CC0 and converted to mono 48 kHz PCM.
+Confirmation and return are two effects from [Universal UI Soundpack](https://cyrex-studios.itch.io/universal-ui-soundpack)
 by [Nathan Gibson](https://nathangibson.myportfolio.com) are licensed under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 They are trimmed, gain-adjusted and converted to mono 48 kHz PCM for the menu.
