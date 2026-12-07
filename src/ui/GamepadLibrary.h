@@ -102,6 +102,7 @@ private:
     QRect keyRect(int index) const;
     int contentBottom() const;
     QStringList toolbarLabels() const;
+    QString entryName(const GameLibrary::Entry& entry) const;
     int focused() const;
     void focus(int id);
     int hit(const QPoint& pos) const;

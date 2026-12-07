@@ -3,6 +3,7 @@
 #include "pico/Header.h"
 #include <QDir>
 #include <QDirIterator>
+#include <QStorageInfo>
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonArray>
@@ -166,12 +167,41 @@ void GameLibrary::scan(const QStringList& roots) {
     };launch(job);startPoll();emit changed();
 }
 void GameLibrary::cancelScan(){if(scan_){if(!scan_->replace)loaded_=false;scan_->cancel=true;scan_->space.wakeAll();}}
-void GameLibrary::browse(const QString& directory,const QStringList& suffixes) {
+void GameLibrary::browse(const QString& directory,const QStringList& suffixes,const QStringList& shortcuts) {
     retire(browser_);browser_=std::make_shared<Job>();auto job=browser_;job->location=directory;
-    job->work=[job=job.get(),directory,suffixes]{
+    job->work=[job=job.get(),directory,suffixes,shortcuts]{
         if(directory.isEmpty()) {
-            QStringList roots{QDir::homePath()};for(const auto& f:QDir::drives())if(!roots.contains(f.absoluteFilePath()))roots.push_back(f.absoluteFilePath());
-            for(const auto& p:roots){Entry e;e.path=p;e.directory=true;job->push(e);}
+            // Mount discovery may touch removable/network storage: keep it in
+            // this cancellable browser job, never in painting or input handling.
+            QSet<QString> seen;
+            auto add=[&](const QString& path){
+                if(path.isEmpty()||job->cancel||seen.size()>=256)return;
+                const QString clean=QDir::cleanPath(QDir::fromNativeSeparators(path));
+                const QString key=identity(clean);if(seen.contains(key))return;
+                seen.insert(key);Entry e;e.path=clean;e.directory=true;job->push(e);
+            };
+            add(QDir::homePath());
+            for(const auto& path:shortcuts){if(job->cancel)break;add(path);}
+            if(!job->cancel)for(const auto& drive:QDir::drives())add(drive.absoluteFilePath());
+#ifdef Q_OS_LINUX
+            QSet<QByteArray> devices;
+            // Avoid bind mounts of the root disk, service mounts and package
+            // images. Explicit library shortcuts above remain available.
+            devices.insert(QStorageInfo::root().device());
+#endif
+            if(!job->cancel)for(const auto& storage:QStorageInfo::mountedVolumes()){
+                if(job->cancel)break;
+                if(!storage.isValid()||!storage.isReady())continue;
+#ifdef Q_OS_LINUX
+                const auto type=storage.fileSystemType();const auto path=storage.rootPath();
+                if(type=="tmpfs"||type=="devtmpfs"||type=="overlay"||type=="squashfs"||
+                   path.startsWith("/usr/")||path.startsWith("/var/")||path.startsWith("/boot/")||
+                   path.startsWith("/etc/")||(path.startsWith("/run/")&&!path.startsWith("/run/media/")))continue;
+                if(!storage.device().isEmpty()&&devices.contains(storage.device()))continue;
+                devices.insert(storage.device());
+#endif
+                add(storage.rootPath());
+            }
         } else {
             const QFileInfo dir(directory);
             if(!dir.isDir()||!dir.isReadable())job->error=QStringLiteral("Папка недоступна.");

@@ -24,7 +24,7 @@ public:
     void load();
     void scan(const QStringList& roots);
     void cancelScan();
-    void browse(const QString& directory, const QStringList& suffixes = {});
+    void browse(const QString& directory, const QStringList& suffixes = {}, const QStringList& shortcuts = {});
     void browseArchive(const QString& path);
     void validate(const QStringList& paths);
     void stopTransient();

@@ -27,7 +27,7 @@ GamepadLibrary::GamepadLibrary(GamepadMenu* parent,QSettings& settings,const QSt
         if(path!=directory_ || (page_!=Page::Files && page_!=Page::Archive))return;
         files_+=batch;if(!error.isEmpty())message_=Localization::text(error);
         if(!catalog_.browsing()) {
-            std::sort(files_.begin(),files_.end(),[](const auto& a,const auto& b){if(a.directory!=b.directory)return a.directory;return QString::localeAwareCompare(a.path,b.path)<0;});
+            if(!directory_.isEmpty())std::sort(files_.begin(),files_.end(),[](const auto& a,const auto& b){if(a.directory!=b.directory)return a.directory;return QString::localeAwareCompare(a.path,b.path)<0;});
             updateRows();
         } else if(!rebuild_.isActive())rebuild_.start();
     });
@@ -117,11 +117,25 @@ void GamepadLibrary::requestPictures(){
     catalog_.requestImages(paths);
 }
 QStringList GamepadLibrary::toolbarLabels()const {
-    if(filePicker_)return {loc("Путь…"),loc("Найти…"),loc("Назад")};
-    if(page_==Page::Files)return {loc("Путь…"),folderChoice_?loc("Добавить эту папку"):loc("Папки библиотеки"),loc("Назад")};
+    if(page_==Page::Files&&directory_.isEmpty())return {loc("Ввести путь…"),loc("Назад")};
+    if(filePicker_)return {loc("Места…"),loc("Найти…"),loc("Назад")};
+    if(page_==Page::Files)return {loc("Места…"),folderChoice_?loc("Добавить эту папку"):loc("Папки библиотеки"),loc("Назад")};
     if(page_==Page::Archive)return {loc("Назад")};
     if(page_==Page::Folders)return {loc("Добавить папку"),loc("Убрать папку"),catalog_.busy()?loc("Остановить поиск"):loc("Обновить"),loc("Назад")};
     return {loc("Найти…"),filter_.isEmpty()?loc("Все системы"):filter_,loc("Открыть файл…"),loc("Папки"),(selection()<rows_.size()&&favorites_.contains(rows_[selection()].path)?loc("Избранное: да"):loc("Избранное: нет")),loc("Меню")};
+}
+QString GamepadLibrary::entryName(const GameLibrary::Entry& entry) const {
+    if(entry.parent)return QStringLiteral("..");
+    if(page_==Page::Files&&directory_.isEmpty()){
+        const auto key=GameLibrary::identity(entry.path);
+        if(key==GameLibrary::identity(QDir::homePath()))return loc("Домашняя папка");
+        for(const auto& root:roots_)if(key==GameLibrary::identity(root))
+            return loc("Папка библиотеки")+QStringLiteral(" — ")+QDir::toNativeSeparators(entry.path);
+        return QDir::toNativeSeparators(entry.path);
+    }
+    if(page_==Page::Folders)return entry.path;
+    if(entry.directory){const auto name=QFileInfo(entry.path).fileName();return QStringLiteral("[ ")+(name.isEmpty()?entry.path:name)+QStringLiteral(" ]");}
+    return filePicker_?QFileInfo(entry.path).fileName():GameLibrary::title(entry);
 }
 bool GamepadLibrary::hasSearchClear()const{return !query_.isEmpty()&&(filePicker_||int(page_)<=int(Page::Favorites));}
 int GamepadLibrary::focused()const{return keyboard_?200000+key_:tabFocus_>=0?300000+tabFocus_:toolbar_>=0?100000+toolbar_:selection();}
@@ -209,7 +223,10 @@ void GamepadLibrary::restoreLocation(const Location& value){
     folderChoice_=value.folderChoice;toolbarReturn_=value.toolbarReturn;
     selection()=value.selected;first_=value.first;toolbar_=value.toolbar;tabFocus_=value.tab;
     rows_.clear();files_.clear();restoring_=value;
-    if(page_==Page::Files)catalog_.browse(directory_,pickerSuffixes_);
+    if(page_==Page::Files){
+        if(directory_.isEmpty())roots_=settings_.value("library/folders").toStringList();
+        catalog_.browse(directory_,pickerSuffixes_,roots_);
+    }
     else if(page_==Page::Archive)catalog_.browseArchive(directory_);
     updateRows();
 }
@@ -218,7 +235,8 @@ void GamepadLibrary::browse(const QString& path,bool remember){
     if(remember && (page_!=Page::Files||target!=directory_))rememberLocation();
     restoring_.reset();rebuild_.stop();if(filePicker_)query_.clear();directory_=target;
     files_.clear();rows_.clear();page_=Page::Files;tabFocus_=-1;selection()=first_=0;toolbar_=0;
-    message_.clear();catalog_.browse(directory_,pickerSuffixes_);updateRows();
+    message_.clear();if(directory_.isEmpty())roots_=settings_.value("library/folders").toStringList();
+    catalog_.browse(directory_,pickerSuffixes_,roots_);updateRows();
 }
 void GamepadLibrary::activateSelected(){activate(selection());}
 void GamepadLibrary::activate(int id){
@@ -244,7 +262,12 @@ void GamepadLibrary::activate(int id){
     if(id>=100000){const int button=id-100000;
         if(page_==Page::Archive){goBack();return;}
         if(page_==Page::Files){
-            if(button==0)enterKeyboard(true);
+            if(directory_.isEmpty()){
+                if(button==0)enterKeyboard(true);
+                else if(button==1)goBack();
+                return;
+            }
+            if(button==0)browse(QString());
             if(button==1&&filePicker_){enterKeyboard(false);return;}
             if(button==1){if(folderChoice_&&directory_.isEmpty())return;
             if(folderChoice_&&!directory_.isEmpty()){
@@ -340,7 +363,7 @@ void GamepadLibrary::clearSearch(){
     cancelPress();tabFocus_=-1;query_.clear();if(keyboard_&&!pathKeyboard_)edit_.clear();toolbar_=0;selection()=first_=0;updateRows();
 }
 void GamepadLibrary::enterKeyboard(bool path){
-    tabFocus_=-1;keyboard_=true;pathKeyboard_=path;edit_=path?directory_:query_;key_=14;rebuildKeyboard();keyboardLayouts_.refresh();cancelPress();ensureSelection();requestPictures();update();
+    tabFocus_=-1;keyboard_=true;pathKeyboard_=path;edit_=path?(directory_.isEmpty()&&!history_.isEmpty()?history_.last().directory:directory_):query_;key_=14;rebuildKeyboard();keyboardLayouts_.refresh();cancelPress();ensureSelection();requestPictures();update();
 }
 void GamepadLibrary::closeKeyboard(){keyboard_=false;cancelPress();toolbar_=rows_.isEmpty()?0:-1;ensureSelection();requestPictures();update();}
 void GamepadLibrary::finishKeyboard(){
@@ -394,7 +417,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
             (pathKeyboard_?loc("Путь к папке"):filePicker_?loc("Поиск файлов"):loc("Поиск игр"))+QStringLiteral(": ")+edit_+QStringLiteral(" |"),true);
     }else for(int i=0;i<labels.size();++i)box(QRect(margin+i*buttonWidth,int(124*s),buttonWidth-6,int(44*s)),100000+i,labels[i],toolbar_==i);
     font(16);QString info;
-    if(page_==Page::Files||page_==Page::Archive)info=directory_.isEmpty()?loc("Компьютер"):QDir::toNativeSeparators(directory_);
+    if(page_==Page::Files||page_==Page::Archive)info=directory_.isEmpty()?loc("Места"):QDir::toNativeSeparators(directory_);
     else if(page_==Page::Folders)info=loc("Сканируются только выбранные папки");
     else info=loc("Игр: %1").arg(rows_.size());
     if(catalog_.busy()||catalog_.browsing())info+="  ·  "+loc("Поиск…");
@@ -435,10 +458,10 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         }
         if(selection()<rows_.size()){font(17);label(QRect(margin,bottom-int(30*s),width()-2*margin,int(28*s)),QFileInfo(rows_[selection()].path).fileName(),muted);}
     }else {
-        const int h=int(54*s);for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows());++i){const auto& e=rows_[i];font(20,selection()==i);QString name=e.parent?QStringLiteral(".."):page_==Page::Folders?e.path:(e.directory?QStringLiteral("[ ")+QFileInfo(e.path).fileName()+" ]":filePicker_?QFileInfo(e.path).fileName():GameLibrary::title(e));if(!e.parent&&e.directory&&QFileInfo(e.path).fileName().isEmpty())name=e.path;if(!filePicker_&&favorites_.contains(e.path))name="+ "+name;box(QRect(margin,y+(i-first_)*h,listWidth,h-5),i,name,tabFocus_<0&&toolbar_<0&&selection()==i);}
+        const int h=int(54*s);for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows());++i){const auto& e=rows_[i];font(20,selection()==i);QString name=entryName(e);if(!filePicker_&&favorites_.contains(e.path))name="+ "+name;box(QRect(margin,y+(i-first_)*h,listWidth,h-5),i,name,tabFocus_<0&&toolbar_<0&&selection()==i);}
         if(selection()<rows_.size()){
             const auto& e=rows_[selection()];const int x=2*margin+listWidth,w=width()-x-margin;
-            if(filePicker_){font(22,true);label(QRect(x,y,w,int(120*s)),e.parent?loc("На уровень выше"):QFileInfo(e.path).fileName(),text,true);
+            if(filePicker_){font(22,true);label(QRect(x,y,w,int(120*s)),e.parent?loc("На уровень выше"):entryName(e),text,true);
                 if(!e.directory){font(17);label(QRect(x,y+int(130*s),w,int(32*s)),e.system+QStringLiteral(" · %1 KiB").arg(e.size/1024.0,0,'f',1),muted);}}
             else if(!e.directory){picture(QRect(x,y,w,int(190*s)),e);font(22,true);label(QRect(x,y+int(205*s),w,int(90*s)),GameLibrary::title(e),text,true);font(17);label(QRect(x,y+int(300*s),w,int(32*s)),e.system+QStringLiteral(" · %1 MiB").arg(e.size/(1024.0*1024.0),0,'f',1),muted);}
             font(15);label(QRect(x,filePicker_?y+int(180*s):e.directory?y:y+int(340*s),w,std::max(int(60*s),bottom-y-int(340*s))),QDir::toNativeSeparators(e.path),muted,true);

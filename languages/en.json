@@ -1963,6 +1963,11 @@
     "%1 — открыть    %2 — назад": "%1 — open    %2 — back",
     "Выйти из эмулятора?": "Exit the emulator?",
     "Да, выйти": "Yes, exit",
-    "На уровень выше": "Parent folder"
+    "На уровень выше": "Parent folder",
+    "Места…": "Places…",
+    "Места": "Places",
+    "Ввести путь…": "Enter path…",
+    "Домашняя папка": "Home folder",
+    "Папка библиотеки": "Library folder"
   }
 }

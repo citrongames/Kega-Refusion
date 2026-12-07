@@ -74,6 +74,11 @@ int main(int argc,char** argv){
     catalog.validate({a,root.filePath("gone.md")});waitUntil([&]{return validated;});require(missing==QStringList{root.filePath("gone.md")},"missing-path validation wrong");
     QVector<GameLibrary::Entry> browsed;QObject::connect(&catalog,&GameLibrary::browserReady,[&](const QString&,const auto& rows,const QString&){browsed+=rows;});
     catalog.browse(games);waitUntil([&]{return !catalog.browsing();});require(!browsed.isEmpty(),"browser empty");
+    browsed.clear();catalog.browse({}, {}, {games,games+"/.",QDir::homePath()});
+    waitUntil([&]{return !catalog.browsing();});
+    require(!browsed.isEmpty()&&browsed.first().path==QDir::cleanPath(QDir::homePath()),"places did not put Home first");
+    QSet<QString> locations;for(const auto& e:browsed){require(e.directory,"places contained a file");const auto id=GameLibrary::identity(e.path);require(!locations.contains(id),"duplicate place");locations.insert(id);}
+    require(locations.contains(GameLibrary::identity(games))&&locations.contains(GameLibrary::identity(QDir::rootPath())),"places omitted library shortcut or system root");
     // Rapid cancellation/replacement must return immediately; stale directory
     // batches must not arrive under the replacement's identity.
     clock.restart();for(int i=0;i<100;++i)catalog.browse(i%2?games:root.filePath("games/日本"));
@@ -153,13 +158,17 @@ int main(int argc,char** argv){
     library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Folders,"saved root Back lost folder list");
     library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});
     require(library->page()==GamepadLibrary::Page::Files,"nested folder operations lost file-browser origin");
-    // Open a directory using the on-screen path input.
-    toolbar(library,0,3);
+    // Places opens first; manual path entry remains a secondary action.
+    toolbar(library,0,3);waitUntil([&]{return !library->catalog()->browsing();});
+    require(!library->rows().isEmpty()&&!library->rows().first().parent,"Places did not open locations");
+    toolbar(library,0,2);
     QKeyEvent wipe(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);for(int i=0;i<games.size();++i)library->handleKey(&wipe);
     QKeyEvent pathText(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,games+"/日本");library->handleKey(&pathText);library->handleKey(&accept);
     waitUntil([&]{return !library->catalog()->browsing();});require(library->rows().size()==2&&library->rows().first().parent&&library->rows().last().path==b,"gamepad path browser did not enter Unicode directory");
     library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});
-    require(library->rows().size()>2,"typed path Back did not return to previous directory");
+    require(!library->rows().isEmpty()&&!library->rows().first().parent,"typed path Back did not return to Places");
+    library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});
+    require(library->rows().first().parent,"Places Back did not restore previous directory");
     library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Recent,"Files Back lost root tab");
     // Each root tab and an archive entered through Files retain their own origin.
     for(auto page:{GamepadLibrary::Page::All,GamepadLibrary::Page::Favorites}){
@@ -186,6 +195,17 @@ int main(int argc,char** argv){
     waitUntil([&]{return !picker->catalog()->browsing();});
     require(picker->rows().size()==4&&picker->rows().first().parent&&picker->catalog()->entries().isEmpty(),"typed picker scanned ROMs or loaded game index");
     for(const auto& e:picker->rows())if(!e.directory)require(e.system=="GLSL"||e.system=="GLSLP","file picker labeled files as consoles");
+    toolbar(picker,0,3);waitUntil([&]{return !picker->catalog()->browsing();});
+    require(!picker->rows().first().parent,"typed picker Places did not open");
+    int shortcut=-1;for(int i=0;i<picker->rows().size();++i)if(picker->rows()[i].path==games)shortcut=i;
+    require(shortcut>=0,"typed picker omitted updated library folders");
+    if(const auto out=qEnvironmentVariable("KEGA_PLACES_SCREENSHOT");!out.isEmpty())require(menu.grab().save(out),"Places screenshot failed");
+    click(picker,QPoint(50,249+shortcut*54));waitUntil([&]{return !picker->catalog()->browsing();});
+    require(picker->rows().first().parent,"library shortcut failed to open folder");
+    menu.navigate(MenuNavigation::Back);waitUntil([&]{return !picker->catalog()->browsing();});
+    require(!picker->rows().first().parent,"shortcut Back lost Places");
+    menu.navigate(MenuNavigation::Back);waitUntil([&]{return !picker->catalog()->browsing();});
+    require(picker->rows().size()==4&&picker->rows().first().parent,"Places Back lost picker directory");
     menu.navigate(MenuNavigation::Next);require(picker->page()==GamepadLibrary::Page::Files,"bumper escaped file picker into library");
     menu.navigate(MenuNavigation::Right);menu.setConfirmPressed(true);menu.setConfirmPressed(false);
     QKeyEvent fileQuery(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,"GLSLP");menu.handleKey(&fileQuery);
