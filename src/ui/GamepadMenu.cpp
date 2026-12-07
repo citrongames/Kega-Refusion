@@ -6,6 +6,8 @@
 #include <QStyleHints>
 #include "i18n/Localization.h"
 #include <QAction>
+#include <QMenu>
+#include <QWidgetAction>
 #include <QKeyEvent>
 #include <QMouseEvent>
 #include <QHideEvent>
@@ -16,6 +18,7 @@
 
 GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("gamepadMenu"));
+    backAction_=new QAction(Localization::text(QStringLiteral("Вернуться к меню")),this);
     setFocusPolicy(Qt::StrongFocus);
     setMouseTracking(true);
 #if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
@@ -51,6 +54,7 @@ void GamepadMenu::changeEvent(QEvent* event) {
     QWidget::changeEvent(event);
 }
 int GamepadMenu::tabAt(const QPoint& point) const {
+    if(!pages_.isEmpty())return -1;
     if(point.y()<int(118*scale()) || point.y()>=int(160*scale()) || !panelRect().contains(point))return -1;
     return point.x()>=panelRect().width()/2?1:0;
 }
@@ -123,11 +127,61 @@ qreal GamepadMenu::scale() const { return std::clamp(std::min(height()/720.0, wi
 QRect GamepadMenu::panelRect() const { return QRect(0, 0, std::min(width(), int(540*scale())), height()); }
 int GamepadMenu::rowHeight() const { return int(52*scale()); }
 QRect GamepadMenu::rowsRect() const { const int m = int(26*scale()); return panelRect().adjusted(m, int(172*scale()), -m, -int(114*scale())); }
-QVector<int> GamepadMenu::visibleEntries() const {
-    QVector<int> rows;
-    for (int i=0; i<entries_.size(); ++i)
-        if (entries_[i].section == section_ && entries_[i].action && entries_[i].action->isVisible()) rows.push_back(i);
+QVector<GamepadMenu::Entry> GamepadMenu::visibleEntries() const {
+    QVector<Entry> rows;
+    if(!pages_.isEmpty()) {
+        rows.push_back({backAction_,0,false});
+        if(auto* menu=activePage())for(auto* action:menu->actions())
+            if(action->isVisible() && !action->isSeparator() && !qobject_cast<QWidgetAction*>(action))
+                rows.push_back({action,0,action->property("gamepadAdjustable").toBool()});
+    }else for(const auto& entry:entries_)
+        if(entry.section==section_ && entry.action && entry.action->isVisible())rows.push_back(entry);
     return rows;
+}
+QMenu* GamepadMenu::activePage() const { return pages_.isEmpty()?nullptr:pages_.last().menu.data(); }
+void GamepadMenu::openPage(QMenu* menu) {
+    if(!menu || !menu->isEnabled() || pages_.size()>=8)return;
+    for(const auto& page:pages_)if(page.menu==menu)return;
+    clearMousePress();hoveredTab_=-1;
+    pages_.push_back({menu,selected_,first_});
+    menu->installEventFilter(this);selected_=1;first_=0;
+    emit pageOpened(menu);
+    ensureSelection();update();
+}
+void GamepadMenu::clearPages() {
+    for(const auto& page:pages_)if(page.menu)page.menu->removeEventFilter(this);
+    pages_.clear();
+}
+bool GamepadMenu::backPage() {
+    if(pages_.isEmpty())return false;
+    clearMousePress();const auto page=pages_.takeLast();
+    if(page.menu)page.menu->removeEventFilter(this);
+    selected_=page.parentSelection;first_=page.parentFirst;
+    ensureSelection();update();return true;
+}
+bool GamepadMenu::eventFilter(QObject* object,QEvent* event) {
+    if(object==activePage() && (event->type()==QEvent::ActionAdded ||
+       event->type()==QEvent::ActionRemoved || event->type()==QEvent::ActionChanged)) {
+        // QAction is shared with the desktop menu. No polling or second state model.
+        clearMousePress();ensureSelection();if(isVisible())update();
+    }
+    return QWidget::eventFilter(object,event);
+}
+void GamepadMenu::setActionHint(QAction* action,const QString& hint) {
+    if(action && action->property("gamepadHint").toString()!=hint){
+        action->setProperty("gamepadHint",hint);if(isVisible())update();
+    }
+}
+bool GamepadMenu::actionAvailable(QAction* action) const {
+    if(!action || !action->isEnabled())return false;
+    if(action==backAction_)return true;
+    for(const auto& page:pages_)if(!page.menu || !page.menu->isEnabled())return false;
+    return true;
+}
+void GamepadMenu::activateAction(QAction* action) {
+    if(!actionAvailable(action))return;
+    if(action==backAction_){backPage();return;}
+    if(action->menu())openPage(action->menu());else emit activated(action);
 }
 void GamepadMenu::ensureSelection() {
     const auto rows = visibleEntries();
@@ -138,10 +192,10 @@ void GamepadMenu::ensureSelection() {
     if (selected_ >= first_+count) first_ = selected_-count+1;
 }
 QAction* GamepadMenu::selectedAction() const {
-    const auto rows=visibleEntries(); return selected_ < rows.size() ? entries_[rows[selected_]].action.data() : nullptr;
+    const auto rows=visibleEntries(); return selected_ < rows.size() ? rows[selected_].action.data() : nullptr;
 }
-void GamepadMenu::resetSelection() { if(library_)library_->hide(); section_=title_.isEmpty()?1:0; selected_=title_.isEmpty()?3:0; first_=0; ensureSelection(); update(); }
-void GamepadMenu::selectSection(int section) { section_=section; selected_=first_=0; ensureSelection(); update(); }
+void GamepadMenu::resetSelection() { clearPages();if(library_)library_->hide(); section_=title_.isEmpty()?1:0; selected_=title_.isEmpty()?3:0; first_=0; ensureSelection(); update(); }
+void GamepadMenu::selectSection(int section) { clearPages();section_=section; selected_=first_=0; ensureSelection(); update(); }
 void GamepadMenu::usePointer() { if(cursor().shape()!=Qt::ArrowCursor)setCursor(Qt::ArrowCursor); }
 bool GamepadMenu::pointerMoved(const QPoint& point) {
     if(cursor().shape()==Qt::BlankCursor && point==hiddenPointerPosition_)return false;
@@ -155,18 +209,20 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     clearMousePress();
     if(hoveredTab_>=0){hoveredTab_=-1;update();}
     const auto rows = visibleEntries();
-    if (navigation == MenuNavigation::Back) { if (section_ && !title_.isEmpty()) selectSection(0); else emit backRequested(); return; }
-    if (navigation == MenuNavigation::Previous || navigation == MenuNavigation::Next) { selectSection(1-section_); return; }
+    if (navigation == MenuNavigation::Back) { if(backPage())return; if (section_ && !title_.isEmpty()) selectSection(0); else emit backRequested(); return; }
+    if (navigation == MenuNavigation::Previous || navigation == MenuNavigation::Next) { if(pages_.isEmpty())selectSection(1-section_); return; }
     if (rows.isEmpty()) return;
     if (navigation == MenuNavigation::Up || navigation == MenuNavigation::Down) {
         selected_ = (selected_ + (navigation == MenuNavigation::Up ? -1 : 1) + rows.size()) % rows.size();
         ensureSelection(); update(); return;
     }
-    auto entry = entries_[rows[selected_]];
+    auto entry = rows[selected_];
     if (navigation == MenuNavigation::Left || navigation == MenuNavigation::Right) {
-        if (entry.adjustable && entry.action->isEnabled()) emit adjusted(entry.action, navigation == MenuNavigation::Left ? -1 : 1);
-        else selectSection(1-section_);
-    } else if (navigation == MenuNavigation::Confirm && entry.action->isEnabled()) emit activated(entry.action);
+        if (entry.adjustable && actionAvailable(entry.action)) emit adjusted(entry.action, navigation == MenuNavigation::Left ? -1 : 1);
+        else if(pages_.isEmpty())selectSection(1-section_);
+        else if(navigation==MenuNavigation::Left)backPage();
+        else if(entry.action->menu())activateAction(entry.action);
+    } else if (navigation == MenuNavigation::Confirm && entry.action->isEnabled()) activateAction(entry.action);
 }
 bool GamepadMenu::handleKey(QKeyEvent* event) {
     if(library_&&library_->isVisible())return library_->handleKey(event);
@@ -211,10 +267,10 @@ void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
         const QPointer<QAction> action=pressedAction_;
         const bool valid=pressedRow_==selected_ && action && action==selectedAction();
         clearMousePress();
-        if(valid && isVisible() && isEnabled() && action->isEnabled())emit activated(action);
+        if(valid && isVisible() && isEnabled() && action->isEnabled())activateAction(action);
     }
 }
-void GamepadMenu::hideEvent(QHideEvent*) { clearMousePress();hoveredTab_=-1;unsetCursor();if(library_)library_->hide(); }
+void GamepadMenu::hideEvent(QHideEvent*) { clearPages();clearMousePress();hoveredTab_=-1;unsetCursor();if(library_)library_->hide(); }
 void GamepadMenu::mousePressEvent(QMouseEvent* event) {
     usePointer();
     if(event->button()!=Qt::LeftButton || !isEnabled())return;
@@ -238,9 +294,9 @@ void GamepadMenu::mouseReleaseEvent(QMouseEvent* event) {
     if(tab>=0) {if(tabAt(point)==tab)selectSection(tab);return;}
     if(row<0 || rowAt(point)!=row || !action || !action->isEnabled())return;
     const auto rows=visibleEntries();
-    if(row>=rows.size() || entries_[rows[row]].action!=action)return;
+    if(row>=rows.size() || rows[row].action!=action)return;
     selected_=row;
-    if(entries_[rows[row]].adjustable && point.x()>rowsRect().right()-int(48*scale()))
+    if(rows[row].adjustable && point.x()>rowsRect().right()-int(48*scale()))
         navigate(point.x()<rowsRect().right()-int(25*scale())?MenuNavigation::Left:MenuNavigation::Right, true);
     else navigate(MenuNavigation::Confirm, true);
 }
@@ -278,7 +334,10 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
     fontSize(26,true); label(QRect(margin,int(57*s),panelRect().width()-2*margin,int(46*s)),
         title_,text);
     fontSize(19,true);
-    for(int i=0;i<2;++i) {
+    if(!pages_.isEmpty()){
+        QString heading=activePage()?activePage()->title():Localization::text(QStringLiteral("Назад"));heading.remove(QLatin1Char('&'));
+        label(QRect(margin,int(119*s),panelRect().width()-2*margin,int(40*s)),heading,accentText);
+    }else for(int i=0;i<2;++i) {
         QRect tab(margin+i*(panelRect().width()-2*margin)/2,int(119*s),(panelRect().width()-2*margin)/2,int(40*s));
         if(i==hoveredTab_)p.fillRect(tab, QColor(accent.red(),accent.green(),accent.blue(),dark?28:45));
         if(i==pressedTab_ && pressedInside_)p.fillRect(tab,QColor(accent.red(),accent.green(),accent.blue(),100));
@@ -287,7 +346,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
     }
     const auto rows=visibleEntries(); const auto area=rowsRect(); const int count=std::max(1,area.height()/rowHeight());
     for(int n=first_;n<std::min(int(rows.size()),first_+count);++n) {
-        const auto& entry=entries_[rows[n]]; const auto* action=entry.action.data(); if(!action)continue;
+        const auto& entry=rows[n]; auto* action=entry.action.data(); if(!action)continue;
         QRect row(area.x(),area.y()+(n-first_)*rowHeight(),area.width(),rowHeight()-int(5*s));
         const bool current=n==selected_;
         if(current) {
@@ -298,12 +357,14 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
         }
         fontSize(21,current);
         QString value=action->text().section(QLatin1Char('\t'),0,0); value.remove(QLatin1Char('&'));
-        label(row.adjusted(int(15*s),0,-int(48*s),0),value, action->isEnabled()?text:muted);
-        p.setPen(QPen(action->isEnabled()?accent:muted,2*s)); p.setBrush(Qt::NoBrush);
+        label(row.adjusted(int(15*s),0,-int(48*s),0),value, actionAvailable(action)?text:muted);
+        p.setPen(QPen(actionAvailable(action)?accent:muted,2*s)); p.setBrush(Qt::NoBrush);
         const qreal x=row.right()-25*s, y=row.center().y();
         if(action->isCheckable()) {
             p.drawRoundedRect(QRectF(x-9*s,y-9*s,18*s,18*s),3*s,3*s);
             if(action->isChecked()) { QPainterPath tick; tick.moveTo(x-5*s,y);tick.lineTo(x-1*s,y+4*s);tick.lineTo(x+6*s,y-5*s);p.drawPath(tick); }
+        } else if(action->menu()) {
+            p.drawLine(QPointF(x-3*s,y-6*s),QPointF(x+3*s,y));p.drawLine(QPointF(x+3*s,y),QPointF(x-3*s,y+6*s));
         } else if(entry.adjustable) {
             p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y-5*s));p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y+5*s));
             p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y-5*s));p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y+5*s));
@@ -313,11 +374,20 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
         const int h=area.height(); p.fillRect(QRect(panelRect().width()-9,area.y(),3,h),muted);
         p.fillRect(QRect(panelRect().width()-9,area.y()+h*first_/rows.size(),3,std::max(6,h*count/int(rows.size()))),accent);
     }
-    fontSize(15); label(QRect(margin,height()-int(99*s),panelRect().width()-2*margin,int(25*s)),device_,muted);
+    QString hint=device_;
+    if(auto* action=selectedAction()){
+        const auto detail=action->property("gamepadHint").toString();
+        if(!detail.isEmpty())hint=detail;
+        if(!actionAvailable(action)){
+            const auto reason=action->property("gamepadDisabledReason").toString();
+            hint=reason.isEmpty()?Localization::text(QStringLiteral("Недоступно сейчас")):reason;
+        }
+    }
+    fontSize(15); label(QRect(margin,height()-int(99*s),panelRect().width()-2*margin,int(25*s)),hint,muted);
     const QString accept=confirm_.isEmpty()?QStringLiteral("Enter"):confirm_;
     const QString back=back_.isEmpty()?QStringLiteral("Esc"):back_;
     fontSize(17,true); label(QRect(margin,height()-int(68*s),panelRect().width()-2*margin,int(29*s)),
         Localization::text(QStringLiteral("%1 — выбрать    %2 — назад")).arg(accept,back),text);
     fontSize(14); label(QRect(margin,height()-int(35*s),panelRect().width()-2*margin,int(24*s)),
-        Localization::text(QStringLiteral("Влево / вправо — изменить или сменить раздел")),muted);
+        Localization::text(pages_.isEmpty()?QStringLiteral("Влево / вправо — изменить или сменить раздел"):QStringLiteral("Влево — назад, вправо — открыть или изменить")),muted);
 }

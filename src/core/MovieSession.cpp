@@ -250,6 +250,11 @@ QString MovieSession::slotPath(int slot) const {
     return QDir(host_.dataFolder(QStringLiteral("states"))).filePath(QStringLiteral("movies/%1_%2/slot%3.krs")
         .arg(name, QString::fromLatin1(tape_.id().toHex())).arg(slot));
 }
+QStringList MovieSession::slotPaths() const {
+    QStringList paths;
+    if(active())for(int slot=0;slot<10;++slot)paths.push_back(slotPath(slot));
+    return paths;
+}
 unsigned MovieSession::occupiedSlots() const {
     unsigned result = 0;
     if (active()) for (int i = 0; i < 10; ++i) if (QFileInfo::exists(slotPath(i))) result |= 1u << i;

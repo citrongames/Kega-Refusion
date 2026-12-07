@@ -1930,6 +1930,12 @@ QString LibretroHost::saveReadPath(const QString& directory, const QString& suff
         ? prefix + legacyGameKey_ + linkSuffix + suffix : preferred;
 }
 
+QStringList LibretroHost::stateSlotPaths() const {
+    QStringList paths;
+    if(loaded_)for(int slot=0;slot<10;++slot)
+        paths.push_back(saveReadPath(QStringLiteral("states"),QStringLiteral(".slot%1.krs").arg(slot)));
+    return paths;
+}
 unsigned LibretroHost::occupiedStateSlots() const {
     unsigned mask = 0;
     if (loaded_) for (int slot = 0; slot < 10; ++slot)

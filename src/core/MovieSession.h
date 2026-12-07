@@ -2,6 +2,7 @@
 #include "MovieTape.h"
 #include <QImage>
 #include <QString>
+#include <QStringList>
 class LibretroHost;
 class TasInputEditor;
 
@@ -31,6 +32,7 @@ public:
     bool loadSlot(int slot, QImage& frame, double& aspect, bool& missing, QString& error);
     bool loadFile(const QString& path, QImage& frame, double& aspect, bool& missing, QString& error);
     unsigned occupiedSlots() const;
+    QStringList slotPaths() const;
     // In-memory movie state with the input prefix through the current cursor.
     QByteArray captureTemporaryState(QString& error, qsizetype maxBytes = 32 * 1024 * 1024) const;
     bool restoreTemporaryState(const QByteArray& state, QString& error);

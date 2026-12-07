@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QVector>
 class QAction;
+class QMenu;
 class QSettings;
 class GamepadLibrary;
 // A sibling of GameView: UI never enters the game framebuffer or recordings.
@@ -35,11 +36,16 @@ public:
     void showLibrary();
     GamepadLibrary* library() const { return library_; }
     QAction* selectedAction() const;
+    QMenu* activePage() const;
+    void openPage(QMenu* menu);
+    void setActionHint(QAction* action, const QString& hint);
 signals:
     void activated(QAction* action);
     void adjusted(QAction* action, int direction);
     void backRequested();
+    void pageOpened(QMenu* menu);
 protected:
+    bool eventFilter(QObject*, QEvent*) override;
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override;
     void changeEvent(QEvent*) override;
@@ -53,6 +59,13 @@ private:
     GamepadLibrary* library_ = nullptr;
     struct Entry { QPointer<QAction> action; int section; bool adjustable; };
     QVector<Entry> entries_;
+    struct Page { QPointer<QMenu> menu; int parentSelection=0, parentFirst=0; };
+    QVector<Page> pages_;
+    QAction* backAction_ = nullptr;
+    void activateAction(QAction* action);
+    bool actionAvailable(QAction* action) const;
+    bool backPage();
+    void clearPages();
     QImage background_;
     double backgroundAspect_ = 4.0/3.0;
     bool backgroundStretch_ = false;
@@ -73,7 +86,7 @@ private:
     QRect panelRect() const;
     QRect rowsRect() const;
     int rowHeight() const;
-    QVector<int> visibleEntries() const;
+    QVector<Entry> visibleEntries() const;
     void ensureSelection();
     void selectSection(int section);
 };

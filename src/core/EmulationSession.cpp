@@ -619,6 +619,9 @@ void EmulationSession::setCd32xRamCart(Cd32xRamCart cart) {
     enqueue({Type::Cd32xRamCart, {}, int(cart)});
 }
 void EmulationSession::requestSlotStatus(int selected) { enqueue({Type::Slots,{},selected}); }
+void EmulationSession::requestSlotDetails(quint64 requestId) {
+    Command command{Type::Slots,{},-1};command.requestId=requestId;enqueue(std::move(command));
+}
 void EmulationSession::configureAchievements(bool enabled, bool hardcore) {
     enqueue({Type::AchievementsConfigure,{},(enabled ? 1 : 0) | (hardcore ? 2 : 0)});
 }
@@ -3274,7 +3277,21 @@ void EmulationSession::run() {
             }
             case Type::DebugBackdrop: host.setDebugBackdrop(quint32(command.value)); break;
             case Type::DebugGain: host.setDebugAudioGain(unsigned(command.value),unsigned(command.requestId)); break;
-            case Type::Slots: slotStatus(command.value); break;
+            case Type::Slots:
+                if(command.requestId){
+                    // Metadata only, on explicit UI request. Never read state payloads or guess another game's path.
+                    QVector<qint64> modified(10,0);unsigned occupied=networkMode==2?networkSlots:0;
+                    if(networkMode!=2){
+                        const auto paths=movie.active()?movie.slotPaths():host.stateSlotPaths();
+                        for(int slot=0;slot<std::min(10,int(paths.size()));++slot){
+                            const QFileInfo file(paths[slot]);if(file.isFile()){
+                                occupied|=1u<<slot;modified[slot]=file.lastModified().toMSecsSinceEpoch();
+                            }
+                        }
+                    }
+                    emit stateSlotDetailsReady(command.requestId,occupied,modified);
+                }else slotStatus(command.value);
+                break;
             }
             if (scripts.hasScripts()) {
                 switch (command.type) {

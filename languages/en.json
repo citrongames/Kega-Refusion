@@ -1935,6 +1935,27 @@
     "Избранное: нет": "Favorite: no",
     "%1 — открыть    %2 — назад    LB / RB или Tab — раздел": "%1 — open    %2 — back    LB / RB or Tab — section",
     "Вернуться": "Back",
-    "Сбросить поиск": "Clear search"
+    "Сбросить поиск": "Clear search",
+    "Сохранения": "Save states",
+    "Действия": "Actions",
+    "Изображение": "Picture",
+    "Сохранения: слот %1": "Save states: slot %1",
+    "Слот %1 — %2": "Slot %1 — %2",
+    "Занято": "Occupied",
+    "Недоступно сейчас": "Unavailable right now",
+    "Сначала откройте игру": "Open a game first",
+    "Недоступно в редакторе TAS": "Unavailable in the TAS editor",
+    "Дождитесь завершения операции": "Wait for the current operation to finish",
+    "Недоступно в Hardcore": "Unavailable in Hardcore",
+    "Слот пуст": "The slot is empty",
+    "Предыдущее сохранение останется в резервной копии": "The previous save will be kept as a backup",
+    "Влево — назад, вправо — открыть или изменить": "Left — back, right — open or adjust",
+    "Применяется после сброса или загрузки игры": "Applies after reset or loading a game",
+    "Задержка звука": "Audio latency",
+    "Откроется настольное окно выбора файла": "Opens the desktop file picker",
+    "Параметры зафиксированы записью ввода": "Settings are locked by the input recording",
+    "Пусто": "Empty",
+    "Сохранить": "Save",
+    "Вернуться к меню": "Back"
   }
 }

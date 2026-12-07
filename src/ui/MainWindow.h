@@ -171,6 +171,10 @@ private:
     void showGamepadMenu(bool visible);
     void refreshGamepadMenu();
     void setGamepadTheme(int theme);
+    void refreshGamepadSlots();
+    void requestGamepadSlots();
+    void setAudioLowPass(bool enabled);
+    void setAudioLatency(int profile);
     void pauseForMenu();
     void handleInputCommand(int command, bool pressed, bool keyboard);
     QAction* commandAction(int command) const;
@@ -192,6 +196,14 @@ private:
     QAction* gamepadSlotAction_ = nullptr;
     QAction* gamepadVolumeAction_ = nullptr;
     QAction* gamepadThemeAction_ = nullptr;
+    QAction* gamepadLowPassAction_ = nullptr;
+    QMenu* gamepadSlotsMenu_ = nullptr;
+    std::array<QMenu*,10> gamepadSlotMenus_{};
+    std::array<QAction*,10> gamepadSaveSlots_{}, gamepadLoadSlots_{};
+    QVector<qint64> gamepadSlotDates_;
+    quint64 gamepadSlotRequest_ = 0;
+    bool gamepadSlotsPending_ = false, gamepadSlotsDirty_ = false;
+    QVector<QAction*> gamepadLatencyActions_;
     AudioOutput* audio_ = nullptr;
     AchievementNetwork* achievementNetwork_ = nullptr;
     UpdateService* updateService_ = nullptr;

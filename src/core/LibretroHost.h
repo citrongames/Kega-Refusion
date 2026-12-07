@@ -171,6 +171,7 @@ public:
     static QByteArray unpackNetworkState(const QByteArray& packed);
     bool unserialize(const QByteArray& state);
     unsigned occupiedStateSlots() const;
+    QStringList stateSlotPaths() const;
     QByteArray captureRewindState() const;
     bool restoreRewindState(const QByteArray& state);
     // Movie snapshots are independent of quick states and include every battery region.

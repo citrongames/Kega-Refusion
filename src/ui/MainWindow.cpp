@@ -873,6 +873,9 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::rewindProgress, view_, &GameView::setRewindProgress);
     connect(&session_, &EmulationSession::stateSlotsChanged, this, [this](int selected, unsigned occupied) {
         occupiedSlots_ = occupied;
+        gamepadSlotDates_.clear();refreshGamepadSlots();
+        if(gamepadMenuVisible_ && gamepadMenu_->activePage() &&
+           (gamepadMenu_->activePage()==gamepadSlotsMenu_ || gamepadMenu_->activePage()->property("gamepadSlot").isValid()))requestGamepadSlots();
         if (selected >= 0 && selected == stateSlot_ && session_.hasGame())
             view_->showStateSlots(stateSlot_, occupiedSlots_);
     });
@@ -966,19 +969,82 @@ void MainWindow::createGamepadMenu() {
     add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();});
     gamepadMenu_->addEntry(saveAction_);
     gamepadMenu_->addEntry(loadAction_);
-    gamepadSlotAction_ = new QAction(this);
-    gamepadMenu_->addEntry(gamepadSlotAction_, 0, true);
-    connect(gamepadSlotAction_, &QAction::triggered, this, [this] { setSlot(stateSlot_+1); refreshGamepadMenu(); });
-    gamepadMenu_->addEntry(pauseAction_);
-    gamepadMenu_->addEntry(resetAction_);
-    gamepadMenu_->addEntry(hardResetAction_);
+    gamepadSlotsMenu_=new QMenu(Localization::text(QStringLiteral("Сохранения")),this);
+    gamepadSlotsMenu_->setObjectName(QStringLiteral("gamepadSlotsMenu"));
+    gamepadSlotAction_=gamepadSlotsMenu_->menuAction();
+    gamepadMenu_->addEntry(gamepadSlotAction_);
+    for(int slot=0;slot<10;++slot){
+        auto* menu=gamepadSlotsMenu_->addMenu(QString::number(slot));gamepadSlotMenus_[slot]=menu;
+        menu->setProperty("gamepadSlot",slot);
+        auto* save=menu->addAction(Localization::text(QStringLiteral("Сохранить")));
+        auto* load=menu->addAction(Localization::text(QStringLiteral("Загрузить")));
+        gamepadSaveSlots_[slot]=save;gamepadLoadSlots_[slot]=load;
+        connect(save,&QAction::triggered,this,[this,slot]{
+            if(!saveAction_->isEnabled())return;
+            setSlot(slot);showGamepadMenu(false);saveAction_->trigger();
+        });
+        connect(load,&QAction::triggered,this,[this,slot]{
+            if(!loadAction_->isEnabled() || !(occupiedSlots_&(1u<<slot)))return;
+            setSlot(slot);showGamepadMenu(false);loadAction_->trigger();
+        });
+    }
+    auto* console=new QMenu(Localization::text(QStringLiteral("Консоль")),this);
+    console->addAction(pauseAction_);console->addAction(resetAction_);console->addAction(hardResetAction_);
+    console->addMenu(regionMenu_);console->addMenu(gameSpeedMenu_);
+    console->addAction(fastForwardAction_);console->addAction(rewindAction_);
+    console->addAction(frameAdvanceAction_);console->addAction(frameBackAction_);
+    gamepadMenu_->addEntry(console->menuAction());
+    auto* actions=new QMenu(Localization::text(QStringLiteral("Действия")),this);
+    actions->addAction(screenshotAction_);
+    actions->addMenu(discDriveMenu_);
+    gamepadMenu_->setActionHint(changeDiscAction_,Localization::text(QStringLiteral("Откроется настольное окно выбора файла")));
+    gamepadMenu_->addEntry(actions->menuAction());
     auto* gamepadExitAction = add(QStringLiteral("Выход"), 0, [this] { close(); });
-    gamepadMenu_->addEntry(fullscreenAction_, 1);
-    gamepadVolumeAction_ = new QAction(this);
-    gamepadMenu_->addEntry(gamepadVolumeAction_, 1, true);
-    gamepadMenu_->addEntry(muteAction_, 1);
-    add(QStringLiteral("Библиотека"), 1, [this] { gamepadMenu_->showLibrary(); });
+    auto* image=new QMenu(Localization::text(QStringLiteral("Изображение")),this);
+    image->setObjectName(QStringLiteral("gamepadImageMenu"));
+    image->addAction(fullscreenAction_);
+    image->addMenu(findChild<QMenu*>(QStringLiteral("aspectMenu")));
+    image->addAction(findChild<QAction*>(QStringLiteral("integerScaleAction")));
+    auto* shaders=new QMenu(Localization::text(QStringLiteral("Шейдер")),image);
+    // Built-in effects use the original exclusive QAction group and callbacks.
+    for(auto* action:findChild<QMenu*>(QStringLiteral("shaderMenu"))->actions())
+        if(action->isCheckable())shaders->addAction(action);
+    image->addMenu(shaders);image->addAction(osdAction_);image->addAction(fpsAction_);
+    image->addAction(findChild<QAction*>(QStringLiteral("inputDisplayAction")));
+    image->addMenu(findChild<QMenu*>(QStringLiteral("runTimerMenu")));
+    auto* sound=new QMenu(Localization::text(QStringLiteral("Звук")),this);
+    sound->setObjectName(QStringLiteral("gamepadSoundMenu"));
+    gamepadVolumeAction_=new QAction(this);gamepadVolumeAction_->setProperty("gamepadAdjustable",true);
+    connect(gamepadVolumeAction_,&QAction::triggered,this,[this]{setVolume(volume_+5);});
+    sound->addAction(gamepadVolumeAction_);sound->addAction(muteAction_);sound->addAction(smsFmAction_);
+    gamepadMenu_->setActionHint(smsFmAction_,Localization::text(QStringLiteral("Применяется после сброса или загрузки игры")));
+    auto* latency=sound->addMenu(Localization::text(QStringLiteral("Задержка звука")));
+    auto* latencyGroup=new QActionGroup(latency);latencyGroup->setExclusive(true);
+    const QString latencyLabels[]={Localization::text(QStringLiteral("Обычный")),Localization::text(QStringLiteral("Низкая задержка")),Localization::text(QStringLiteral("Повышенная устойчивость"))};
+    for(int i=0;i<3;++i){auto* action=latency->addAction(latencyLabels[i]);action->setCheckable(true);latencyGroup->addAction(action);
+        action->setObjectName(QStringLiteral("gamepadLatency%1").arg(i));gamepadLatencyActions_.push_back(action);connect(action,&QAction::triggered,this,[this,i]{setAudioLatency(i);});}
+    gamepadLowPassAction_=sound->addAction(Localization::text(QStringLiteral("Фильтр низких частот (Low-pass)")));
+    gamepadLowPassAction_->setObjectName(QStringLiteral("gamepadAudioLowPass"));
+    gamepadLowPassAction_->setCheckable(true);
+    connect(gamepadLowPassAction_,&QAction::triggered,this,&MainWindow::setAudioLowPass);
+    add(QStringLiteral("Библиотека"),1,[this]{gamepadMenu_->showLibrary();});
+    gamepadMenu_->addEntry(image->menuAction(),1);gamepadMenu_->addEntry(sound->menuAction(),1);
     add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
+    connect(gamepadMenu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
+        refreshGamepadMenu();
+        if(page==gamepadSlotsMenu_)requestGamepadSlots();
+        else if(page->property("gamepadSlot").isValid())setSlot(page->property("gamepadSlot").toInt());
+    });
+    connect(&session_,&EmulationSession::stateSlotDetailsReady,this,
+            [this](quint64 request,unsigned occupied,const QVector<qint64>& modified){
+        if(request!=gamepadSlotRequest_)return;
+        gamepadSlotsPending_=false;
+        if(gamepadSlotsDirty_){gamepadSlotsDirty_=false;requestGamepadSlots();return;}
+        if(!gamepadMenuVisible_)return;
+        occupiedSlots_=occupied;gamepadSlotDates_=modified;refreshGamepadSlots();
+    });
+    connect(saveAction_,&QAction::changed,this,&MainWindow::refreshGamepadSlots);
+    connect(loadAction_,&QAction::changed,this,&MainWindow::refreshGamepadSlots);
     gamepadThemeAction_=new QAction(this);
     gamepadThemeAction_->setObjectName(QStringLiteral("gamepadThemeAction"));
     gamepadMenu_->addEntry(gamepadThemeAction_,1,true);
@@ -988,7 +1054,8 @@ void MainWindow::createGamepadMenu() {
     gamepadMenu_->addEntry(gamepadExitAction, 1);
     connect(gamepadMenu_, &GamepadMenu::activated, this, [this](QAction* action) {
         if (!action || !action->isEnabled() || loading_ || moviePending_ || videoExporting_) return;
-        if (action == saveAction_ || action == loadAction_ || action == resetAction_ || action == hardResetAction_)
+        if (action == saveAction_ || action == loadAction_ || action == resetAction_ || action == hardResetAction_ ||
+            action == frameAdvanceAction_ || action == frameBackAction_ || action == fastForwardAction_ || action == rewindAction_ || action == screenshotAction_)
             showGamepadMenu(false);
         action->trigger();
         refreshGamepadMenu();
@@ -1016,6 +1083,46 @@ void MainWindow::createGamepadMenu() {
     connect(input_, &InputManager::menuDeviceChanged, gamepadMenu_, &GamepadMenu::setDeviceHints);
     refreshGamepadMenu();
 }
+void MainWindow::setAudioLatency(int value) {
+    const auto profile=AudioQueue::normalizeProfile(value);
+    if(profile!=audio_->latencyProfile())audio_->setLatencyProfile(profile);
+    settings_.setValue(QStringLiteral("audio/latencyProfile"),int(profile));
+    if(gamepadLowPassAction_)refreshGamepadMenu();
+}
+void MainWindow::setAudioLowPass(bool enabled) {
+    if(settings_.value(QStringLiteral("audio/lowPass"),false).toBool()!=enabled){
+        settings_.setValue(QStringLiteral("audio/lowPass"),enabled);session_.setAudioLowPass(enabled);
+    }
+    if(gamepadLowPassAction_)refreshGamepadMenu();
+}
+void MainWindow::requestGamepadSlots() {
+    if(!gamepadMenuVisible_ || !session_.hasGame())return;
+    if(gamepadSlotsPending_){gamepadSlotsDirty_=true;return;}
+    gamepadSlotsPending_=true;session_.requestSlotDetails(++gamepadSlotRequest_);
+}
+void MainWindow::refreshGamepadSlots() {
+    if(!gamepadSlotsMenu_)return;
+    QString reason;
+    if(!session_.hasGame())reason=Localization::text(QStringLiteral("Сначала откройте игру"));
+    else if(session_.tasActive())reason=Localization::text(QStringLiteral("Недоступно в редакторе TAS"));
+    else if(moviePending_ || loading_ || videoExporting_)reason=Localization::text(QStringLiteral("Дождитесь завершения операции"));
+    for(int slot=0;slot<10;++slot){
+        auto* menu=gamepadSlotMenus_[slot];if(!menu)continue;
+        const bool occupied=occupiedSlots_&(1u<<slot);
+        const auto stamp=gamepadSlotDates_.value(slot);
+        const QString status=!occupied?Localization::text(QStringLiteral("Пусто")):
+            stamp>0?QLocale().toString(QDateTime::fromMSecsSinceEpoch(stamp).toLocalTime(),QLocale::ShortFormat):Localization::text(QStringLiteral("Занято"));
+        menu->setTitle(Localization::text(QStringLiteral("Слот %1 — %2")).arg(slot).arg(status));
+        gamepadSaveSlots_[slot]->setEnabled(saveAction_->isEnabled());
+        gamepadLoadSlots_[slot]->setEnabled(loadAction_->isEnabled()&&occupied);
+        gamepadSaveSlots_[slot]->setProperty("gamepadDisabledReason",reason);
+        gamepadLoadSlots_[slot]->setProperty("gamepadDisabledReason",!reason.isEmpty()?reason:
+            achievementsHardcore_?Localization::text(QStringLiteral("Недоступно в Hardcore")):
+            !occupied?Localization::text(QStringLiteral("Слот пуст")):Localization::text(QStringLiteral("Недоступно сейчас")));
+        gamepadMenu_->setActionHint(menu->menuAction(),stamp>0?status:QString());
+        gamepadMenu_->setActionHint(gamepadSaveSlots_[slot],occupied?Localization::text(QStringLiteral("Предыдущее сохранение останется в резервной копии")):status);
+    }
+}
 void MainWindow::setGamepadTheme(int theme) {
     theme=std::clamp(theme,0,2);
     gamepadMenu_->setTheme(GamepadMenu::Theme(theme));
@@ -1024,13 +1131,23 @@ void MainWindow::setGamepadTheme(int theme) {
 }
 void MainWindow::refreshGamepadMenu() {
     if (!gamepadResumeAction_) return;
+    QString disabledReason;
+    if(!session_.hasGame())disabledReason=Localization::text(QStringLiteral("Сначала откройте игру"));
+    else if(loading_ || moviePending_ || videoExporting_)disabledReason=Localization::text(QStringLiteral("Дождитесь завершения операции"));
+    else if(achievementsHardcore_)disabledReason=Localization::text(QStringLiteral("Недоступно в Hardcore"));
+    else if(movieMode_)disabledReason=Localization::text(QStringLiteral("Параметры зафиксированы записью ввода"));
+    for(auto* action:{saveAction_,loadAction_,resetAction_,hardResetAction_,regionMenu_->menuAction(),rewindAction_,frameAdvanceAction_,frameBackAction_})
+        action->setProperty("gamepadDisabledReason",disabledReason);
     const QString themeNames[]={Localization::text(QStringLiteral("Автоматически")),
         Localization::text(QStringLiteral("Светлая")),Localization::text(QStringLiteral("Тёмная"))};
     gamepadThemeAction_->setText(Localization::text(QStringLiteral("Тема: %1")).arg(themeNames[int(gamepadMenu_->theme())]));
     gamepadMenu_->setGameTitle(currentGameName_);
     gamepadResumeAction_->setEnabled(session_.hasGame() && !loading_);
     gamepadSlotAction_->setEnabled(session_.hasGame() && !loading_);
-    gamepadSlotAction_->setText(Localization::text(QStringLiteral("Слот сохранения: %1")).arg(stateSlot_));
+    gamepadSlotAction_->setText(Localization::text(QStringLiteral("Сохранения: слот %1")).arg(stateSlot_));
+    refreshGamepadSlots();
+    for(int i=0;i<gamepadLatencyActions_.size();++i)gamepadLatencyActions_[i]->setChecked(i==int(audio_->latencyProfile()));
+    gamepadLowPassAction_->setChecked(settings_.value(QStringLiteral("audio/lowPass"),false).toBool());
     gamepadVolumeAction_->setText(Localization::text(QStringLiteral("Громкость: %1%")).arg(volume_));
 }
 void MainWindow::setGamepadMode(bool enabled) {
@@ -1407,6 +1524,7 @@ void MainWindow::buildMenus() {
     connect(gamepadModeAction_, &QAction::toggled, this, &MainWindow::setGamepadMode);
     viewMenu->addSeparator();
     QMenu* aspectMenu = viewMenu->addMenu(Localization::text(QStringLiteral("Соотношение сторон")));
+    aspectMenu->setObjectName(QStringLiteral("aspectMenu"));
     QActionGroup* aspectGroup = new QActionGroup(this);
     aspectGroup->setExclusive(true);
     struct AspectChoice { QString label; GameView::AspectMode mode; int value; };
@@ -1427,6 +1545,7 @@ void MainWindow::buildMenus() {
         });
     }
     QAction* integerAction = viewMenu->addAction(Localization::text(QStringLiteral("Целочисленный масштаб")));
+    integerAction->setObjectName(QStringLiteral("integerScaleAction"));
     integerAction->setCheckable(true);
     integerAction->setChecked(settings_.value(QStringLiteral("view/integer"), false).toBool());
     connect(integerAction, &QAction::toggled, this, [this](bool enabled) {
@@ -3045,10 +3164,7 @@ void MainWindow::editSettings(int initialPage) {
     latencyHelp->setWordWrap(true);
     sound->addRow(latencyHelp);
     connect(latencyProfile, &QComboBox::currentIndexChanged, &dialog, [this, latencyProfile] {
-        const auto profile = AudioQueue::normalizeProfile(latencyProfile->currentData().toInt());
-        if (profile == audio_->latencyProfile()) return;
-        audio_->setLatencyProfile(profile);
-        settings_.setValue(QStringLiteral("audio/latencyProfile"), int(profile));
+        setAudioLatency(latencyProfile->currentData().toInt());
     });
     auto* lowPass = new QCheckBox(Localization::text(QStringLiteral("Фильтр низких частот (Low-pass)")), &dialog);
     lowPass->setObjectName(QStringLiteral("audioLowPass"));
@@ -3057,8 +3173,7 @@ void MainWindow::editSettings(int initialPage) {
         "Смягчает высокие частоты, приближая звучание к аналоговому выходу Mega Drive Model 1.")));
     sound->addRow(lowPass);
     connect(lowPass, &QCheckBox::toggled, &dialog, [this](bool enabled) {
-        settings_.setValue(QStringLiteral("audio/lowPass"), enabled);
-        session_.setAudioLowPass(enabled);
+        setAudioLowPass(enabled);
     });
     auto* ym2612Core = new QComboBox(&dialog);
     ym2612Core->setObjectName(QStringLiteral("ym2612Core"));

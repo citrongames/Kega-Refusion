@@ -1202,6 +1202,34 @@ void testMenuAppearance() {
     for(int y=60;y<100;++y)for(int x=30;x<480;++x)require(emptyTitle.pixelColor(x,y)==background,"empty menu still draws a mode caption");
 }
 
+void testMenuPages() {
+    GamepadMenu menu;menu.resize(1280,720);menu.setGameTitle("Pages");
+    QMenu page("Settings"),nested("Effects");
+    QAction choice("Effect",&nested);choice.setCheckable(true);nested.addAction(&choice);
+    page.addMenu(&nested);menu.addEntry(page.menuAction());menu.show();
+    int calls=0;QObject::connect(&menu,&GamepadMenu::activated,[&](QAction* a){++calls;a->trigger();});
+    menu.setConfirmPressed(true);menu.setConfirmPressed(false);
+    require(menu.activePage()==&page && calls==0,"opening submenu triggered a desktop popup action");
+    menu.navigate(MenuNavigation::Right);require(menu.activePage()==&nested,"nested page did not open");
+    menu.setConfirmPressed(true);menu.setConfirmPressed(false);
+    require(choice.isChecked()&&calls==1,"shared checkable action did not toggle");
+    menu.setConfirmPressed(true);choice.setEnabled(false);menu.setConfirmPressed(false);
+    require(calls==1,"disabled held action fired");choice.setEnabled(true);
+    menu.setConfirmPressed(true);nested.removeAction(&choice);menu.setConfirmPressed(false);
+    require(calls==1,"removed held action fired");nested.addAction(&choice);
+    nested.setEnabled(false);menu.navigate(MenuNavigation::Back);
+    require(menu.activePage()==&page,"disabled submenu trapped Back");nested.setEnabled(true);
+    menu.navigate(MenuNavigation::Back);require(!menu.activePage()&&menu.selectedAction()==page.menuAction(),"Back lost parent selection");
+    const auto widgets=menu.findChildren<QWidget*>().size();
+    for(int i=0;i<100;++i){menu.openPage(&page);menu.navigate(MenuNavigation::Back);}
+    require(menu.findChildren<QWidget*>().size()==widgets,"nested pages accumulated widgets");
+    QElapsedTimer clock;clock.start();for(int i=0;i<50;++i)menu.grab();
+    const double rootMs=clock.nsecsElapsed()/50000000.0;
+    menu.openPage(&page);clock.restart();for(int i=0;i<50;++i)menu.grab();
+    std::printf("Menu render root/page: %.3f / %.3f ms\n",rootMs,clock.nsecsElapsed()/50000000.0);
+    menu.hide();require(!menu.activePage(),"hidden menu retained page subscriptions");
+}
+
 void testMenuBackdrop() {
     GamepadMenu menu;
     menu.resize(1280,720);menu.show();
@@ -1291,6 +1319,33 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     auto* selected=menu->selectedAction();selected->setEnabled(false);int invoked=0;
     QObject::connect(selected,&QAction::triggered,&window,[&]{++invoked;});
     menu->navigate(MenuNavigation::Confirm);require(invoked==0&&menu->isVisible(),"disabled action bypassed");selected->setEnabled(true);
+    // Couch pages operate the same actions as the desktop menus.
+    auto* imagePage=child<QMenu>(window,"gamepadImageMenu");
+    menu->openPage(imagePage);menu->navigate(MenuNavigation::Down);
+    require(menu->selectedAction()->menu()==child<QMenu>(window,"aspectMenu"),"picture page lost shared aspect submenu");
+    menu->navigate(MenuNavigation::Confirm);auto* aspectChoice=menu->selectedAction();
+    menu->navigate(MenuNavigation::Down);auto* nextAspect=menu->selectedAction();menu->navigate(MenuNavigation::Confirm);
+    require(nextAspect->isChecked()&&!aspectChoice->isChecked(),"couch aspect selection diverged from desktop QAction group");
+    menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Back);
+    auto* lowPass=child<QAction>(window,"gamepadAudioLowPass");const bool oldLowPass=lowPass->isChecked();lowPass->trigger();
+    settings.sync();require(settings.value("audio/lowPass").toBool()!=oldLowPass,"couch low-pass did not persist");lowPass->trigger();
+    child<QAction>(window,"gamepadLatency1")->trigger();settings.sync();require(settings.value("audio/latencyProfile").toInt()==1,"couch latency not applied");child<QAction>(window,"gamepadLatency0")->trigger();
+    auto* savePage=child<QMenu>(window,"gamepadSlotsMenu");int detailResponses=0;
+    QObject::connect(&session,&EmulationSession::stateSlotDetailsReady,&window,[&](quint64,unsigned,const QVector<qint64>&){++detailResponses;});
+    menu->openPage(savePage);settle(150);require(detailResponses==1,"slot metadata not explicitly requested once");
+    auto* slotZero=savePage->actions().first()->menu();require(slotZero->title().contains("Empty"),"empty slot not labeled");
+    menu->navigate(MenuNavigation::Confirm);require(menu->activePage()==slotZero,"slot detail did not open");
+    require(!slotZero->actions()[1]->isEnabled(),"empty slot load enabled");
+    menu->navigate(MenuNavigation::Confirm);settle(250);require(!menu->isVisible(),"slot save did not return to game");
+    press(*view,Qt::Key_Escape);settle();menu->openPage(savePage);settle(150);
+    require(!slotZero->title().contains("Empty")&&!slotZero->title().contains("Occupied"),"saved slot has no file date");
+    menu->navigate(MenuNavigation::Confirm);settle();menu->navigate(MenuNavigation::Down);
+    require(menu->selectedAction()==slotZero->actions()[1]&&menu->selectedAction()->isEnabled(),"saved slot cannot be loaded");
+    menu->navigate(MenuNavigation::Confirm);settle(250);require(session.hasGame()&&!menu->isVisible(),"slot restore failed");
+    press(*view,Qt::Key_Escape);settle();menu->openPage(savePage);settle(150);
+    const int settledResponses=detailResponses;settle(250);require(detailResponses==settledResponses,"slot metadata polled while idle");
+    if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_SLOTS_SCREENSHOT");!output.isEmpty()) require(window.grab().save(output),"slots screenshot failed");
+    menu->navigate(MenuNavigation::Back);
     window.setFullscreenMode(true);settle();require(menu->isVisible()&&menu->hasFocus()&&!window.menuBar()->isVisible(),"fullscreen lost gamepad focus");
     window.setFullscreenMode(false);settle();require(menu->isVisible()&&!window.menuBar()->isVisible(),"windowed transition restored desktop menu in couch mode");
     for(const QSize size:{QSize(640,480),QSize(1280,720),QSize(1280,800),QSize(1920,1080),QSize(3840,2160)}) {
@@ -1328,6 +1383,7 @@ int main(int argc, char** argv) {
             require(argc==4,"gamepad UI test requires core path");
             testMenuAppearance();
             testMenuBackdrop();
+            testMenuPages();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
         }

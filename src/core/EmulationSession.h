@@ -131,6 +131,7 @@ public:
     void setExpansionDevices(ExpansionMode cd, ExpansionMode x32);
     void setCd32xRamCart(Cd32xRamCart cart);
     void requestSlotStatus(int selected);
+    void requestSlotDetails(quint64 requestId);
     void configureAchievements(bool enabled, bool hardcore);
     void loginAchievements(QString user, QString password);
     void logoutAchievements();
@@ -226,6 +227,7 @@ signals:
     void cheatSearchResults(quint64 requestId, const QByteArray& result);
     void cheatsChanged(const CheatList& cheats, int platform, bool supported, const QString& detail);
     void stateSlotsChanged(int selected, unsigned occupied);
+    void stateSlotDetailsReady(quint64 requestId, unsigned occupied, const QVector<qint64>& modified);
     void notification(const QString& text);
     void actionCompleted(const QString& text);
     void actionNotice(const QString& text);
