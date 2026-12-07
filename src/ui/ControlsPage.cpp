@@ -1378,7 +1378,11 @@ void ControlsPage::onCaptured(const PadBinding& binding) {
             if (player == selectedPlayer()) refreshPadCell(other);
         }
     }
-    const auto bindings = updatedPads(draft().padBinding(target, 0), draft().padBinding(target, 1),
+    // Guide is the menu's default, not an extra permanent shortcut alongside
+    // the user's first explicit choice. Subsequent choices still support two.
+    const auto firstBinding = target==MenuCommand && draft().padBinding(target,0).kind==PadBinding::Automatic
+        ? PadBinding{} : draft().padBinding(target,0);
+    const auto bindings = updatedPads(firstBinding, draft().padBinding(target, 1),
                                       binding, !sequence_.isEmpty());
     draft().setPadBinding(target, 0, bindings[0]);
     draft().setPadBinding(target, 1, bindings[1]);

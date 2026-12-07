@@ -965,6 +965,11 @@ void MainWindow::createGamepadMenu() {
     gamepadMenu_->addEntry(muteAction_, 1);
     add(QStringLiteral("Открыть игру… (настольное окно)"), 1, [this] { openGameAction_->trigger(); });
     add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
+    gamepadThemeAction_=new QAction(this);
+    gamepadThemeAction_->setObjectName(QStringLiteral("gamepadThemeAction"));
+    gamepadMenu_->addEntry(gamepadThemeAction_,1,true);
+    gamepadMenu_->setTheme(GamepadMenu::Theme(std::clamp(settings_.value(QStringLiteral("ui/gamepadTheme"),0).toInt(),0,2)));
+    connect(gamepadThemeAction_,&QAction::triggered,this,[this]{setGamepadTheme((int(gamepadMenu_->theme())+1)%3);});
     add(QStringLiteral("Настольный режим"), 1, [this] { setGamepadMode(false); });
     add(QStringLiteral("Выход"), 1, [this] { close(); });
     connect(gamepadMenu_, &GamepadMenu::activated, this, [this](QAction* action) {
@@ -978,6 +983,7 @@ void MainWindow::createGamepadMenu() {
         if (loading_ || moviePending_ || videoExporting_) return;
         if (action == gamepadSlotAction_) setSlot(stateSlot_+10+direction);
         if (action == gamepadVolumeAction_) setVolume(volume_+5*direction);
+        if (action == gamepadThemeAction_) setGamepadTheme((int(gamepadMenu_->theme())+3+direction)%3);
         refreshGamepadMenu();
     });
     connect(gamepadMenu_, &GamepadMenu::backRequested, this, [this] {
@@ -990,11 +996,22 @@ void MainWindow::createGamepadMenu() {
         else showGamepadMenu(!gamepadMenuVisible_);
     });
     connect(input_, &InputManager::menuNavigated, gamepadMenu_, &GamepadMenu::navigate);
+    connect(input_, &InputManager::menuConfirmChanged, gamepadMenu_, [this](bool pressed){gamepadMenu_->setConfirmPressed(pressed);});
+    connect(input_, &InputManager::menuNavigationCancelled, gamepadMenu_, &GamepadMenu::cancelPress);
     connect(input_, &InputManager::menuDeviceChanged, gamepadMenu_, &GamepadMenu::setDeviceHints);
+    refreshGamepadMenu();
+}
+void MainWindow::setGamepadTheme(int theme) {
+    theme=std::clamp(theme,0,2);
+    gamepadMenu_->setTheme(GamepadMenu::Theme(theme));
+    settings_.setValue(QStringLiteral("ui/gamepadTheme"),theme);
     refreshGamepadMenu();
 }
 void MainWindow::refreshGamepadMenu() {
     if (!gamepadResumeAction_) return;
+    const QString themeNames[]={Localization::text(QStringLiteral("Автоматически")),
+        Localization::text(QStringLiteral("Светлая")),Localization::text(QStringLiteral("Тёмная"))};
+    gamepadThemeAction_->setText(Localization::text(QStringLiteral("Тема: %1")).arg(themeNames[int(gamepadMenu_->theme())]));
     gamepadMenu_->setGameTitle(currentGameName_);
     gamepadResumeAction_->setEnabled(session_.hasGame() && !loading_);
     gamepadSlotAction_->setEnabled(session_.hasGame() && !loading_);
@@ -2578,6 +2595,13 @@ void MainWindow::editSettings(int initialPage) {
     startupGamepad->setObjectName(QStringLiteral("startupGamepadMode"));
     startupGamepad->setChecked(settings_.value(QStringLiteral("ui/startInGamepadMode"), false).toBool());
     general->addRow(startupGamepad);
+    auto* gamepadTheme=new QComboBox(&dialog);
+    gamepadTheme->setObjectName(QStringLiteral("gamepadTheme"));
+    gamepadTheme->addItem(Localization::text(QStringLiteral("Автоматически")));
+    gamepadTheme->addItem(Localization::text(QStringLiteral("Светлая")));
+    gamepadTheme->addItem(Localization::text(QStringLiteral("Тёмная")));
+    gamepadTheme->setCurrentIndex(int(gamepadMenu_->theme()));
+    general->addRow(Localization::text(QStringLiteral("Тема интерфейса для геймпада:")),gamepadTheme);
     const bool checkUpdatesOnStartup = settings_.value(QStringLiteral("updates/checkOnStartup"), true).toBool();
     auto* startupUpdates = new QCheckBox(Localization::text(QStringLiteral("Проверять обновления при запуске")), &dialog);
     startupUpdates->setObjectName(QStringLiteral("checkUpdatesOnStartup"));
@@ -3438,6 +3462,7 @@ void MainWindow::editSettings(int initialPage) {
     }
     if (result == QDialog::Accepted) {
         settings_.setValue(QStringLiteral("ui/startInGamepadMode"), startupGamepad->isChecked());
+        setGamepadTheme(gamepadTheme->currentIndex());
         if (startupUpdates->isChecked() != checkUpdatesOnStartup) {
             settings_.setValue(QStringLiteral("updates/checkOnStartup"), startupUpdates->isChecked());
             if (updateDialog_) updateDialog_->setCheckOnStartup(startupUpdates->isChecked());

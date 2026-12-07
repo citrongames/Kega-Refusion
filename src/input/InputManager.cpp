@@ -220,6 +220,7 @@ QString guidString(SDL_Joystick* joystick) {
     return QString::fromLatin1(text);
 }
 SDL_GameControllerButton controllerButton(ConsoleProfile profile, int target) {
+    if(target==MenuCommand)return SDL_CONTROLLER_BUTTON_GUIDE;
     if (profile == ConsoleProfile::MasterSystem && target == 1)
         return SDL_CONTROLLER_BUTTON_A; // Light Phaser trigger.
     switch (target) {
@@ -259,6 +260,7 @@ struct InputManager::Impl {
         unsigned menuPrevious = 0, menuBlocked = ~0u;
         bool menuReleaseGate = false;
         bool guideBlocked = true, guidePrevious = false;
+        std::array<bool,2> menuButtonAxisHeld{};
 
         ~Device() { if (controller) SDL_GameControllerClose(controller); else if (joystick) SDL_JoystickClose(joystick); }
     };
@@ -318,7 +320,7 @@ struct InputManager::Impl {
     bool initialScan = true;
     bool enabled = true;
     bool menuActive = false, menuFocused = false, menuReleasePending = false;
-    bool systemMenuAvailable = false;
+    bool systemMenuAvailable = false, menuConfirmHeld = false;
     int menuOwner = -1, menuRepeat = -1;
     QElapsedTimer menuClock;
     qint64 menuRepeatAt = 0;
@@ -836,11 +838,28 @@ struct InputManager::Impl {
         emit owner->menuDeviceChanged(device->name, confirm, back);
     }
     void pollSystemMenu() {
-        // SDL supplies Guide for mapped controllers, including XInput's extended
-        // button state. Never guess a raw button number on unknown joysticks.
+        // Reuse the Commands / Menu bindings. Automatic means SDL Guide;
+        // explicit replacements and clearing must disable that default too.
+        const auto assigned=assignments();
         for (const auto& device : devices) {
-            if (!device->controller) continue;
-            const bool down=SDL_GameControllerGetButton(device->controller,SDL_CONTROLLER_BUTTON_GUIDE);
+            int player=-1;
+            for(int i=0;i<playerCount;++i) {
+                if(assigned[i]!=device.get())continue;
+                if(player<0)player=i;
+                if(inputSourceConnected(i)){player=i;break;}
+            }
+            bool down=false;
+            if(player>=0) {
+                const auto& mapping=effective(player);
+                for(int slot=0;slot<2;++slot) {
+                    const auto binding=mapping.padBinding(MenuCommand,slot);
+                    down |= binding.kind==PadBinding::Automatic
+                        ? automaticActive(device.get(),MenuCommand,mapping.deadzonePercent,device->menuButtonAxisHeld[slot])
+                        : active(device.get(),binding,mapping.deadzonePercent,device->menuButtonAxisHeld[slot]);
+                }
+            } else if(device->controller) {
+                down=SDL_GameControllerGetButton(device->controller,SDL_CONTROLLER_BUTTON_GUIDE);
+            }
             if (!systemMenuAvailable || capture) device->guideBlocked=true;
             else if (!down) device->guideBlocked=false;
             const bool pressed=down && !device->guidePrevious && !device->guideBlocked;
@@ -865,6 +884,7 @@ struct InputManager::Impl {
         if (!menuActive) return;
         if (menuOwner >= 0 && !findById(menuOwner)) {
             menuOwner = -1; menuRepeat = -1;
+            menuConfirmHeld=false;emit owner->menuNavigationCancelled();
             for (const auto& device : devices) device->menuBlocked = ~0u;
             emit owner->menuDeviceChanged({}, {}, {});
         }
@@ -879,11 +899,16 @@ struct InputManager::Impl {
             device->menuPrevious = raw;
             if (menuOwner < 0 && fresh) claimMenuOwner(device);
             if (menuOwner != device->instanceId) continue;
+            if(menuConfirmHeld && !(down & (1u<<int(MenuNavigation::Confirm)))) {
+                menuConfirmHeld=false;emit owner->menuConfirmChanged(false);return;
+            }
             if (menuRepeat >= 0 && !(down & (1u << menuRepeat))) menuRepeat = -1;
             // Exactly one event per poll; callbacks may close the menu or open a modal window.
             for (int i = 0; i < 8; ++i) if (fresh & (1u << i)) {
                 menuRepeat = i < 4 ? i : -1; menuRepeatAt = now + 380;
-                emit owner->menuNavigated(MenuNavigation(i)); return;
+                if(i==int(MenuNavigation::Confirm)){menuConfirmHeld=true;emit owner->menuConfirmChanged(true);}
+                else emit owner->menuNavigated(MenuNavigation(i));
+                return;
             }
             if (menuRepeat >= 0 && now >= menuRepeatAt) {
                 menuRepeatAt = now + 95;
@@ -912,6 +937,7 @@ struct InputManager::Impl {
             }
             if ((enabled || backgroundGamepadActive || (menuActive && menuFocused)) && !capture && assigned[player] && !assigned[player]->menuReleaseGate) {
                 for (int command = 16; command < targetCount; ++command) {
+                    if(command==MenuCommand && systemMenuAvailable)continue;
                     if (menuActive && (command != MenuCommand || (menuOwner >= 0 && assigned[player]->instanceId != menuOwner))) continue;
                     for (int slot = 0; slot < 2; ++slot)
                         nextCommands[command - 16] |= active(assigned[player], m.padBinding(command, slot),
@@ -1078,6 +1104,9 @@ void InputManager::setMapping(ConsoleProfile profile, int player, const PlayerMa
         m.connected = previous.connected; // Keep the ordinary port and chained gun state.
     }
     d->mappings[profileIndex(profile)][player] = m;
+    if(!(previous.padBinding(MenuCommand,0)==m.padBinding(MenuCommand,0)) ||
+       !(previous.padBinding(MenuCommand,1)==m.padBinding(MenuCommand,1)))
+        for(const auto& device:d->devices){device->guideBlocked=true;device->guidePrevious=false;device->menuButtonAxisHeld={};}
     QSettings settings(d->settingsPath, QSettings::IniFormat);
     const QString prefix = settingsPrefix(profile, player);
     settings.setValue(prefix + "device", m.deviceKey);
@@ -1154,6 +1183,7 @@ PlayerMapping InputManager::defaultMapping(ConsoleProfile profile, int player) {
     m.controllerType = slotControllerType(profile, player, ControllerType::Pad);
     m.aimSource = player == 2 ? AimSource::LeftStick : AimSource::Mouse;
     for (int target : gameTargets(profile)) m.pad[target] = automatic(target);
+    m.pad[MenuCommand]=automatic(MenuCommand);
     // Keep hidden Phaser trigger/reload defaults alongside the SMS pad bindings;
     // changing device type never destroys either set of assignments.
     if (profile == ConsoleProfile::MasterSystem) {
@@ -1219,7 +1249,7 @@ bool InputManager::capturedBindingConflicts(ConsoleProfile profile, const QStrin
     if (configured.kind == PadBinding::None || captured.kind == PadBinding::None) return false;
     if (configured.kind != PadBinding::Automatic) return configured == captured;
     const auto* device = d->findByKey(deviceKey);
-    if (!device || target >= 16) return false;
+    if (!device || (target >= 16 && target != MenuCommand)) return false;
     if (!device->controller) {
         const auto physical = rawDefault(profile == ConsoleProfile::MasterSystem && target == 1 ? 0 : target);
         return physical == captured || (target >= 4 && target <= 7 &&
@@ -1256,6 +1286,7 @@ QString InputManager::bindingName(ConsoleProfile profile, const QString& deviceK
         return Localization::text(QStringLiteral("Авто (%1)")).arg(name);
     };
     if (!device) return automaticLabel(Localization::text(QStringLiteral("Без геймпада")));
+    if(target==MenuCommand && device->controller)return automaticLabel(QStringLiteral("Guide / PS / Home"));
     QStringList names;
     const auto append = [&names](const QString& name) {
         if (!name.isEmpty() && !names.contains(name)) names.append(name);
@@ -1837,6 +1868,8 @@ void InputManager::setMenuNavigation(bool active, bool focused) {
     const bool closing = d->menuActive && !active;
     if (closing) d->menuReleasePending = true;
     d->menuActive = active; d->menuFocused = focused;
+    d->menuConfirmHeld=false;
+    emit menuNavigationCancelled();
     d->keys.clear(); d->commandBlocked.fill(true);
     d->menuRepeat = -1; d->menuClock.restart();
     if (!active) d->menuOwner = -1;

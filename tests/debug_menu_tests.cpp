@@ -9,6 +9,8 @@
 #include "ui/MainWindow.h"
 #include "ui/GameView.h"
 #include "ui/GamepadMenu.h"
+#include "ui/OsdPalette.h"
+#include <QStyleHints>
 #include "input/InputManager.h"
 #include "input/ControllerType.h"
 #include "input/ControllerTopology.h"
@@ -1146,6 +1148,52 @@ void testControlsLayout(MainWindow& window) {
 }
 }
 
+void testMenuAppearance() {
+    GamepadMenu menu;menu.resize(1280,720);menu.setGameTitle(QStringLiteral("Appearance"));
+    QAction first(QStringLiteral("First"),&menu),second(QStringLiteral("Second"),&menu),third(QStringLiteral("Third"),&menu);
+    menu.addEntry(&first);menu.addEntry(&second);menu.addEntry(&third);menu.show();
+    int activations=0;QAction* activated=nullptr;
+    QObject::connect(&menu,&GamepadMenu::activated,[&](QAction* a){++activations;activated=a;});
+    menu.setTheme(GamepadMenu::Theme::Dark);require(menu.darkTheme(),"forced dark theme ignored");
+    auto dark=menu.grab().toImage();
+    require(dark.pixelColor(26,157)==OsdPalette::accent(),"menu accent differs from OSD");
+    QMouseEvent move(QEvent::MouseMove,QPointF(100,245),QPointF(100,245),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(&menu,&move);
+    require(menu.selectedAction()==&second && activations==0,"mouse hover did not select without activation");
+    const auto hoverImage=menu.grab().toImage();
+    QMouseEvent down(QEvent::MouseButtonPress,QPointF(100,245),QPointF(100,245),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+    QApplication::sendEvent(&menu,&down);
+    require(activations==0 && menu.grab().toImage()!=hoverImage,"mouse down did not paint a pressed state without executing");
+    QMouseEvent up(QEvent::MouseButtonRelease,QPointF(100,245),QPointF(100,245),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(&menu,&up);require(activations==1&&activated==&second,"mouse release did not activate exactly once");
+    QApplication::sendEvent(&menu,&down);
+    QMouseEvent outside(QEvent::MouseMove,QPointF(1000,245),QPointF(1000,245),Qt::NoButton,Qt::LeftButton,Qt::NoModifier);
+    QApplication::sendEvent(&menu,&outside);
+    QMouseEvent upOutside(QEvent::MouseButtonRelease,QPointF(1000,245),QPointF(1000,245),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(&menu,&upOutside);require(activations==1,"dragging off did not cancel mouse click");
+
+    const int beforeKeyboard=activations;
+    QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);menu.handleKey(&enter);
+    require(activations==beforeKeyboard,"keyboard confirm fired before release");
+    QKeyEvent enterUp(QEvent::KeyRelease,Qt::Key_Return,Qt::NoModifier);menu.handleKey(&enterUp);
+    require(activated==&second,"keyboard confirmation did not follow hovered row");
+    menu.navigate(MenuNavigation::Down);require(menu.selectedAction()==&third,"pad navigation did not resume after mouse hover");
+    const int beforePad=activations;const auto beforePadImage=menu.grab().toImage();
+    menu.setConfirmPressed(true);require(activations==beforePad&&menu.grab().toImage()!=beforePadImage,"gamepad press did not show held state");
+    menu.setConfirmPressed(false);require(activations==beforePad+1&&activated==&third,"gamepad release did not activate selected row");
+    menu.setConfirmPressed(true);menu.cancelPress();menu.setConfirmPressed(false);require(activations==beforePad+1,"cancelled confirmation still executed");
+    menu.setTheme(GamepadMenu::Theme::Light);require(!menu.darkTheme(),"forced light theme ignored");
+    auto light=menu.grab().toImage();require(light.pixelColor(26,157)==OsdPalette::accent(),"light theme changed border hue");
+    require(light.pixelColor(10,300).lightness()>dark.pixelColor(10,300).lightness()+100,"light/dark panel did not change");
+    menu.setTheme(GamepadMenu::Theme::Automatic);
+    bool expected=menu.palette().color(QPalette::Window).lightness()<128;
+#if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
+    if(QGuiApplication::styleHints()->colorScheme()!=Qt::ColorScheme::Unknown)
+        expected=QGuiApplication::styleHints()->colorScheme()==Qt::ColorScheme::Dark;
+#endif
+    require(menu.darkTheme()==expected,"automatic theme did not follow system");
+}
+
 void testMenuBackdrop() {
     GamepadMenu menu;
     menu.resize(1280,720);menu.show();
@@ -1175,6 +1223,11 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     MainWindow window(session,dataPath,true);window.show();window.activateWindow();settle();
     auto* menu=child<GamepadMenu>(window,"gamepadMenu");
     auto* toggle=child<QAction>(window,"gamepadModeAction");
+    auto* theme=child<QAction>(window,"gamepadThemeAction");
+    theme->trigger();require(menu->theme()==GamepadMenu::Theme::Light,"theme action did not cycle to light");
+    settings.sync();require(settings.value("ui/gamepadTheme").toInt()==1,"theme did not persist");
+    theme->trigger();require(menu->theme()==GamepadMenu::Theme::Dark,"theme action did not cycle to dark");
+    theme->trigger();require(menu->theme()==GamepadMenu::Theme::Automatic,"theme action did not cycle to automatic");
     auto* input=window.findChild<InputManager*>();
     auto* view=window.findChild<GameView*>();
     require(menu->isVisible() && toggle->isChecked() && !window.menuBar()->isVisible(),"startup gamepad mode missing");
@@ -1255,6 +1308,7 @@ int main(int argc, char** argv) {
 
         if (app.arguments().contains(QStringLiteral("--gamepad-ui"))) {
             require(argc==4,"gamepad UI test requires core path");
+            testMenuAppearance();
             testMenuBackdrop();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;

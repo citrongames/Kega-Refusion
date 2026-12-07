@@ -1510,6 +1510,21 @@ void testSystemMenu() {
     input.setSystemMenuAvailable(false);pad.button(guide.value.button,false);input.poll();pad.button(guide.value.button,true);input.poll();
     input.setSystemMenuAvailable(true);input.poll();require(requests==2,"Guide leaked through focus/modal gate");
     pad.button(guide.value.button,false);input.poll();pad.button(guide.value.button,true);input.poll();require(requests==3,"fresh Guide after focus return ignored");
+    pad.button(guide.value.button,false);input.poll();input.setMenuNavigation(false);input.poll();
+    auto mapping=input.mapping(ConsoleProfile::MegaDrive,0);
+    mapping.deviceKey=keyForId(input.devices(),pad.id);
+    const int replacement=guide.value.button==9?10:9;
+    mapping.setPadBinding(MenuCommand,0,{PadBinding::Button,replacement,0});
+    input.setMapping(ConsoleProfile::MegaDrive,0,mapping);input.poll();
+    pad.button(guide.value.button,true);input.poll();require(requests==3,"Guide still active after explicit replacement");
+    pad.button(guide.value.button,false);input.poll();pad.button(replacement,true);input.poll();
+    require(requests==4 && input.menuNavigationActive(),"replacement Menu binding did not open menu");
+    pad.button(replacement,false);input.poll();pad.button(replacement,true);input.poll();require(requests==5 && !input.menuNavigationActive(),"replacement did not close menu");
+    pad.button(replacement,false);input.poll();
+    mapping.setPadBinding(MenuCommand,0,{});input.setMapping(ConsoleProfile::MegaDrive,0,mapping);input.poll();
+    pad.button(guide.value.button,true);pad.button(replacement,true);input.poll();require(requests==5,"cleared Menu binding still triggered");
+    InputManager restored(dir.filePath(QStringLiteral("input.ini")));
+    require(restored.mapping(ConsoleProfile::MegaDrive,0).padBinding(MenuCommand,0).kind==PadBinding::None,"cleared Menu binding not persisted");
     SDL_GameControllerClose(controller);
 }
 
@@ -1526,6 +1541,7 @@ void testMenuNavigation() {
     unsigned mask=0; QVector<MenuNavigation> events; int commands=0;
     QObject::connect(&input,&InputManager::maskChanged,[&](unsigned player,unsigned value){if(!player)mask=value;});
     QObject::connect(&input,&InputManager::menuNavigated,[&](MenuNavigation event){events.push_back(event);});
+    QObject::connect(&input,&InputManager::menuConfirmChanged,[&](bool pressed){if(pressed)events.push_back(MenuNavigation::Confirm);});
     QObject::connect(&input,&InputManager::commandChanged,[&](int,bool pressed){if(pressed)++commands;});
     input.poll(); a.button(0,true); input.poll(); require(mask&1,"gameplay fixture button absent");
     input.setMenuNavigation(true); input.poll();

@@ -9,6 +9,10 @@ class QAction;
 class GamepadMenu final : public QWidget {
     Q_OBJECT
 public:
+    enum class Theme { Automatic, Light, Dark };
+    void setTheme(Theme theme);
+    Theme theme() const { return theme_; }
+    bool darkTheme() const;
     explicit GamepadMenu(QWidget* parent = nullptr);
     void addEntry(QAction* action, int section = 0, bool adjustable = false);
     void setBackground(const QImage& image, double aspect, bool stretch);
@@ -16,6 +20,8 @@ public:
     void setGameTitle(const QString& title);
     void setDeviceHints(const QString& name, const QString& confirm, const QString& back);
     void navigate(MenuNavigation navigation);
+    void setConfirmPressed(bool pressed, bool keyboard = false);
+    void cancelPress();
     bool handleKey(QKeyEvent* event);
     void resetSelection();
     QAction* selectedAction() const;
@@ -26,7 +32,12 @@ signals:
 protected:
     void paintEvent(QPaintEvent*) override;
     void resizeEvent(QResizeEvent*) override;
+    void changeEvent(QEvent*) override;
+    void mouseMoveEvent(QMouseEvent*) override;
+    void leaveEvent(QEvent*) override;
     void mousePressEvent(QMouseEvent*) override;
+    void mouseReleaseEvent(QMouseEvent*) override;
+    void hideEvent(QHideEvent*) override;
     void wheelEvent(QWheelEvent*) override;
 private:
     struct Entry { QPointer<QAction> action; int section; bool adjustable; };
@@ -35,6 +46,16 @@ private:
     double backgroundAspect_ = 4.0/3.0;
     bool backgroundStretch_ = false;
     QString title_, device_, confirm_, back_;
+    Theme theme_ = Theme::Automatic;
+    int hoveredTab_ = -1;
+    int pressedRow_ = -1, pressedTab_ = -1;
+    enum class PressSource { None, Mouse, Keyboard, Gamepad };
+    PressSource pressSource_ = PressSource::None;
+    bool pressedInside_ = false;
+    QPointer<QAction> pressedAction_;
+    void clearMousePress();
+    int rowAt(const QPoint& point) const;
+    int tabAt(const QPoint& point) const;
     int section_ = 0, selected_ = 0, first_ = 0;
     qreal scale() const;
     QRect panelRect() const;

@@ -169,6 +169,7 @@ private:
     void setGamepadMode(bool enabled);
     void showGamepadMenu(bool visible);
     void refreshGamepadMenu();
+    void setGamepadTheme(int theme);
     void pauseForMenu();
     void handleInputCommand(int command, bool pressed, bool keyboard);
     QAction* commandAction(int command) const;
@@ -189,6 +190,7 @@ private:
     QAction* gamepadResumeAction_ = nullptr;
     QAction* gamepadSlotAction_ = nullptr;
     QAction* gamepadVolumeAction_ = nullptr;
+    QAction* gamepadThemeAction_ = nullptr;
     AudioOutput* audio_ = nullptr;
     AchievementNetwork* achievementNetwork_ = nullptr;
     UpdateService* updateService_ = nullptr;

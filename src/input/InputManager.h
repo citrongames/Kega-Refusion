@@ -120,6 +120,8 @@ public:
 signals:
     void systemMenuRequested(); // SDL Guide: Xbox / PS / Home, independent of console mappings.
     void menuNavigated(MenuNavigation navigation);
+    void menuConfirmChanged(bool pressed);
+    void menuNavigationCancelled();
     void menuDeviceChanged(const QString& name, const QString& confirm, const QString& back);
     void devicesChanged();
     void adapterChanged(int adapter);

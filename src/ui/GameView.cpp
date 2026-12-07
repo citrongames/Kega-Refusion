@@ -1,5 +1,6 @@
 #include "i18n/Localization.h"
 #include "GameView.h"
+#include "OsdPalette.h"
 #include "BlarggKernel.h"
 #include "InputDisplayPainter.h"
 #include "WaylandMouseCapture.h"
@@ -518,8 +519,8 @@ void GameView::rebuildAchievementPixmap() {
     painter.setRenderHint(QPainter::Antialiasing, true);
     painter.setRenderHint(QPainter::TextAntialiasing, true);
     const QRect card(0, 0, cardWidth, cardHeight);
-    painter.fillRect(card, QColor(17, 23, 30, 245));
-    painter.setPen(QPen(QColor(126, 224, 233), 2));
+    painter.fillRect(card, OsdPalette::panel());
+    painter.setPen(QPen(OsdPalette::accent(), 2));
     painter.drawRect(card.adjusted(1, 1, -2, -2));
     const QRect badgeBox(pad, (cardHeight - badgeSize) / 2, badgeSize, badgeSize);
     painter.fillRect(badgeBox, QColor(44, 53, 65));
@@ -537,7 +538,7 @@ void GameView::rebuildAchievementPixmap() {
     const int textX = pad + badgeSize + gap;
     int textY = pad;
     painter.setFont(headingFont);
-    painter.setPen(QColor(126, 224, 233));
+    painter.setPen(OsdPalette::accent());
     painter.drawText(textX, textY + headingMetrics.ascent(), heading);
     textY += headingMetrics.height() + 3;
     painter.setFont(titleFont);
@@ -548,7 +549,7 @@ void GameView::rebuildAchievementPixmap() {
     }
     textY += 2;
     painter.setFont(detailFont);
-    painter.setPen(QColor(195, 207, 219));
+    painter.setPen(OsdPalette::secondaryText());
     for (const QString& line : details) {
         painter.drawText(textX, textY + detailMetrics.ascent(), line);
         textY += detailMetrics.height() + 1;
@@ -871,13 +872,13 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
         const int x = align == Qt::AlignRight ? canvas.width() - margin - panelWidth : margin;
         const QRect box(x, y, panelWidth, panelHeight);
         painter.fillRect(box, QColor(0, 0, 0, 218));
-        painter.setPen(accent ? QColor(126, 224, 233) : QColor(129, 142, 159));
+        painter.setPen(accent ? OsdPalette::accent() : OsdPalette::border());
         painter.drawRect(box.adjusted(0, 0, -1, -1));
         int baseline = y + pad + fm.ascent();
         for (const QString& line : lines) {
             painter.setPen(Qt::black);
             painter.drawText(x + pad + 1, baseline + 1, line);
-            painter.setPen(QColor(244, 249, 250));
+            painter.setPen(OsdPalette::text());
             painter.drawText(x + pad, baseline, line);
             baseline += lineHeight;
         }
@@ -903,7 +904,7 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
         const QRect box(margin, y, panelWidth, panelHeight);
         painter.save();
         painter.fillRect(box, QColor(0, 0, 0, 218));
-        painter.setPen(QColor(126, 224, 233));
+        painter.setPen(OsdPalette::accent());
         painter.drawRect(box.adjusted(0, 0, -1, -1));
         painter.setPen(Qt::NoPen);
         painter.setBrush((osdClock_.elapsed() / 650) % 2 ? QColor(149, 43, 48) : QColor(232, 56, 62));
@@ -913,7 +914,7 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
         const int baseline = y + pad + fm.ascent();
         painter.setPen(Qt::black);
         painter.drawText(textX + 1, baseline + 1, label);
-        painter.setPen(QColor(244, 249, 250));
+        painter.setPen(OsdPalette::text());
         painter.drawText(textX, baseline, label);
         painter.restore();
         y += panelHeight + 4;
@@ -972,9 +973,9 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
             painter.setFont(slotFont);
             const QRect panel(margin, y, panelWidth, panelHeight);
             painter.fillRect(panel, QColor(0, 0, 0, 218));
-            painter.setPen(QColor(129, 142, 159));
+            painter.setPen(OsdPalette::border());
             painter.drawRect(panel.adjusted(0, 0, -1, -1));
-            painter.setPen(QColor(244, 249, 250));
+            painter.setPen(OsdPalette::text());
             painter.drawText(margin + pad, y + pad + slotFm.ascent(), label);
             const int rowY = y + 2 * pad + labelHeight;
             for (int slot = 0; slot < 10; ++slot) {
@@ -982,13 +983,13 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
                 const QRect cell(margin + pad + slot * (cellWidth + gap), rowY,
                                  cellWidth, cellHeight);
                 painter.fillRect(cell, occupied ? QColor(72, 84, 96) : QColor(0, 0, 0));
-                QPen outline(slot == stateSlots_.selected ? QColor(126, 224, 233)
-                                                          : QColor(129, 142, 159));
+                QPen outline(slot == stateSlots_.selected ? OsdPalette::accent()
+                                                          : OsdPalette::border());
                 // Keep a full device pixel of contrast even in a small window.
                 outline.setCosmetic(painter.deviceTransform().m11() < 1.0);
                 painter.setPen(outline);
                 painter.drawRect(cell.adjusted(0, 0, -1, -1));
-                painter.setPen(occupied ? QColor(244, 249, 250) : QColor(129, 142, 159));
+                painter.setPen(occupied ? OsdPalette::text() : OsdPalette::border());
                 painter.drawText(cell, Qt::AlignCenter, QString::number(slot));
             }
             painter.restore();
@@ -1022,14 +1023,14 @@ void GameView::paintLoading(QPainter& painter, const QSize& canvas) {
     const QRect panel((canvas.width() - panelWidth) / 2, (canvas.height() - panelHeight) / 2,
                       panelWidth, panelHeight);
     painter.fillRect(panel, QColor(17, 20, 27, 242));
-    painter.setPen(QColor(126, 224, 233));
+    painter.setPen(OsdPalette::accent());
     painter.drawRect(panel.adjusted(0, 0, -1, -1));
     QFont title = font();
     title.setPixelSize(20);
     title.setBold(true);
     painter.setFont(title);
     painter.setRenderHint(QPainter::TextAntialiasing, true);
-    painter.setPen(QColor(244, 249, 250));
+    painter.setPen(OsdPalette::text());
     painter.drawText(panel.adjusted(18, 16, -18, -16), Qt::AlignHCenter | Qt::AlignTop,
                      Localization::text(QStringLiteral("Загрузка…")));
     if (!loadingFileName_.isEmpty()) {
