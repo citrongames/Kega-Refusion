@@ -1388,3 +1388,40 @@ compact evidence remain under ignored `build/release-0.40.0/`.
   updater-check/offline-*.json,public-verification.json}. Final archives and
   compact build/verification recipes retained; disposable Windows packaging
   tree removed. User installations and their data were not modified.
+
+
+## 2026-12-07 — 0.51.1: 32X cache, performance and CD fixes
+
+- Published stable v0.51.1 from c690cf31b12b77f5928db82cb3add1f2e963360d.
+  Windows and Debian 12 Linux are Release builds from the final source checkout.
+  The Windows executable embeds 0.51.1; no Windows application was launched for
+  release verification. The isolated Linux launcher reports 0.51.1. Linux retains
+  the glibc 2.36 ceiling and Qt 6.4.2 baseline.
+- Full native suite: 71/72 initially passed in 65.67 seconds. The one failure was
+  debug_expansion's stale v2 state-envelope comparison after the v3 SH-2 cache
+  extension. Diagnostic state differences were exclusively PPC/EA scratch bytes;
+  video, PCM and clocks matched. Updated the test's format/size, retaining strict
+  comparison of cache tags/LRU and all non-scratch bytes. The affected complete
+  test passed on rerun (1.92 seconds). No emulation code changed during release.
+- All ten standalone SH-2/32X tests passed. Original generated real-core cache
+  and Sega CD polling/stop fixtures passed. Debian update_installer_tests passed.
+- Both archives include 424 Pico zone files, 10 English/Russian guides and 11 Lua
+  example/asset files. Verified every manifest entry: 525 Windows and 628 Linux.
+  User ROMs, BIOS files, settings, saves and Pico page scans are not bundled.
+- Built the actual v0.51.0 archive/apply engine and verified isolated upgrades to
+  0.51.1 for both platform layouts. All 15 personal-data sentinels per platform
+  survived byte-for-byte; edited Pico zones survived reinstallation. The Linux
+  launcher reported 0.51.0 before and 0.51.1 after. This is installer-engine
+  validation, not a manual Windows GUI update test.
+- Corresponding-source archive verified 2,645 checksums, 1,353 project files,
+  831 prepared-core files and 109 managed patches against both build trees.
+  Packaged binaries match their build products; dependency provenance retained.
+- All five GitHub assets and their SHA-256 digests verified. The public latest
+  redirect selects v0.51.1. Public update.json and SHA256SUMS.txt match the final
+  authored notes and package metadata. Full public Windows/Linux downloads and
+  the final tag commit were verified.
+- Evidence: build/release-0.51.1/{ctest.log,debug-test-recheck.log,sh2-tests.log,
+  cache-fixture.log,cd-fixture.log,archive-content.json,source-verification.json,
+  windows-version-verification.json,updater-check/offline-*.json,
+  public-verification.json}. Final archives and recipes retained; disposable
+  Windows staging trees removed. User installations and their files unchanged.
