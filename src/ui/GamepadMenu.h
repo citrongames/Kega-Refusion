@@ -4,6 +4,7 @@
 #include <QImage>
 #include <QPointer>
 #include <QVector>
+#include <QVariantAnimation>
 class QAction;
 class QMenu;
 class QSettings;
@@ -61,6 +62,18 @@ private:
     QVector<Entry> entries_;
     struct Page { QPointer<QMenu> menu; int parentSelection=0, parentFirst=0; };
     QVector<Page> pages_;
+    QVariantAnimation slide_;
+    QVector<QRect> slideFrom_;
+    int slideFirst_ = 0;
+    QPointer<QMenu> departingMenu_;
+    int departingFirst_=0, departingSelection_=0;
+    QRect departingTarget_;
+    bool departing_=false;
+    void finishSlide();
+    QVector<QRect> columnPositions() const;
+    void startSlide(QVector<QRect> from, int first);
+    QRect targetPanelRect(int depth) const;
+    int paintedFirstDepth() const;
     QAction* backAction_ = nullptr;
     void activateAction(QAction* action);
     bool actionAvailable(QAction* action) const;

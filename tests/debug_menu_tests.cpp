@@ -1223,9 +1223,11 @@ void testMenuPages() {
     const auto widgets=menu.findChildren<QWidget*>().size();
     for(int i=0;i<100;++i){menu.openPage(&page);menu.navigate(MenuNavigation::Back);}
     require(menu.findChildren<QWidget*>().size()==widgets,"nested pages accumulated widgets");
+    auto* slide=menu.findChild<QVariantAnimation*>("gamepadMenuSlide");
+    slide->setCurrentTime(slide->duration());
     QElapsedTimer clock;clock.start();for(int i=0;i<50;++i)menu.grab();
     const double rootMs=clock.nsecsElapsed()/50000000.0;
-    menu.openPage(&page);clock.restart();for(int i=0;i<50;++i)menu.grab();
+    menu.openPage(&page);slide->setCurrentTime(slide->duration());clock.restart();for(int i=0;i<50;++i)menu.grab();
     std::printf("Menu render root/page: %.3f / %.3f ms\n",rootMs,clock.nsecsElapsed()/50000000.0);
     menu.hide();require(!menu.activePage(),"hidden menu retained page subscriptions");
 }
@@ -1237,23 +1239,24 @@ void testMenuCascade() {
     first.addMenu(&second);first.addAction(&alternative);second.addMenu(&third);third.addAction(&leaf);
     menu.addEntry(first.menuAction());menu.show();
     QAction* invoked=nullptr;QObject::connect(&menu,&GamepadMenu::activated,[&](QAction* a){invoked=a;});
+    auto finish=[&]{auto* animation=menu.findChild<QVariantAnimation*>("gamepadMenuSlide");require(animation,"slide animation absent");animation->setCurrentTime(animation->duration());};
     auto click=[&](QPoint p){
         QMouseEvent down(QEvent::MouseButtonPress,QPointF(p),QPointF(p),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
         QMouseEvent up(QEvent::MouseButtonRelease,QPointF(p),QPointF(p),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
         QApplication::sendEvent(&menu,&down);QApplication::sendEvent(&menu,&up);
     };
     menu.navigate(MenuNavigation::Right);require(menu.activePage()==&first,"Right on root submenu changed section");
-    auto frame=menu.grab().toImage();require(frame.pixelColor(550,400)==frame.pixelColor(100,400)&&frame.pixelColor(550,400)!=QColor(Qt::black),"submenu did not open on the right");
+    finish();auto frame=menu.grab().toImage();require(frame.pixelColor(550,400)==frame.pixelColor(100,400)&&frame.pixelColor(550,400)!=QColor(Qt::black),"submenu did not open on the right");
     require(frame.pixelColor(1150,400)==QColor(Qt::black),"cascade covered unused game area");
     menu.navigate(MenuNavigation::Up);require(menu.selectedAction()->text()=="Back","submenu return label is not Back");
     // Drawn arrow is geometry, independent of symbol font availability.
     require(menu.grab().toImage().pixelColor(589,195)!=frame.pixelColor(550,400),"Back arrow missing");
     menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Right);
     require(menu.activePage()==&second,"second column failed to open");
-    click(QPoint(100,300));require(invoked==&alternative&&menu.activePage()==&first,"click in scrolled parent used child coordinates");
+    finish();click(QPoint(100,300));require(invoked==&alternative&&menu.activePage()==&first,"click in scrolled parent used child coordinates");
     menu.navigate(MenuNavigation::Up);menu.navigate(MenuNavigation::Right);menu.navigate(MenuNavigation::Right);
     require(menu.activePage()==&third,"deep cascade did not scroll into view");
-    if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_CASCADE_SCREENSHOT");!output.isEmpty()) require(menu.grab().save(output),"cascade screenshot failed");
+    finish();if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_CASCADE_SCREENSHOT");!output.isEmpty()) require(menu.grab().save(output),"cascade screenshot failed");
     for(const QSize size:{QSize(640,480),QSize(1280,720),QSize(1920,720),QSize(3840,2160)}){
         menu.resize(size);require(!menu.grab().isNull(),"cascade resize rendering failed");
         require(menu.selectedAction()==&leaf,"cascade resize lost selection");
@@ -1261,7 +1264,46 @@ void testMenuCascade() {
     menu.resize(1280,720);menu.navigate(MenuNavigation::Back);require(menu.activePage()==&second,"deep Back did not restore parent");
     menu.navigate(MenuNavigation::Back);require(menu.activePage()==&first,"second Back did not restore parent");
     menu.navigate(MenuNavigation::Back);require(!menu.activePage(),"cascade did not realign to root");
-    require(menu.grab().toImage().pixelColor(550,400)==QColor(Qt::black),"closed column remained on screen");
+    finish();require(menu.grab().toImage().pixelColor(550,400)==QColor(Qt::black),"closed column remained on screen");
+}
+
+void testMenuSliding() {
+    GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);
+    QMenu first("Picture"),second("Shader"),third("Parameters");QAction value("Value",&third);
+    first.addMenu(&second);second.addMenu(&third);third.addAction(&value);menu.addEntry(first.menuAction());
+    menu.show();QApplication::processEvents();
+    auto* slide=menu.findChild<QVariantAnimation*>("gamepadMenuSlide");require(slide,"slide absent");
+    auto finish=[&]{slide->setCurrentTime(slide->duration());};
+    const auto initial=menu.grab().toImage();const auto children=menu.children().size();
+    menu.navigate(MenuNavigation::Right);require(slide->state()==QAbstractAnimation::Running,"opening did not slide");
+    slide->setCurrentTime(40);const auto middle=menu.grab().toImage();finish();const auto opened=menu.grab().toImage();
+    require(initial!=middle&&middle!=opened,"opening jumped directly to final image");
+    menu.navigate(MenuNavigation::Right);finish();menu.navigate(MenuNavigation::Right);
+    slide->setCurrentTime(40);const auto deepMiddle=menu.grab().toImage();
+    if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_CASCADE_SCREENSHOT");!output.isEmpty()) require(deepMiddle.save(output+".sliding.png"),"slide screenshot failed");
+    finish();
+    require(deepMiddle!=menu.grab().toImage()&&menu.selectedAction()==&value,"deep cascade did not slide into view");
+    menu.navigate(MenuNavigation::Back);require(slide->state()==QAbstractAnimation::Running,"Back did not slide");
+    slide->setCurrentTime(40);const auto backMiddle=menu.grab().toImage();finish();
+    require(backMiddle!=menu.grab().toImage()&&menu.activePage()==&second,"return did not realign");
+    // Rapid input acts on the logical destination, never a delayed animation callback.
+    for(int i=0;i<100;++i){menu.navigate(MenuNavigation::Right);menu.navigate(MenuNavigation::Back);}
+    finish();require(menu.activePage()==&second&&menu.children().size()==children,"rapid transitions retained objects or changed page");
+    menu.navigate(MenuNavigation::Right);menu.resize(640,480);QApplication::processEvents();
+    require(slide->state()==QAbstractAnimation::Stopped&&menu.selectedAction()==&value,"resize retained slide or lost selection");
+    menu.navigate(MenuNavigation::Back);menu.hide();
+    require(slide->state()==QAbstractAnimation::Stopped&&!menu.activePage(),"hidden menu retained transition");
+    menu.show();QApplication::processEvents();
+    require(slide->state()==QAbstractAnimation::Stopped,"idle menu restarted animation");
+    struct PaintCounter : QObject {
+        int paints=0;
+        bool eventFilter(QObject*,QEvent* e) override {if(e->type()==QEvent::Paint)++paints;return false;}
+    } counter;
+    menu.installEventFilter(&counter);
+    QElapsedTimer idle;idle.start();
+    while(idle.elapsed()<200){QApplication::processEvents();QThread::msleep(1);}
+    require(counter.paints==0,"completed slide kept repainting idle menu");
+    menu.removeEventFilter(&counter);
 }
 
 void testMenuBackdrop() {
@@ -1418,7 +1460,7 @@ int main(int argc, char** argv) {
             testMenuAppearance();
             testMenuBackdrop();
             testMenuPages();
-            testMenuCascade();
+            testMenuCascade();testMenuSliding();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
         }
