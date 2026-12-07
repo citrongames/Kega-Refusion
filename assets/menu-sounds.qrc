@@ -1,0 +1,5 @@
+<RCC><qresource prefix="/menu-sounds">
+  <file alias="move.wav">menu-sounds/move.wav</file>
+  <file alias="confirm.wav">menu-sounds/confirm.wav</file>
+  <file alias="back.wav">menu-sounds/back.wav</file>
+</qresource></RCC>

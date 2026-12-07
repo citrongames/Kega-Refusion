@@ -1561,6 +1561,10 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     until([&]{return fileCompletions>0||!fileErrors.isEmpty();},"state file load completion timed out");require(fileErrors.isEmpty()&&!menu->isVisible()&&session.hasGame(),"controller state load failed");
     QObject::disconnect(errorConnection);QObject::disconnect(completionConnection);
     press(*view,Qt::Key_Escape);settle();
+    auto* menuSounds=child<QAction>(window,"gamepadMenuSounds");
+    require(menuSounds->isChecked()&&menu->soundsEnabled(),"menu sounds not enabled by default");
+    menuSounds->trigger();require(!menu->soundsEnabled()&&!settings.value("ui/gamepadSounds").toBool(),"menu sound switch did not persist");
+    menuSounds->trigger();require(menu->soundsEnabled(),"menu sounds did not re-enable");
     auto* lowPass=child<QAction>(window,"gamepadAudioLowPass");const bool oldLowPass=lowPass->isChecked();lowPass->trigger();
     settings.sync();require(settings.value("audio/lowPass").toBool()!=oldLowPass,"couch low-pass did not persist");lowPass->trigger();
     child<QAction>(window,"gamepadLatency1")->trigger();settings.sync();require(settings.value("audio/latencyProfile").toInt()==1,"couch latency not applied");child<QAction>(window,"gamepadLatency0")->trigger();

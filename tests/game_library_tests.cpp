@@ -87,8 +87,20 @@ int main(int argc,char** argv){
     Localization::initialize(argc>1?QString::fromLocal8Bit(argv[1]):QString(),data);
     GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);menu.configureLibrary(settings,data);menu.show();menu.showLibrary();
     auto* library=menu.library();require(library&&library->isVisible(),"library open failed");
+    QVector<MenuSound> cues;QObject::connect(&menu,&GamepadMenu::soundRequested,[&](MenuSound sound){cues.push_back(sound);});
+    menu.playSound(MenuSound::Move);menu.playSound(MenuSound::Confirm);menu.playSound(MenuSound::Confirm);
+    require(cues==QVector<MenuSound>{MenuSound::Move,MenuSound::Confirm},"navigation suppressed confirmation or duplicated it");
+    menu.setSoundsEnabled(false);menu.playSound(MenuSound::Back);require(cues.size()==2,"disabled sound emitted a cue");
+    menu.setSoundsEnabled(true);settle(80);cues.clear();
+
     waitUntil([&]{return library->rows().size()==2;});
     require(settings.value("recent/files").toStringList()==QStringList{a,b},"deleted recent was not pruned from shared settings");
+    library->navigate(MenuNavigation::Up);require(cues==QVector<MenuSound>{MenuSound::Move},"library focus change had no cue");
+    library->confirm(true);require(cues.size()==1,"confirm played before release");library->confirm(false);
+    require(cues.last()==MenuSound::Confirm,"search confirmation had no cue");
+    settle(40);library->navigate(MenuNavigation::Back);require(cues.last()==MenuSound::Back,"search Back had no cue");
+    library->selectPage(GamepadLibrary::Page::Recent);
+
     library->navigate(MenuNavigation::Down);require(menu.cursor().shape()==Qt::BlankCursor,"library pad did not hide cursor");
     QMouseEvent move(QEvent::MouseMove,QPointF(800,620),QPointF(800,620),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(library,&move);require(menu.cursor().shape()==Qt::ArrowCursor,"library pointer did not restore cursor");
     int opened=0;QObject::connect(library,&GamepadLibrary::openRequested,[&](const QString&,int,const QString&,qint64){++opened;});

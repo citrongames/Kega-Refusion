@@ -1973,6 +1973,7 @@
     "Кнопки": "Buttons",
     "Назначение": "Binding",
     "Нажмите кнопку, затем подтвердите назначение.": "Press a control, then confirm the binding.",
-    "Геймпад недоступен. Повторите назначение.": "Controller unavailable. Try assigning again."
+    "Геймпад недоступен. Повторите назначение.": "Controller unavailable. Try assigning again.",
+    "Звуки меню": "Menu sounds"
   }
 }

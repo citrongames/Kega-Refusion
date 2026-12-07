@@ -1,12 +1,14 @@
 #pragma once
 
 #include "AudioQueue.h"
+#include "MenuSound.h"
 
 #include <QAudioDevice>
 #include <QElapsedTimer>
 #include <QObject>
 #include <QString>
 #include <QTimer>
+#include <QBuffer>
 
 #ifdef KEGA_AUDIO_DIAGNOSTICS
 #include <QCryptographicHash>
@@ -36,6 +38,8 @@ public:
     void setVolume(int percent);
     // Audio thread: start a short tone in the existing PCM stream if it is live.
     void playAchievementSound();
+    void setMenuSoundsEnabled(bool enabled);
+    void playMenuSound(MenuSound sound);
 
     // Thread-safe; changing profile invalidates old PCM immediately.
     void setLatencyProfile(AudioQueue::LatencyProfile profile);
@@ -89,6 +93,13 @@ private:
     bool chimeActive_ = false;
     bool sinkReady_ = false;
 
+    void prepareMenuSounds();
+    void releaseMenuSounds();
+    std::array<QByteArray, int(MenuSound::Count)> menuSounds_{};
+    QAudioSink* menuSink_=nullptr;
+    QBuffer menuBuffer_;
+    bool menuSoundsEnabled_=false, menuWakePending_=false;
+    int pendingMenuSound_=-1;
     QTimer pumpTimer_;
     QElapsedTimer clock_;
     QAudioDevice outputDevice_;

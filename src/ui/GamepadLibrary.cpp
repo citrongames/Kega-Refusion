@@ -1,4 +1,5 @@
 #include "GamepadLibrary.h"
+#include <QScopeGuard>
 #include "GamepadMenu.h"
 #include "OsdPalette.h"
 #include "i18n/Localization.h"
@@ -178,6 +179,8 @@ void GamepadLibrary::confirm(bool pressed,bool keyboard){
 void GamepadLibrary::navigate(MenuNavigation nav){
     if(!isVisible()||!isEnabled())return;
     menu_->useNavigation();cancelPress();
+    const int oldFocus=focused();const Page oldPage=page_;
+    auto navigationSound=qScopeGuard([&]{if(nav!=MenuNavigation::Back&&nav!=MenuNavigation::Confirm&&(oldFocus!=focused()||oldPage!=page_))menu_->playSound(MenuSound::Move);});
     if(nav==MenuNavigation::Back){goBack();return;}
     if(nav==MenuNavigation::Confirm){activate(focused());return;}
     if(actionsOpen_){
@@ -281,6 +284,10 @@ void GamepadLibrary::activateSelected(){activate(selection());}
 void GamepadLibrary::activate(int id){
     if(!isEnabled())return;
     if(id==300003){goBack();return;}
+    if(id<0||(id<100000&&id>=rows_.size()))return;
+    const bool returning=(id<int(rows_.size())&&rows_[id].parent)||(keyboard_&&id>=200000&&id<200000+keyboardKeys_.size()&&keyboardKeys_[id-200000].action==KeyAction::Close);
+    const bool typing=keyboard_&&id>=200000&&id<200000+keyboardKeys_.size()&&keyboardKeys_[id-200000].action!=KeyAction::Done;
+    menu_->playSound(returning?MenuSound::Back:typing?MenuSound::Move:MenuSound::Confirm);
     if(id>=300000&&id<300003){if(filePicker_)return;selectPage(Page(id-300000));toolbar_=0;return;}
     if(id>=400000){const int index=id-400000;if(!actionsOpen_||index>=extraActions().size())return;
         const int action=extraActions()[index];actionsOpen_=false;toolbar_=7;activate(100000+action);return;}
@@ -370,7 +377,7 @@ void GamepadLibrary::activate(int id){
     catalog_.cancelScan();emit openRequested(entry.path,entry.member,entry.memberName,entry.size);
 }
 void GamepadLibrary::goBack(){
-    cancelPress();
+    menu_->playSound(MenuSound::Back);cancelPress();
     if(actionsOpen_){actionsOpen_=false;toolbar_=7;update();return;}
     if(keyboard_){closeKeyboard();return;}
     if(!history_.isEmpty()){restoreLocation(history_.takeLast());return;}
@@ -429,7 +436,7 @@ void GamepadLibrary::finishKeyboard(){
 bool GamepadLibrary::handleKey(QKeyEvent* event){
     if(event->type()==QEvent::KeyPress)menu_->useNavigation();
     if(keyboard_&&event->type()==QEvent::KeyPress){
-        if(event->key()==Qt::Key_Return||event->key()==Qt::Key_Enter){finishKeyboard();return true;}
+        if(event->key()==Qt::Key_Return||event->key()==Qt::Key_Enter){menu_->playSound(MenuSound::Confirm);finishKeyboard();return true;}
         if(event->key()==Qt::Key_Backspace){edit_.chop(1);keyboardEdited();return true;}
         if(!event->text().isEmpty()&&event->text()[0].isPrint()&&!(event->modifiers()&(Qt::ControlModifier|Qt::AltModifier))){if(edit_.size()+event->text().size()<=4096)edit_+=event->text();keyboardEdited();return true;}
     }
@@ -444,12 +451,12 @@ bool GamepadLibrary::handleKey(QKeyEvent* event){
     default:break;
     }return true;
 }
-void GamepadLibrary::mouseMoveEvent(QMouseEvent* e){if(!menu_->pointerMoved(e->globalPosition().toPoint()))return;const int id=hit(e->position().toPoint());if(pressSource_==1){pointerInside_=id==pressed_;update();}else if(id>=0){cancelPress();focus(id);}}
+void GamepadLibrary::mouseMoveEvent(QMouseEvent* e){if(!menu_->pointerMoved(e->globalPosition().toPoint()))return;const int id=hit(e->position().toPoint());if(pressSource_==1){pointerInside_=id==pressed_;update();}else if(id>=0){const int old=focused();cancelPress();focus(id);if(old!=focused())menu_->playSound(MenuSound::Move);}}
 void GamepadLibrary::mousePressEvent(QMouseEvent* e){menu_->usePointer();if(e->button()!=Qt::LeftButton)return;
     if(actionsOpen_&&hit(e->position().toPoint())<0){actionsOpen_=false;cancelPress();update();return;}
     cancelPress();pressed_=hit(e->position().toPoint());pressSource_=1;pointerInside_=true;focus(pressed_);update();}
 void GamepadLibrary::mouseReleaseEvent(QMouseEvent* e){if(e->button()!=Qt::LeftButton||pressSource_!=1)return;const int id=pressed_;const bool valid=id>=0&&id==hit(e->position().toPoint());cancelPress();if(valid)activate(id);}
-void GamepadLibrary::wheelEvent(QWheelEvent* e){const int delta=e->angleDelta().y()>0?-1:1;if(!keyboard_&&!actionsOpen_&&!rows_.isEmpty()){tabFocus_=-1;toolbar_=-1;selection()=std::clamp(selection()+delta,0,int(rows_.size())-1);ensureSelection();requestPictures();update();}menu_->usePointer();e->accept();}
+void GamepadLibrary::wheelEvent(QWheelEvent* e){const int delta=e->angleDelta().y()>0?-1:1;if(!keyboard_&&!actionsOpen_&&!rows_.isEmpty()){tabFocus_=-1;toolbar_=-1;const int old=selection();selection()=std::clamp(selection()+delta,0,int(rows_.size())-1);if(old!=selection())menu_->playSound(MenuSound::Move);ensureSelection();requestPictures();update();}menu_->usePointer();e->accept();}
 void GamepadLibrary::hideEvent(QHideEvent*){actionsOpen_=false;cancelPress();keyboard_=false;rebuild_.stop();catalog_.stopTransient();if(filePicker_){history_.clear();restoring_.reset();files_.clear();rows_.clear();hits_.clear();}}
 void GamepadLibrary::resizeEvent(QResizeEvent*){cancelPress();ensureSelection();requestPictures();}
 void GamepadLibrary::paintEvent(QPaintEvent*){

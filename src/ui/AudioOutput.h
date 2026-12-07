@@ -1,5 +1,6 @@
 #pragma once
 #include "AudioQueue.h"
+#include "MenuSound.h"
 #include <QObject>
 #include <QAudioDevice>
 #include <QThread>
@@ -25,6 +26,8 @@ public:
     void setMuted(bool muted);
     void setVolume(int percent);
     void playAchievementSound();
+    void setMenuSoundsEnabled(bool enabled);
+    void playMenuSound(MenuSound sound);
     AudioQueue::LatencyProfile latencyProfile() const { return profile_; }
     void setLatencyProfile(AudioQueue::LatencyProfile profile);
     QByteArray outputDeviceId() const { return outputDeviceId_; }

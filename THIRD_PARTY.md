@@ -105,3 +105,10 @@ Upstream notices, hashes, modifications and hardware limitations are recorded
 in `src/pico/copera/README.md` and `vendor/*source-manifest.json`.
 Both binary packages include the licenses and provenance. No additional
 PicoDrive CPU, video or frontend is included.
+
+## Controller interface sounds
+
+Three effects from [Kenney Interface Sounds 1.0](https://kenney.nl/assets/interface-sounds)
+are distributed under CC0. Sources, conversion details and the original license
+are in `assets/menu-sounds/`; binary packages include `Kenney-Interface-Sounds-CC0.txt`.
+No Nintendo sound recordings are included.

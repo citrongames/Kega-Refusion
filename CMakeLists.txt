@@ -456,6 +456,7 @@ if(BUILD_TESTING)
     add_test(NAME audio_queue_tests COMMAND audio_queue_tests)
     add_executable(audio_output_tests tests/audio_output_tests.cpp src/ui/AudioOutput.cpp src/ui/AudioOutput.h src/ui/AudioOutputWorker.h)
     target_include_directories(audio_output_tests PRIVATE src)
+    target_compile_definitions(audio_output_tests PRIVATE KEGA_AUDIO_DIAGNOSTICS)
     target_link_libraries(audio_output_tests PRIVATE Qt6::Core Qt6::Multimedia localization)
     add_test(NAME audio_output_tests COMMAND audio_output_tests)
     # Explicit real-ROM/device diagnostic, never run automatically by CTest.
@@ -616,3 +617,10 @@ if(WIN32 AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app.ico")
         OBJECT_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/assets/app.ico")
     target_sources(KegaRefusion PRIVATE ${CMAKE_BINARY_DIR}/windows-icon.rc)
 endif()
+
+# Tiny menu samples belong to the output/UI, never to the emulation core.
+foreach(target KegaRefusion video_ui_tests debug_menu_tests audio_output_tests audio_load_probe)
+    if(TARGET ${target})
+        target_sources(${target} PRIVATE assets/menu-sounds.qrc)
+    endif()
+endforeach()

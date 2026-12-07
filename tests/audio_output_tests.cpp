@@ -1,6 +1,7 @@
 #include "ui/AudioOutput.h"
 #include <QCoreApplication>
 #include <QElapsedTimer>
+#include <QFile>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -54,6 +55,31 @@ int main(int argc,char**argv) {
             require(int(audio.latencyProfile())==profile,"profile not updated");
         }
         audio.setMuted(true);audio.setVolume(37);audio.setMuted(false);
+        // Menu cues use cached resources and a separate output, including while
+        // the game is paused. They must never add bytes to the core PCM queue.
+        for(const auto* name:{"move","confirm","back"}){
+            QFile wav(QStringLiteral(":/menu-sounds/%1.wav").arg(QLatin1String(name)));
+            require(wav.open(QIODevice::ReadOnly),"menu WAV missing from resources");
+            const auto bytes=wav.readAll();require(bytes.startsWith("RIFF")&&bytes.size()<40000,"menu sample invalid or unbounded");
+        }
+        audio.setVolume(0);const auto pcmBefore=audio.diagnosticSnapshot();
+        audio.setMenuSoundsEnabled(true);
+        QElapsedTimer menuWait;menuWait.start();QJsonObject menuState;
+        do {QCoreApplication::processEvents();menuState=audio.diagnosticSnapshot();
+            if(menuState["menu_ready"].toInt()==3||menuState["menu_effects"].toInt()==0)break;
+            std::this_thread::sleep_for(std::chrono::milliseconds(2));
+        }while(menuWait.elapsed()<3000);
+        require(menuState["menu_effects"].toInt()==0||menuState["menu_ready"].toInt()==3,"menu samples did not preload");
+        QElapsedTimer cueTime;cueTime.start();
+        for(int i=0;i<3000;++i)audio.playMenuSound(MenuSound(i%3));
+        require(cueTime.elapsed()<250,"menu cue submission blocked GUI");
+        std::printf("Menu: %d cached samples, 3000 submissions in %lld ms\n",menuState["menu_ready"].toInt(),cueTime.elapsed());
+        const auto pcmAfter=audio.diagnosticSnapshot();
+        require(pcmAfter["input_bytes"]==pcmBefore["input_bytes"]&&pcmAfter["input_sha256"]==pcmBefore["input_sha256"],"menu cues changed core PCM");
+        require(pcmAfter["menu_effects"].toInt()<=3&&pcmAfter["menu_playing"].toInt()==0,"muted menu allocated or played extra effects");
+        audio.setMenuSoundsEnabled(false);
+        require(audio.diagnosticSnapshot()["menu_effects"].toInt()==0,"disabled menu retained sound outputs");
+        audio.setMenuSoundsEnabled(true);
         // A concurrent producer may finish its call, but may not dereference a
         // deleted worker after shutdown. No GUI event pumping occurs here.
         std::atomic<bool> running{true};

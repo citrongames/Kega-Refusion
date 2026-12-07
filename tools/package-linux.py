@@ -232,6 +232,7 @@ Windows и Linux x86_64 используют общий контракт сет�
     copy_core32x_notices(root, notice)
     copy_megald_notices(root, notice)
     copy_lua_notices(root, notice)
+    shutil.copy2(root / "assets/menu-sounds/LICENSE.txt", notice / "Kenney-Interface-Sounds-CC0.txt")
     shutil.copy2(root / "src/pico/COPYING.picodrive", notice / "PicoDrive-LICENSE.txt")
     shutil.copy2(root / "src/pico/ORIGIN.md", notice / "Pico-PROVENANCE.md")
     shutil.copy2(root / "src/pico/copera/COPYING", notice / "Copera-GPL-3.txt")

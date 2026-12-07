@@ -5,6 +5,8 @@
 #include <QAudioDevice>
 #include <QAudioFormat>
 #include <QAudioSink>
+#include <QFile>
+#include <QtEndian>
 #include <QMediaDevices>
 #include <QMetaObject>
 #include <QtGlobal>
@@ -20,6 +22,7 @@ using SinkError = decltype(std::declval<QAudioSink>().error());
 }
 
 AudioOutputWorker::AudioOutputWorker(QObject* parent) : QObject(parent) {
+    menuBuffer_.setParent(this);
     initializeAchievementChime();
     clock_.start();
     pumpTimer_.setInterval(5);
@@ -42,6 +45,7 @@ void AudioOutputWorker::shutdown() {
     Q_ASSERT(QThread::currentThread() == thread());
     beginShutdown();
     pumpTimer_.stop();
+    releaseMenuSounds();
     releaseSink();
 }
 
@@ -50,6 +54,8 @@ void AudioOutputWorker::setOutputDevice(const QAudioDevice& device) {
     outputDevice_ = device;
     if (!changed) return;
     retryAtMs_ = 0;
+    releaseMenuSounds();
+    prepareMenuSounds();
     clear();
 }
 
@@ -172,6 +178,68 @@ void AudioOutputWorker::playAchievementSound() {
         sink_->state() != SinkState::ActiveState) return;
     chimePositionFixed_ = 0;
     chimeActive_ = true;
+}
+
+void AudioOutputWorker::prepareMenuSounds() {
+    Q_ASSERT(QThread::currentThread()==thread());
+    if(!menuSoundsEnabled_ || !menuSounds_[0].isEmpty())return;
+    const char* names[]={"move","confirm","back"};
+    for(int i=0;i<int(menuSounds_.size());++i){
+        QFile file(QStringLiteral(":/menu-sounds/%1.wav").arg(QLatin1String(names[i])));
+        if(!file.open(QIODevice::ReadOnly)||file.size()>40000)continue;
+        const auto wav=file.readAll();
+        if(wav.size()<12||wav.first(4)!="RIFF"||wav.mid(8,4)!="WAVE")continue;
+        bool format=false;
+        for(qsizetype offset=12;offset+8<=wav.size();){
+            const quint32 size=qFromLittleEndian<quint32>(wav.constData()+offset+4);
+            if(size>quint32(wav.size()-offset-8))break;
+            const char* data=wav.constData()+offset+8;
+            if(wav.mid(offset,4)=="fmt "&&size>=16)
+                format=qFromLittleEndian<quint16>(data)==1&&qFromLittleEndian<quint16>(data+2)==1&&
+                    qFromLittleEndian<quint32>(data+4)==48000&&qFromLittleEndian<quint16>(data+14)==16;
+            if(wav.mid(offset,4)=="data"&&format&&size%2==0){
+                // Convert the three packaged mono assets once, never per click.
+                QByteArray stereo(qsizetype(size)*2,Qt::Uninitialized);
+                for(quint32 n=0;n<size;n+=2){std::memcpy(stereo.data()+n*2,data+n,2);std::memcpy(stereo.data()+n*2+2,data+n,2);}
+                menuSounds_[i]=std::move(stereo);break;
+            }
+            offset+=8+qsizetype(size)+(size&1);
+        }
+    }
+}
+void AudioOutputWorker::releaseMenuSounds() {
+    if(menuSink_){menuSink_->reset();delete menuSink_;menuSink_=nullptr;}
+    menuBuffer_.close();menuBuffer_.setData({});
+    for(auto& pcm:menuSounds_)pcm.clear();
+}
+void AudioOutputWorker::setMenuSoundsEnabled(bool enabled) {
+    Q_ASSERT(QThread::currentThread()==thread());
+    menuSoundsEnabled_=enabled;
+    if(enabled)prepareMenuSounds();else {
+        {std::lock_guard<std::mutex> lock(mutex_);pendingMenuSound_=-1;}
+        releaseMenuSounds();
+    }
+}
+void AudioOutputWorker::playMenuSound(MenuSound sound) {
+    // At most one queued cue even when a device backend stalls.
+    std::lock_guard<std::mutex> lock(mutex_);
+    if(closing_ || int(sound)<0 || int(sound)>=int(MenuSound::Count))return;
+    pendingMenuSound_=int(sound);
+    if(menuWakePending_)return;
+    menuWakePending_=true;
+    QMetaObject::invokeMethod(this,[this]{
+        int cue;
+        {std::lock_guard<std::mutex> lock(mutex_);menuWakePending_=false;cue=std::exchange(pendingMenuSound_,-1);if(closing_)return;}
+        if(!menuSoundsEnabled_ || muted_ || volume_==0 || cue<0 || menuSounds_[cue].isEmpty() || outputDevice_.isNull())return;
+        if(!menuSink_){
+            QAudioFormat format;format.setSampleRate(48000);format.setChannelCount(2);format.setSampleFormat(QAudioFormat::Int16);
+            if(!outputDevice_.isFormatSupported(format))return;
+            menuSink_=new QAudioSink(outputDevice_,format,this);menuSink_->setBufferSize(3840);
+        }
+        // One finite buffer, one sink, no poller, no late playback queue.
+        menuSink_->reset();menuBuffer_.close();menuBuffer_.setData(menuSounds_[cue]);menuBuffer_.open(QIODevice::ReadOnly);
+        menuSink_->setVolume(float(volume_)*0.003f);menuSink_->start(&menuBuffer_);
+    },Qt::QueuedConnection);
 }
 
 void AudioOutputWorker::clear() {
@@ -409,18 +477,24 @@ void AudioOutputWorker::setMuted(bool muted) {
         if (muted) chimeActive_ = false;
     }
     if (sink_) sink_->setVolume(muted_ ? 0.0 : volume_ / 100.0);
+    if(menuSink_){menuSink_->setVolume(muted_?0.0:float(volume_)*0.003f);if(muted_)menuSink_->reset();}
 }
 
 void AudioOutputWorker::setVolume(int percent) {
     volume_ = qBound(0, percent, 100);
     if (sink_) sink_->setVolume(muted_ ? 0.0 : volume_ / 100.0);
+    if(menuSink_){menuSink_->setVolume(muted_?0.0:float(volume_)*0.003f);if(muted_)menuSink_->reset();}
 }
 
 #ifdef KEGA_AUDIO_DIAGNOSTICS
 QJsonObject AudioOutputWorker::diagnosticSnapshot() {
     std::lock_guard<std::mutex> lock(mutex_);
     std::lock_guard<std::mutex> diagnosticsLock(diagnosticMutex_);
-    return {{"input_bytes",double(inputBytes_)},{"accepted_bytes",double(writtenBytes_)},
+    int effects=0,ready=0,playing=0;
+    for(const auto& pcm:menuSounds_)if(!pcm.isEmpty()){++effects;++ready;}
+    playing=menuSink_&&menuSink_->state()==SinkState::ActiveState?1:0;
+    return {{"menu_effects",effects},{"menu_ready",ready},{"menu_playing",playing},{"menu_enabled",menuSoundsEnabled_},
+        {"input_bytes",double(inputBytes_)},{"accepted_bytes",double(writtenBytes_)},
         {"dropped_bytes",double(droppedBytes_)},{"drop_events",dropEvents_},{"pending_bytes",double(queue_.size())},
         {"input_sha256",QString::fromLatin1(inputHash_.result().toHex())},
         {"accepted_sha256",QString::fromLatin1(writtenHash_.result().toHex())},
@@ -506,6 +580,14 @@ void AudioOutput::setVolume(int percent) {
 void AudioOutput::playAchievementSound() {
     std::lock_guard<std::mutex> lock(workerAccess_);
     if (worker_) QMetaObject::invokeMethod(worker_, &AudioOutputWorker::playAchievementSound);
+}
+void AudioOutput::setMenuSoundsEnabled(bool enabled) {
+    std::lock_guard<std::mutex> lock(workerAccess_);
+    if(worker_)QMetaObject::invokeMethod(worker_,[worker=worker_,enabled]{worker->setMenuSoundsEnabled(enabled);});
+}
+void AudioOutput::playMenuSound(MenuSound sound) {
+    std::lock_guard<std::mutex> lock(workerAccess_);
+    if(worker_)worker_->playMenuSound(sound);
 }
 #ifdef KEGA_AUDIO_DIAGNOSTICS
 QJsonObject AudioOutput::diagnosticSnapshot() {

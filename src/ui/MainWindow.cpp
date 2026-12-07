@@ -1033,6 +1033,15 @@ void MainWindow::createGamepadMenu() {
     image->addMenu(findChild<QMenu*>(QStringLiteral("runTimerMenu")));
     auto* sound=new QMenu(Localization::text(QStringLiteral("Звук")),this);
     sound->setObjectName(QStringLiteral("gamepadSoundMenu"));
+    auto* menuSounds=sound->addAction(Localization::text(QStringLiteral("Звуки меню")));
+    menuSounds->setObjectName(QStringLiteral("gamepadMenuSounds"));menuSounds->setCheckable(true);
+    menuSounds->setChecked(settings_.value(QStringLiteral("ui/gamepadSounds"),true).toBool());
+    gamepadMenu_->setSoundsEnabled(menuSounds->isChecked());
+    connect(menuSounds,&QAction::toggled,this,[this](bool enabled){
+        settings_.setValue(QStringLiteral("ui/gamepadSounds"),enabled);
+        gamepadMenu_->setSoundsEnabled(enabled);audio_->setMenuSoundsEnabled(enabled&&gamepadMenuVisible_);
+    });
+    connect(gamepadMenu_,&GamepadMenu::soundRequested,audio_,&AudioOutput::playMenuSound);
     gamepadVolumeAction_=new QAction(this);gamepadVolumeAction_->setProperty("gamepadAdjustable",true);
     connect(gamepadVolumeAction_,&QAction::triggered,this,[this]{setVolume(volume_+5);});
     sound->addAction(gamepadVolumeAction_);sound->addAction(muteAction_);sound->addAction(smsFmAction_);
@@ -1187,6 +1196,7 @@ void MainWindow::showGamepadMenu(bool visible) {
     input_->setMenuNavigation(visible, isActiveWindow());
     releaseInput(true);
     if (visible) {
+        audio_->setMenuSoundsEnabled(gamepadMenu_->soundsEnabled());
         view_->releaseMouseCapture();
         refreshGamepadMenu();
         gamepadMenu_->setEnabled(!loading_ && !moviePending_ && !videoExporting_);

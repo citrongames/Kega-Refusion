@@ -15,6 +15,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <algorithm>
+#include <QScopeGuard>
 
 GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
     setObjectName(QStringLiteral("gamepadMenu"));
@@ -32,6 +33,11 @@ GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
     });
 #endif
     setAttribute(Qt::WA_StyledBackground, false);
+}
+void GamepadMenu::playSound(MenuSound sound) {
+    if(!soundsEnabled_ || !isVisible() || !isEnabled())return;
+    if(soundClock_.isValid()&&soundClock_.elapsed()<(sound==MenuSound::Move?70:35)&&(sound==MenuSound::Move||lastSound_!=MenuSound::Move))return;
+    soundClock_.start();lastSound_=sound;emit soundRequested(sound);
 }
 void GamepadMenu::configureLibrary(QSettings& settings, const QString& dataPath) {
     if(library_)return;
@@ -121,7 +127,7 @@ void GamepadMenu::mouseMoveEvent(QMouseEvent* event) {
     if(pressSource_==PressSource::Mouse && (pressedRow_>=0 || pressedTab_>=0)) {
         const bool inside=pressedBounds_.contains(point);
         if(inside!=pressedInside_){pressedInside_=inside;update();}
-    } else if(depth==pages_.size() && row>=0 && row!=selected_) { clearMousePress();selected_=row;update(); }
+    } else if(depth==pages_.size() && row>=0 && row!=selected_) { clearMousePress();selected_=row;playSound(MenuSound::Move);update(); }
     if(depth!=hoveredDepth_ || row!=hoveredRow_ || tab!=hoveredTab_) {
         hoveredDepth_=depth;hoveredRow_=row;hoveredTab_=tab;update();
     }
@@ -290,7 +296,8 @@ bool GamepadMenu::actionAvailable(QAction* action) const {
 }
 void GamepadMenu::activateAction(QAction* action) {
     if(!actionAvailable(action))return;
-    if(action==backAction_){backPage();return;}
+    if(action==backAction_){playSound(MenuSound::Back);backPage();return;}
+    playSound(MenuSound::Confirm);
     if(action->menu())openPage(action->menu());else emit activated(action);
 }
 void GamepadMenu::ensureSelection() {
@@ -334,7 +341,11 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     clearMousePress();
     if(hoveredTab_>=0 || hoveredDepth_>=0){hoveredTab_=hoveredDepth_=hoveredRow_=-1;update();}
     const auto rows = visibleEntries();
-    if (navigation == MenuNavigation::Back) { if(backPage())return; emit backRequested(); return; }
+    if (navigation == MenuNavigation::Back) { playSound(MenuSound::Back);if(backPage())return; emit backRequested(); return; }
+    const auto* oldAction=selectedAction();const auto* oldPage=activePage();const int oldSection=section_;
+    auto navigationSound=qScopeGuard([&]{
+        if(navigation!=MenuNavigation::Confirm && (selectedAction()!=oldAction || activePage()!=oldPage || section_!=oldSection))playSound(MenuSound::Move);
+    });
     if (navigation == MenuNavigation::Previous || navigation == MenuNavigation::Next) { if(pages_.isEmpty())selectSection(1-section_); return; }
     if (rows.isEmpty()) return;
     if (navigation == MenuNavigation::Up || navigation == MenuNavigation::Down) {
@@ -343,10 +354,10 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     }
     auto entry = rows[selected_];
     if (navigation == MenuNavigation::Left || navigation == MenuNavigation::Right) {
-        if (entry.adjustable && actionAvailable(entry.action)) emit adjusted(entry.action, navigation == MenuNavigation::Left ? -1 : 1);
+        if (entry.adjustable && actionAvailable(entry.action)) {playSound(MenuSound::Move);emit adjusted(entry.action, navigation == MenuNavigation::Left ? -1 : 1);}
         else if(navigation==MenuNavigation::Right && entry.action->menu())activateAction(entry.action);
         else if(pages_.isEmpty())selectSection(1-section_);
-        else if(navigation==MenuNavigation::Left)backPage();
+        else if(navigation==MenuNavigation::Left){playSound(MenuSound::Back);backPage();}
         else if(entry.action->menu())activateAction(entry.action);
     } else if (navigation == MenuNavigation::Confirm && entry.action->isEnabled()) activateAction(entry.action);
 }
@@ -420,7 +431,7 @@ void GamepadMenu::mouseReleaseEvent(QMouseEvent* event) {
     const QRect bounds=pressedBounds_;
     clearMousePress();
     if(!isEnabled())return;
-    if(tab>=0) {if(tabAt(point)==tab)selectSection(tab);return;}
+    if(tab>=0) {if(tabAt(point)==tab&&tab!=section_){selectSection(tab);playSound(MenuSound::Move);}return;}
     if(row<0 || !bounds.contains(point) || !action || !action->isEnabled())return;
     const auto rows=visibleEntries();
     if(row>=rows.size() || rows[row].action!=action)return;

@@ -1,5 +1,7 @@
 #pragma once
 #include "input/MenuNavigation.h"
+#include "MenuSound.h"
+#include <QElapsedTimer>
 #include <QWidget>
 #include <QImage>
 #include <QPointer>
@@ -15,6 +17,9 @@ class GamepadMenu final : public QWidget {
     Q_OBJECT
 public:
     enum class Theme { Automatic, Light, Dark };
+    void setSoundsEnabled(bool enabled) { soundsEnabled_=enabled; }
+    bool soundsEnabled() const { return soundsEnabled_; }
+    void playSound(MenuSound sound);
     void setTheme(Theme theme);
     Theme theme() const { return theme_; }
     bool darkTheme() const;
@@ -45,6 +50,7 @@ public:
     void openPage(QMenu* menu);
     void setActionHint(QAction* action, const QString& hint);
 signals:
+    void soundRequested(MenuSound sound);
     void activated(QAction* action);
     void adjusted(QAction* action, int direction);
     void backRequested();
@@ -62,6 +68,9 @@ protected:
     void hideEvent(QHideEvent*) override;
     void wheelEvent(QWheelEvent*) override;
 private:
+    bool soundsEnabled_=true;
+    QElapsedTimer soundClock_;
+    MenuSound lastSound_=MenuSound::Move;
     GamepadLibrary* library_ = nullptr;
     GamepadLibrary* filePicker_ = nullptr;
     QSettings* settings_ = nullptr;
