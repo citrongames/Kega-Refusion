@@ -473,7 +473,9 @@ quint32 reg(const DebuggerSnapshot& snapshot, unsigned id, const char* name) {
 bool same32xState(const QByteArray& actual, const QByteArray& expected) {
     constexpr qsizetype envelopeSize = 56, wireHeader = 24, busWire = 628, pwmWire = 45;
     constexpr qsizetype cpuWire = 4776, socWire = 591, times = 24, memoryWire = 512 * 1024;
-    constexpr qsizetype wireSize = wireHeader + busWire + pwmWire + 2 * cpuWire + 2 * socWire + times + memoryWire;
+    // Wire v3 appends cache tags/LRU. Compare them too; only PPC/EA remain scratch.
+    constexpr qsizetype cacheWire = (256 * 4 + 64) * 2;
+    constexpr qsizetype wireSize = wireHeader + busWire + pwmWire + 2 * cpuWire + 2 * socWire + times + memoryWire + cacheWire;
     constexpr qsizetype extensionSize = envelopeSize + wireSize;
     if (actual.size() != expected.size() || actual.size() < extensionSize) return false;
     const qsizetype extension = actual.size() - extensionSize;
@@ -483,7 +485,7 @@ bool same32xState(const QByteArray& actual, const QByteArray& expected) {
         const char* wire = header + envelopeSize;
         return std::memcmp(header, "KR32X001", 8) == 0 && qFromLittleEndian<quint32>(header + 8) == 1 &&
                qFromLittleEndian<quint32>(header + 12) == extensionSize &&
-               std::memcmp(wire, "K32XST01", 8) == 0 && qFromLittleEndian<quint32>(wire + 8) == 2 &&
+               std::memcmp(wire, "K32XST01", 8) == 0 && qFromLittleEndian<quint32>(wire + 8) == 3 &&
                qFromLittleEndian<quint32>(wire + 12) == wireSize - wireHeader &&
                cpuStart + 2 * cpuWire <= bytes.size();
     };
