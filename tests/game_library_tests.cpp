@@ -133,14 +133,36 @@ int main(int argc,char** argv){
     QString chosen;int chosenIndex=-1;QObject::connect(library,&GamepadLibrary::openRequested,[&](const QString&,int member,const QString& name,qint64){chosen=name;chosenIndex=member;});
     library->confirm(true);library->confirm(false);require(chosen=="Beta.gg"&&chosenIndex==1,"archive selection lost member identity");
     // Back restores the caller, including archives opened from Recent.
-    library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Recent,"archive Back lost its Recent origin");
+    library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Confirm);require(library->page()==GamepadLibrary::Page::Recent,"archive header Back lost its Recent origin");
     auto click=[&](GamepadLibrary* browser,QPoint point){
         browser->grab();
         QMouseEvent down(QEvent::MouseButtonPress,point,point,Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
         QMouseEvent up(QEvent::MouseButtonRelease,point,point,Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
         QApplication::sendEvent(browser,&down);QApplication::sendEvent(browser,&up);
     };
-    auto toolbar=[&](GamepadLibrary* browser,int index,int count){click(browser,QPoint(28+(1280-56)/count*index+20,145));};
+    auto focusToolbar=[&](GamepadLibrary* browser){
+        browser->grab();
+        for(int x:{49,50}){QMouseEvent move(QEvent::MouseMove,QPointF(x,145),QPointF(x,145),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(browser,&move);}
+    };
+    auto toolbar=[&](GamepadLibrary* browser,int index,int count){
+        if(index==count-1){click(browser,QPoint(50,80));return;}
+        focusToolbar(browser);
+        if(index==0){browser->navigate(MenuNavigation::Confirm);return;}
+        browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Confirm);
+        if(count==6||count==4){for(int i=1;i<index;++i)browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);}
+    };
+    // Actions is a transient popup: Back closes it without leaving the library,
+    // and dismissing it over a game must not activate that underlying game.
+    int backRequests=0;QObject::connect(library,&GamepadLibrary::backRequested,[&]{++backRequests;});
+    focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
+    if(const auto out=qEnvironmentVariable("KEGA_ACTIONS_SCREENSHOT");!out.isEmpty())require(menu.grab().save(out),"actions screenshot failed");
+    library->navigate(MenuNavigation::Back);require(backRequests==0&&library->page()==GamepadLibrary::Page::Recent,"popup Back escaped library");
+    library->navigate(MenuNavigation::Confirm);const int beforeDismiss=opened;click(library,QPoint(80,260));
+    require(opened==beforeDismiss&&library->page()==GamepadLibrary::Page::Recent,"popup dismissal launched underlying game");
+    // The compact header Back remains reachable with directional input.
+    focusToolbar(library);library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Left);
+    library->navigate(MenuNavigation::Confirm);require(backRequests==1,"header Back unreachable");menu.showLibrary();
+
     toolbar(library,2,6);waitUntil([&]{return !library->catalog()->browsing();});
     require(library->page()==GamepadLibrary::Page::Files,"Open file did not enter browser");
     toolbar(library,1,3);require(library->page()==GamepadLibrary::Page::Folders,"folders page missing");

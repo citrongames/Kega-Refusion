@@ -102,6 +102,12 @@ private:
     QRect keyRect(int index) const;
     int contentBottom() const;
     QStringList toolbarLabels() const;
+    QVector<int> toolbarActions() const;
+    QVector<int> extraActions() const;
+    QVector<QRect> toolbarRects() const;
+    QRect actionsRect() const;
+    bool actionsOpen_=false;
+    int actionSelection_=0;
     QString entryName(const GameLibrary::Entry& entry) const;
     int focused() const;
     void focus(int id);
