@@ -112,11 +112,13 @@ public:
     void beginCapture(const QString& deviceKey, int player); // arm each input independently; ignore a previously held input
     void cancelCapture();
     bool capturing() const;
+    void setSystemMenuAvailable(bool available);
     void setMenuNavigation(bool active, bool focused = true);
     bool menuNavigationActive() const;
     int menuNavigationOwner() const;
     void poll(); // timer calls it; explicit for deterministic virtual joystick tests
 signals:
+    void systemMenuRequested(); // SDL Guide: Xbox / PS / Home, independent of console mappings.
     void menuNavigated(MenuNavigation navigation);
     void menuDeviceChanged(const QString& name, const QString& confirm, const QString& back);
     void devicesChanged();

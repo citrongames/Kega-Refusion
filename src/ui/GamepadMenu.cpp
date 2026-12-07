@@ -13,6 +13,41 @@ GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
     setFocusPolicy(Qt::StrongFocus);
     setAttribute(Qt::WA_StyledBackground, false);
 }
+void GamepadMenu::setBackground(const QImage& image, double aspect, bool stretch) {
+    clearBackground();
+    if (image.isNull()) return;
+    backgroundAspect_ = aspect > 0 ? aspect : 4.0/3.0;
+    backgroundStretch_ = stretch;
+    // One bounded snapshot when opening, never a per-frame GPU readback or a
+    // window-sized blur. Three separable box passes approximate a soft Gaussian.
+    QImage source = image.scaled(image.size().boundedTo(QSize(480,270)),
+        Qt::KeepAspectRatio, Qt::SmoothTransformation).convertToFormat(QImage::Format_RGB32);
+    QImage target(source.size(), QImage::Format_RGB32);
+    if (target.isNull()) return;
+    constexpr int radius=2, count=2*radius+1;
+    for (int pass=0; pass<6; ++pass) {
+        const bool horizontal=(pass%2)==0;
+        const int length=horizontal?source.width():source.height();
+        const int lines=horizontal?source.height():source.width();
+        for (int line=0; line<lines; ++line) {
+            auto pixel = [&](int position) {
+                position=std::clamp(position,0,length-1);
+                return reinterpret_cast<const QRgb*>(source.constScanLine(horizontal?line:position))[horizontal?position:line];
+            };
+            int red=0,green=0,blue=0;
+            for(int k=-radius;k<=radius;++k) {const auto v=pixel(k);red+=qRed(v);green+=qGreen(v);blue+=qBlue(v);}
+            for(int n=0;n<length;++n) {
+                reinterpret_cast<QRgb*>(target.scanLine(horizontal?line:n))[horizontal?n:line]=qRgb(red/count,green/count,blue/count);
+                const auto old=pixel(n-radius), next=pixel(n+radius+1);
+                red+=qRed(next)-qRed(old);green+=qGreen(next)-qGreen(old);blue+=qBlue(next)-qBlue(old);
+            }
+        }
+        source.swap(target);
+    }
+    background_=std::move(source);
+    if(isVisible()) update();
+}
+void GamepadMenu::clearBackground() { background_=QImage(); if(isVisible()) update(); }
 void GamepadMenu::addEntry(QAction* action, int section, bool adjustable) {
     entries_.push_back({action, section, adjustable});
     connect(action, &QAction::changed, this, [this] { if (isVisible()) { ensureSelection(); update(); } });
@@ -101,7 +136,18 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
     const QColor text = dark ? QColor(239,244,251) : QColor(23,39,55);
     const QColor muted = dark ? QColor(157,175,195) : QColor(84,105,126);
     const QColor accent = dark ? QColor(88,222,203) : QColor(0,108,99);
-    p.fillRect(rect(), QColor(0,0,0,90)); p.fillRect(panelRect(), panel);
+    p.fillRect(rect(), Qt::black);
+    if (!background_.isNull()) {
+        QRectF destination(rect());
+        if (!backgroundStretch_) {
+            QSizeF size(width(), width()/backgroundAspect_);
+            if(size.height()>height())size=QSizeF(height()*backgroundAspect_,height());
+            destination=QRectF(QPointF((width()-size.width())/2,(height()-size.height())/2),size);
+        }
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(destination,background_);
+    }
+    p.fillRect(rect(), QColor(0,0,0,65)); p.fillRect(panelRect(), panel);
     const qreal s=scale(); const int margin=int(26*s);
     auto fontSize = [&](int pixels, bool bold=false) { QFont f=font(); f.setPixelSize(int(pixels*s)); f.setBold(bold); p.setFont(f); };
     auto label = [&](QRect rect, const QString& value, QColor color) {

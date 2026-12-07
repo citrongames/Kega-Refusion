@@ -1146,6 +1146,26 @@ void testControlsLayout(MainWindow& window) {
 }
 }
 
+void testMenuBackdrop() {
+    GamepadMenu menu;
+    menu.resize(1280,720);menu.show();
+    QImage source(320,224,QImage::Format_RGB32);source.fill(Qt::red);
+    for(int y=0;y<224;++y)for(int x=240;x<320;++x)source.setPixel(x,y,qRgb(0,0,255));
+    const QImage original=source.copy();
+    QElapsedTimer blurClock;blurClock.start();
+    for(int i=0;i<20;++i)menu.setBackground(source,4.0/3.0,false);
+    std::printf("Menu blur: %.3f ms/open (320x224, 20 runs)\n",blurClock.nsecsElapsed()/20000000.0);
+    auto frame=menu.grab().toImage();
+    const QColor edge=frame.pixelColor(880,360);
+    require(edge.red()>20 && edge.blue()>20,"background edge was not blurred");
+    require(frame.pixelColor(1200,360)==QColor(Qt::black),"background aspect ratio lost");
+    require(source==original,"blur changed shared game image");
+    menu.setBackground(source,4.0/3.0,true);
+    require(menu.grab().toImage().pixelColor(1200,360).blue()>80,"stretched backdrop missing");
+    menu.clearBackground();
+    require(menu.grab().toImage().pixelColor(880,360)==QColor(Qt::black),"background retained after clear");
+}
+
 void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     QSettings settings(QDir(dataPath).filePath("settings.ini"), QSettings::IniFormat);
     settings.setValue("achievements/enabled", false);settings.setValue("view/blarggFilter",0);
@@ -1172,10 +1192,24 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     QObject::connect(&session,&EmulationSession::videoFrameReady,&window,[&]{++frames;});
     window.openRom(path);settle(700);require(session.hasGame()&&frames>5,"real core did not start menu fixture");
     window.activateWindow();view->setFocus();settle();
+    // A colored synthetic game frame makes a missing background observable even
+    // when the original test ROM itself has a black backdrop.
+    session.setPaused(true);settle();
+    QImage pattern(320,224,QImage::Format_RGB32);
+    for(int y=0;y<pattern.height();++y)for(int x=0;x<pattern.width();++x)
+        pattern.setPixel(x,y,qRgb(x<240?220:20,y<112?170:40,80));
+    view->setFrame(pattern,4.0/3.0);settle();
     const auto gameImage=view->captureGameImage();require(!gameImage.isNull(),"game capture absent");
     toggle->trigger();settle();require(menu->isVisible()&&paused,"menu did not pause real session");
     const int stopped=frames;settle(120);require(frames==stopped,"frames continued under local menu pause");
     require(view->captureGameImage()==gameImage,"overlay contaminated native game capture");
+    const QImage menuImage=menu->grab().toImage();
+    const QColor outside=menuImage.pixelColor(menuImage.width()*3/4,menuImage.height()/2);
+    require(outside.red()>40 || outside.green()>40,"visible area outside menu lost game background");
+    require(view->captureGameImage()==gameImage,"blur modified the original frame");
+    if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_BACKDROP_SCREENSHOT");!output.isEmpty()) require(window.grab().save(output),"backdrop screenshot failed");
+    session.setPaused(false); // The menu still owns the background-pause reason.
+
     // A configured Menu shortcut closes/reopens the couch menu, without desktop menus.
     input->setCommandKeys({{MenuCommand,Qt::Key_F10}});
     press(*menu,Qt::Key_F10);settle();require(!menu->isVisible()&&!paused&&frames>stopped,"menu command did not resume");
@@ -1221,6 +1255,7 @@ int main(int argc, char** argv) {
 
         if (app.arguments().contains(QStringLiteral("--gamepad-ui"))) {
             require(argc==4,"gamepad UI test requires core path");
+            testMenuBackdrop();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
         }

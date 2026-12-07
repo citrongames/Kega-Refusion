@@ -848,6 +848,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         updateDebugProjectActions();
         padMasks_.fill(0); gunMasks_.fill(0);
         view_->clearGame();
+        gamepadMenu_->clearBackground();
         view_->setInputDisplay(session_.inputDisplay());
         movieMode_ = 0;
         moviePending_ = false;
@@ -984,6 +985,10 @@ void MainWindow::createGamepadMenu() {
         else setGamepadMode(false);
     });
     connect(this, &MainWindow::volumeChanged, this, [this] { if (gamepadMenuVisible_) refreshGamepadMenu(); });
+    connect(input_, &InputManager::systemMenuRequested, this, [this] {
+        if (!gamepadMode_) setGamepadMode(true);
+        else showGamepadMenu(!gamepadMenuVisible_);
+    });
     connect(input_, &InputManager::menuNavigated, gamepadMenu_, &GamepadMenu::navigate);
     connect(input_, &InputManager::menuDeviceChanged, gamepadMenu_, &GamepadMenu::setDeviceHints);
     refreshGamepadMenu();
@@ -1015,9 +1020,12 @@ void MainWindow::showGamepadMenu(bool visible) {
         refreshGamepadMenu();
         gamepadMenu_->setEnabled(!loading_ && !moviePending_ && !videoExporting_);
         gamepadMenu_->resetSelection();
+        const QRectF game = view_->gameRect();
+        gamepadMenu_->setBackground(view_->captureGameImage(), game.height()>0?game.width()/game.height():4.0/3.0,
+            view_->aspectMode()==GameView::AspectMode::Stretch);
         gamepadMenu_->setDeviceHints({}, {}, {});
         gamepadMenu_->show(); gamepadMenu_->raise(); gamepadMenu_->setFocus();
-    } else { gamepadMenu_->hide(); view_->setFocus(); }
+    } else { gamepadMenu_->hide(); gamepadMenu_->clearBackground(); view_->setFocus(); }
     // Only the existing background-pause reason belongs to this menu.
     // Manual/debugger pauses remain intact, and online sessions continue.
     session_.setBackgroundPaused(!videoExporting_ && !netplay_->active() &&
@@ -4106,6 +4114,7 @@ void MainWindow::updateInputEnabled() {
     input_->setBackgroundGamepadActive(input_->backgroundGamepadEnabled() &&
         session_.hasGame() && !loading_ && !moviePending_ && !videoExporting_ &&
         !modalActive && !popupActive && !gamepadMenuVisible_ && !enabled);
+    input_->setSystemMenuAvailable(isActiveWindow() && !modalActive && !popupActive && !videoExporting_);
     input_->setMenuNavigation(gamepadMenuVisible_, isActiveWindow() && !modalActive && !popupActive);
     input_->poll();
 }

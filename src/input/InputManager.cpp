@@ -258,6 +258,7 @@ struct InputManager::Impl {
         QVector<int> captureNeutralAxes;
         unsigned menuPrevious = 0, menuBlocked = ~0u;
         bool menuReleaseGate = false;
+        bool guideBlocked = true, guidePrevious = false;
 
         ~Device() { if (controller) SDL_GameControllerClose(controller); else if (joystick) SDL_JoystickClose(joystick); }
     };
@@ -317,6 +318,7 @@ struct InputManager::Impl {
     bool initialScan = true;
     bool enabled = true;
     bool menuActive = false, menuFocused = false, menuReleasePending = false;
+    bool systemMenuAvailable = false;
     int menuOwner = -1, menuRepeat = -1;
     QElapsedTimer menuClock;
     qint64 menuRepeatAt = 0;
@@ -816,6 +818,42 @@ struct InputManager::Impl {
         }
         return true;
     }
+    void claimMenuOwner(Device* device) {
+        menuOwner = device->instanceId;
+        QString confirm = QStringLiteral("1"), back = QStringLiteral("2");
+        if (device->controller) {
+            confirm = QStringLiteral("A"); back = QStringLiteral("B");
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+            const auto type = SDL_GameControllerGetType(device->controller);
+            if (type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+                || type == SDL_CONTROLLER_TYPE_PS5
+#endif
+            ) { confirm = Localization::text(QStringLiteral("Крест")); back = Localization::text(QStringLiteral("Круг")); }
+            else if (type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO) { confirm = QStringLiteral("B"); back = QStringLiteral("A"); }
+#endif
+        }
+        emit owner->menuDeviceChanged(device->name, confirm, back);
+    }
+    void pollSystemMenu() {
+        // SDL supplies Guide for mapped controllers, including XInput's extended
+        // button state. Never guess a raw button number on unknown joysticks.
+        for (const auto& device : devices) {
+            if (!device->controller) continue;
+            const bool down=SDL_GameControllerGetButton(device->controller,SDL_CONTROLLER_BUTTON_GUIDE);
+            if (!systemMenuAvailable || capture) device->guideBlocked=true;
+            else if (!down) device->guideBlocked=false;
+            const bool pressed=down && !device->guidePrevious && !device->guideBlocked;
+            device->guidePrevious=down;
+            if (pressed && (!menuActive || menuOwner<0 || menuOwner==device->instanceId)) {
+                emit owner->systemMenuRequested();
+                // The callback may have just opened the menu. Keep its caller
+                // as the owner so another controller cannot immediately close it.
+                if(menuActive)claimMenuOwner(device.get());
+                return;
+            }
+        }
+    }
     void pollMenu() {
         if (menuReleasePending) {
             menuReleasePending = false;
@@ -839,23 +877,7 @@ struct InputManager::Impl {
             const unsigned down = raw & ~device->menuBlocked;
             const unsigned fresh = down & ~device->menuPrevious;
             device->menuPrevious = raw;
-            if (menuOwner < 0 && fresh) {
-                menuOwner = device->instanceId;
-                QString confirm = QStringLiteral("1"), back = QStringLiteral("2");
-                if (device->controller) {
-                    confirm = QStringLiteral("A"); back = QStringLiteral("B");
-#if SDL_VERSION_ATLEAST(2, 0, 12)
-                    const auto type = SDL_GameControllerGetType(device->controller);
-                    if (type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4
-#if SDL_VERSION_ATLEAST(2, 0, 14)
-                        || type == SDL_CONTROLLER_TYPE_PS5
-#endif
-                    ) { confirm = Localization::text(QStringLiteral("Крест")); back = Localization::text(QStringLiteral("Круг")); }
-                    else if (type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO) { confirm = QStringLiteral("B"); back = QStringLiteral("A"); }
-#endif
-                }
-                emit owner->menuDeviceChanged(device->name, confirm, back);
-            }
+            if (menuOwner < 0 && fresh) claimMenuOwner(device);
             if (menuOwner != device->instanceId) continue;
             if (menuRepeat >= 0 && !(down & (1u << menuRepeat))) menuRepeat = -1;
             // Exactly one event per poll; callbacks may close the menu or open a modal window.
@@ -1804,6 +1826,7 @@ bool InputManager::capturing() const { return d->capture; }
 void InputManager::poll() {
     d->refreshDevices();
     d->updateCapture();
+    d->pollSystemMenu();
     d->pollMenu();
     d->recompute(true);
 }
@@ -1826,3 +1849,9 @@ void InputManager::setMenuNavigation(bool active, bool focused) {
 }
 bool InputManager::menuNavigationActive() const { return d->menuActive; }
 int InputManager::menuNavigationOwner() const { return d->menuOwner; }
+
+void InputManager::setSystemMenuAvailable(bool available) {
+    if(d->systemMenuAvailable==available)return;
+    d->systemMenuAvailable=available;
+    for(const auto& device:d->devices)device->guideBlocked=true;
+}

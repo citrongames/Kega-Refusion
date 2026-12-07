@@ -1488,6 +1488,31 @@ void testBackgroundGamepad() {
 }
 }
 
+void testSystemMenu() {
+    QTemporaryDir dir;
+    InputManager input(dir.filePath(QStringLiteral("input.ini")));
+    VirtualPad pad;
+    input.poll();
+    SDL_GameController* controller=SDL_GameControllerOpen(pad.index);
+    require(controller,"virtual controller not mapped");
+    const auto guide=SDL_GameControllerGetBindForButton(controller,SDL_CONTROLLER_BUTTON_GUIDE);
+    require(guide.bindType==SDL_CONTROLLER_BINDTYPE_BUTTON,"virtual Guide has no button mapping");
+    int requests=0,hints=0;
+    QObject::connect(&input,&InputManager::systemMenuRequested,[&]{++requests;input.setMenuNavigation(!input.menuNavigationActive());});
+    QObject::connect(&input,&InputManager::menuDeviceChanged,[&](const QString&,const QString& confirm,const QString&){if(!confirm.isEmpty())++hints;});
+    // Guide must work even when no emulated game/controller slot is active.
+    input.setEnabled(false);input.setSystemMenuAvailable(true);input.poll();
+    pad.button(guide.value.button,true);input.poll();
+    require(requests==1 && input.menuNavigationActive() && input.menuNavigationOwner()==pad.id && hints==1,"Guide did not open menu with ownership and button hints");
+    for(int i=0;i<5;++i)input.poll();require(requests==1,"held Guide repeated");
+    pad.button(guide.value.button,false);input.poll();pad.button(guide.value.button,true);input.poll();
+    require(requests==2 && !input.menuNavigationActive(),"second Guide did not close menu");
+    input.setSystemMenuAvailable(false);pad.button(guide.value.button,false);input.poll();pad.button(guide.value.button,true);input.poll();
+    input.setSystemMenuAvailable(true);input.poll();require(requests==2,"Guide leaked through focus/modal gate");
+    pad.button(guide.value.button,false);input.poll();pad.button(guide.value.button,true);input.poll();require(requests==3,"fresh Guide after focus return ignored");
+    SDL_GameControllerClose(controller);
+}
+
 void testMenuNavigation() {
     QTemporaryDir dir;
     InputManager input(dir.filePath(QStringLiteral("input.ini")));
@@ -1585,6 +1610,7 @@ int main(int argc, char** argv) {
             std::puts("alternative keyboard, pad, command, mouse and persistence tests passed");
             return 0;
         }
+        testSystemMenu();
         testMenuNavigation();
         if(argc==2 && QString::fromLocal8Bit(argv[1])==QLatin1String("--menu")){std::puts("gamepad navigation passed");return 0;}
         testConnectedPorts();

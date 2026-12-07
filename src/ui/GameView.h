@@ -45,7 +45,9 @@ public:
     void setLoading(bool loading, const QString& fileName = {});
     QImage captureImage();
     QImage captureGameImage();
+    QRectF gameRect() const;
     void setAspectMode(AspectMode mode);
+    AspectMode aspectMode() const { return aspectMode_; }
     void setIntegerScaling(bool enabled);
     void showOsd(const QString& message, int durationMs = 2600,
                  const QString& category = {});
@@ -118,7 +120,6 @@ private:
     void repaintView();
     void ensureGpu();
     void gpuFailed(const QString& error);
-    QRectF gameRect() const;
     QRect openArea() const;
     void paintRaster(QPainter& painter);
     const QImage& rasterVideo();
