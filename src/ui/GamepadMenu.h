@@ -38,6 +38,8 @@ public:
     void setConfirmPressed(bool pressed, bool keyboard = false);
     void cancelPress();
     bool handleKey(QKeyEvent* event);
+    std::function<bool(QKeyEvent*)> keyInterceptor;
+    bool interceptKey(QKeyEvent* event) { return keyInterceptor && keyInterceptor(event); }
     void resetSelection();
     void configureLibrary(QSettings& settings, const QString& dataPath);
     void showLibrary();

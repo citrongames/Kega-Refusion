@@ -362,6 +362,7 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     } else if (navigation == MenuNavigation::Confirm && entry.action->isEnabled()) activateAction(entry.action);
 }
 bool GamepadMenu::handleKey(QKeyEvent* event) {
+    if(interceptKey(event))return true;
     if(auto* browser=activeBrowser())return browser->handleKey(event);
     if(event->type()==QEvent::KeyPress)useNavigation();
     const bool confirm=event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter || event->key()==Qt::Key_Space;

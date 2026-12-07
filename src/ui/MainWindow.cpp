@@ -1056,7 +1056,7 @@ void MainWindow::createGamepadMenu() {
     gamepadLowPassAction_->setCheckable(true);
     connect(gamepadLowPassAction_,&QAction::triggered,this,&MainWindow::setAudioLowPass);
     gamepadMenu_->addEntry(image->menuAction(),1);gamepadMenu_->addEntry(sound->menuAction(),1);
-    new GamepadControls(*input_,*gamepadMenu_);
+    new GamepadControls(*input_,*gamepadMenu_,[this]{return movieMode_ != 0 || moviePending_ || session_.networkClient() || session_.networkLinkCable();});
     add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
     connect(gamepadMenu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
         refreshGamepadMenu();
@@ -4674,6 +4674,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     const bool gameplayFocused = (isActiveWindow() && view_->hasFocus()) || picoFocused;
     auto* keyEvent = static_cast<QKeyEvent*>(event);
     if (gamepadMenuVisible_ && isActiveWindow()) {
+        if (gamepadMenu_->interceptKey(keyEvent)) return true;
         if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
         if (event->type() == QEvent::KeyPress && !keyEvent->isAutoRepeat()) {
             const int command = keyboardCommand(InputManager::keyboardChord(*keyEvent), InputManager::keyboardKey(*keyEvent), keyEvent->modifiers());

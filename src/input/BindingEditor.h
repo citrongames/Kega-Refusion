@@ -37,6 +37,23 @@ inline QString commandName(int command) {
     }
 }
 
+inline QVector<int> updatedKeys(int first, int second, int key, bool replace) {
+    if (!key) return {0, 0};
+    if (replace) return {key, 0};
+    if (first == key || second == key) return {first, second};
+    if (!first) return second ? QVector<int>{second, key} : QVector<int>{key, 0};
+    return !second ? QVector<int>{first, key} : QVector<int>{second, key};
+}
+inline bool removeKey(PlayerMapping& mapping, int target, int key) {
+    int first=mapping.keyboardBinding(target,0),second=mapping.keyboardBinding(target,1);
+    if(!key || (first!=key && second!=key))return false;
+    if(first==key)first=0;
+    if(second==key)second=0;
+    if(!first){first=second;second=0;}
+    mapping.setKeyboardBinding(target,0,first);mapping.setKeyboardBinding(target,1,second);
+    return true;
+}
+
 inline QVector<PadBinding> updatedPads(const PadBinding& first, const PadBinding& second,
                               const PadBinding& binding, bool replace) {
     if (replace) return {binding, PadBinding{}};

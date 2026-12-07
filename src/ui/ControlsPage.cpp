@@ -1,6 +1,7 @@
 #include "i18n/Localization.h"
 #include "ControlsPage.h"
 #include "input/BindingEditor.h"
+#include "input/ControllerChoices.h"
 
 #include "ControllerDiagram.h"
 
@@ -40,14 +41,7 @@ QString keyboardName(int first, int second = 0) {
     return names.isEmpty() ? QStringLiteral("—") : names.join(QStringLiteral(" / "));
 }
 
-QVector<int> updatedKeys(int first, int second, int key, bool replace) {
-    if (!key) return {0, 0};
-    if (replace) return {key, 0};
-    if (first == key || second == key) return {first, second};
-    if (!first) return second ? QVector<int>{second, key} : QVector<int>{key, 0};
-    return !second ? QVector<int>{first, key} : QVector<int>{second, key};
-}
-
+using BindingEditor::updatedKeys;
 
 QTableWidgetItem* cell(const QString& text, int target = -1) {
     auto* item = new QTableWidgetItem(text);
@@ -760,18 +754,8 @@ void ControlsPage::refreshContents() {
     {
         const QSignalBlocker blocker(adapterBox_);
         adapterBox_->clear();
-        adapterBox_->addItem(Localization::text(QStringLiteral("Нет адаптера")), int(ControllerAdapter::None));
-        if (md) {
-            adapterBox_->addItem(Localization::text(QStringLiteral("Team Player · порт 1")), int(ControllerAdapter::TeamPlayerPort1));
-            adapterBox_->addItem(Localization::text(QStringLiteral("Team Player · порт 2")), int(ControllerAdapter::TeamPlayerPort2));
-            if (!selectedJCart())
-                adapterBox_->addItem(Localization::text(QStringLiteral("Team Player · оба порта")), int(ControllerAdapter::TeamPlayerBoth));
-            adapterBox_->addItem(QStringLiteral("4 Way Play"), int(ControllerAdapter::FourWayPlay));
-        } else if (sms) {
-            adapterBox_->addItem(Localization::text(QStringLiteral("Master Tap · порт 1")), int(ControllerAdapter::MasterTapPort1));
-            adapterBox_->addItem(Localization::text(QStringLiteral("Master Tap · порт 2")), int(ControllerAdapter::MasterTapPort2));
-            adapterBox_->addItem(Localization::text(QStringLiteral("Master Tap · оба порта")), int(ControllerAdapter::MasterTapBoth));
-        }
+        for(const auto& choice:ControllerChoices::adapters(profile,selectedJCart()))
+            adapterBox_->addItem(choice.first,choice.second);
         adapterBox_->setCurrentIndex(adapterBox_->findData(int(adapter)));
     }
     adapterLabel_->setVisible(supportsAdapter);
@@ -788,21 +772,8 @@ void ControlsPage::refreshContents() {
     deviceTypeLabel_->setVisible(!chained);
     deviceTypeBox_->setVisible(!chained);
     deviceTypeBox_->clear();
-    deviceTypeBox_->addItem(Localization::text(QStringLiteral("Нет")), -1);
-    deviceTypeBox_->addItem(Localization::text(QStringLiteral("Геймпад")), int(ControllerType::Pad));
-    if (adapter == ControllerAdapter::None && !selectedJCartPlayer(selectedPlayer())) {
-        if (md && selectedPlayer() < 2) {
-            deviceTypeBox_->addItem(QStringLiteral("MD Mouse"), int(ControllerType::Mouse));
-            if (selectedPlayer() == 1) {
-                deviceTypeBox_->addItem(QStringLiteral("Menacer"), int(ControllerType::Menacer));
-                deviceTypeBox_->addItem(QStringLiteral("Justifier"), int(ControllerType::Justifier));
-            }
-        } else if (sms && selectedPlayer() < 2) {
-            deviceTypeBox_->addItem(QStringLiteral("Light Phaser"), int(ControllerType::LightPhaser));
-            deviceTypeBox_->addItem(QStringLiteral("SMS Paddle"), int(ControllerType::Paddle));
-            deviceTypeBox_->addItem(QStringLiteral("Sports Pad"), int(ControllerType::SportsPad));
-        }
-    }
+    for(const auto& choice:ControllerChoices::devices(profile,selectedPlayer(),adapter,selectedJCartPlayer(selectedPlayer())))
+        deviceTypeBox_->addItem(choice.first,choice.second);
     deviceTypeBox_->setCurrentIndex(deviceTypeBox_->findData(
         mapping.connected ? int(mapping.controllerType) : -1));
     const int secondaryKey = int(ConsoleProfile::MegaDrive) * int(MaxControllerPlayers) + 2;
@@ -1057,14 +1028,9 @@ void ControlsPage::clearGameKeyConflicts(int key, int profileFilter,
             for (auto it = mapping.keyboardSecondary.cbegin(); it != mapping.keyboardSecondary.cend(); ++it) targets.insert(it.key());
             for (int target : targets) {
                 if (profile == profileFilter && player == exceptPlayer && target == exceptTarget) continue;
-                int first = mapping.keyboardBinding(target, 0), second = mapping.keyboardBinding(target, 1);
-                if (first != key && second != key) continue;
-                if (first == key) first = 0;
-                if (second == key) second = 0;
-                if (!first) { first = second; second = 0; }
-                if (!drafts_.contains(mappingKey)) drafts_.insert(mappingKey, mapping);
-                drafts_[mappingKey].setKeyboardBinding(target, 0, first);
-                drafts_[mappingKey].setKeyboardBinding(target, 1, second);
+                auto changed = drafts_.value(mappingKey, mapping);
+                if (!BindingEditor::removeKey(changed, target, key)) continue;
+                drafts_[mappingKey] = changed;
                 dirty_.insert(mappingKey);
                 if (profile == int(selectedProfile()) && player == selectedPlayer()) refreshKeyboardCell(target);
             }

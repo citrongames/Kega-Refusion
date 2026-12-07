@@ -1974,6 +1974,15 @@
     "Назначение": "Binding",
     "Нажмите кнопку, затем подтвердите назначение.": "Press a control, then confirm the binding.",
     "Геймпад недоступен. Повторите назначение.": "Controller unavailable. Try assigning again.",
-    "Звуки меню": "Menu sounds"
+    "Звуки меню": "Menu sounds",
+    "Второй Justifier": "Second Justifier",
+    "Средняя кнопка": "Middle button",
+    "Левая кнопка": "Left button",
+    "Правая кнопка": "Right button",
+    "Кнопка мыши": "Mouse button",
+    "Кнопка мыши 4": "Mouse button 4",
+    "Нажмите клавишу или сочетание, затем подтвердите назначение.": "Press a key or shortcut, then confirm the binding.",
+    "Кнопка мыши 5": "Mouse button 5",
+    "Недоступно во время записи ввода или сетевого управления устройствами.": "Unavailable during input recording/playback or network-controlled hardware."
   }
 }

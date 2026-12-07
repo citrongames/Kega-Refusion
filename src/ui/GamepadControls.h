@@ -2,6 +2,8 @@
 #include "input/InputManager.h"
 #include <QObject>
 #include <QPointer>
+#include <QTimer>
+#include <functional>
 class GamepadMenu;
 class QMenu;
 class QAction;
@@ -9,12 +11,35 @@ class QAction;
 class GamepadControls final : public QObject {
     Q_OBJECT
 public:
-    GamepadControls(InputManager& input,GamepadMenu& menu);
+    GamepadControls(InputManager& input,GamepadMenu& menu, std::function<bool()> hardwareLocked = {});
+    ~GamepadControls() override;
+protected:
+    bool eventFilter(QObject*, QEvent*) override;
 private:
+    std::function<bool()> hardwareLocked_;
+    bool locked() const;
+    bool chained() const;
+    bool jcartPlayer() const;
+    bool applyHardware(PlayerMapping mapping);
+    void populateAdapters();
+    void populateTypes();
+    void populateSources();
+    void populateMouseButtons();
+    bool captureKey(QKeyEvent* event);
+    void applyKey(int key);
+    void updateCaptureReady();
+    void adjust(QAction* action, int direction);
     InputManager& input_;
     GamepadMenu& menu_;
     QMenu *root_,*playerMenu_,*devices_,*buttons_,*commands_,*options_,*capture_;
     QAction *device_,*deadzone_,*background_,*mouseCapture_,*waiting_,*accept_,*retry_;
+    QMenu *adapters_,*types_,*sources_,*mouseButtons_;
+    QAction *adapter_,*type_,*sixButton_,*secondGun_,*aim_,*crosshair_,*sensitivity_,*source_;
+    enum class Source { Pad, Keyboard, Mouse };
+    Source sourceKind_=Source::Pad;
+    int pendingKey_=0;
+    QSet<int> heldKeys_;
+    QTimer captureTimer_;
     QVector<QAction*> players_;
     ConsoleProfile profile_=ConsoleProfile::MegaDrive;
     int player_=0,target_=0;

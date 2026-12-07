@@ -1419,6 +1419,87 @@ void testCouchControls(){
     require(restored.mapping(ConsoleProfile::MegaDrive,0).padBinding(targets.last(),0).index==8,"couch binding did not persist");
 }
 
+void testCouchHardwareAndKeyboard(){
+    QTemporaryDir dir;const auto path=QDir(dir.path()).filePath("input.ini");InputManager input(path);
+    GamepadMenu menu;menu.resize(1280,720);menu.show();menu.activateWindow();bool locked=false;
+    GamepadControls controls(input,menu,[&]{return locked;});
+    QObject::connect(&menu,&GamepadMenu::activated,[](QAction* a){a->trigger();});
+    auto* root=child<QMenu>(menu,"gamepadControls");auto* player=child<QMenu>(menu,"gamepadControlPlayer");
+    auto* adapters=child<QMenu>(menu,"gamepadControlAdapters");auto* types=child<QMenu>(menu,"gamepadControlTypes");
+    auto* sources=child<QMenu>(menu,"gamepadControlSources");auto* buttons=child<QMenu>(menu,"gamepadControlButtons");
+    auto* commands=child<QMenu>(menu,"gamepadControlCommands");auto* options=child<QMenu>(menu,"gamepadControlBinding");
+    auto* capture=child<QMenu>(menu,"gamepadControlCapture");auto* accept=child<QAction>(menu,"gamepadBindingAccept");
+    int selectedPlayer=0;
+    auto openPlayer=[&](int p){selectedPlayer=p;menu.resetSelection();menu.openPage(root);root->actions()[p]->trigger();};
+    auto choose=[&](QMenu* page,int value){openPlayer(selectedPlayer);menu.openPage(page);for(auto* a:page->actions())if(a->data().toInt()==value){require(a->isEnabled(),qPrintable(QStringLiteral("choice disabled: %1 value %2 profile %3 locked %4").arg(page->objectName()).arg(value).arg(int(input.profile())).arg(locked)));a->trigger();return;}require(false,"choice missing");};
+    auto has=[&](QMenu* page,int value){for(auto* a:page->actions())if(a->data().toInt()==value)return true;return false;};
+    auto target=[&](QMenu* page,int t){openPlayer(selectedPlayer);menu.openPage(page);for(auto* a:page->actions())if(a->property("bindingTarget").isValid()&&a->property("bindingTarget").toInt()==t){a->trigger();return;}require(false,"target missing");};
+    auto key=[&](int k,Qt::KeyboardModifiers modifiers=Qt::NoModifier,bool pressed=true){QKeyEvent e(pressed?QEvent::KeyPress:QEvent::KeyRelease,k,modifiers);menu.handleKey(&e);};
+    openPlayer(0);menu.openPage(types);require(has(types,int(ControllerType::Mouse))&&!has(types,int(ControllerType::Menacer)),"MD port1 choices invalid");
+    choose(types,int(ControllerType::Mouse));require(input.controllerType(0)==ControllerType::Mouse,"MD Mouse not applied");
+    openPlayer(1);choose(types,int(ControllerType::Justifier));
+    require(input.controllerType(1)==ControllerType::Justifier&&input.mapping(ConsoleProfile::MegaDrive,1).aimSource==AimSource::LeftStick,"second mouse conflict allowed");
+    child<QAction>(menu,"gamepadControlSecondGun")->trigger();require(input.isConnected(2)&&input.controllerType(2)==ControllerType::Justifier,"second Justifier not connected");
+    openPlayer(2);require(!types->menuAction()->isVisible(),"chained gun exposed invalid type chooser");
+    openPlayer(0);choose(adapters,int(ControllerAdapter::TeamPlayerBoth));require(input.adapter()==ControllerAdapter::TeamPlayerBoth,"adapter not applied");
+    openPlayer(7);choose(types,0);require(input.isConnected(7)&&input.controllerType(7)==ControllerType::Pad,"eighth pad missing");
+    menu.openPage(types);require(types->actions().size()==2,"adapter exposed guns/mice");
+    choose(adapters,int(ControllerAdapter::None));require(input.controllerType(0)==ControllerType::Mouse&&input.controllerType(1)==ControllerType::Justifier,"adapter erased ordinary ports");
+    input.setJCart(true);openPlayer(int(input.jcartPlayerBase()));menu.openPage(types);require(types->actions().size()==2,"JCart exposed non-pad");
+    menu.openPage(adapters);require(!has(adapters,int(ControllerAdapter::TeamPlayerBoth)),"JCart offered over-capacity topology");input.setJCart(false);
+    openPlayer(0);locked=true;menu.openPage(types);const auto lockedChoices=types->actions();require(std::all_of(lockedChoices.begin(),lockedChoices.end(),[](QAction* a){return !a->isEnabled();}),"locked type chooser enabled");
+    // Also guard already-open actions if a recording/network lock arrives later.
+    locked=false;menu.openPage(types);auto* stale=types->actions().first();locked=true;stale->trigger();require(input.isConnected(0),"stale action bypassed hardware lock");locked=false;
+    choose(types,0);choose(sources,1);target(buttons,0);
+    auto assignKey=[&](int k,Qt::KeyboardModifiers mods=Qt::NoModifier){options->actions().first()->trigger();require(menu.activePage()==capture&&!input.capturing(),"keyboard armed SDL capture");
+        key(k,mods);require(!accept->isEnabled(),"held key can confirm itself");key(k,mods,false);require(accept->isEnabled(),qPrintable(QStringLiteral("released key %1 mods %2 not ready: %3").arg(k).arg(int(mods)).arg(capture->actions().first()->text())));accept->trigger();};
+    options->actions()[1]->trigger();assignKey(Qt::Key_F7);assignKey(Qt::Key_F8);assignKey(Qt::Key_F9);
+    auto m=input.mapping(ConsoleProfile::MegaDrive,0);require(m.keyboardBinding(0,0)==Qt::Key_F8&&m.keyboardBinding(0,1)==Qt::Key_F9,"keyboard alternatives wrong");
+    require(input.commandKey(LoadCommand)!=Qt::Key_F8,"game binding retained command conflict");
+    target(buttons,1);options->actions()[1]->trigger();assignKey(Qt::Key_F8);m=input.mapping(ConsoleProfile::MegaDrive,0);
+    require(m.keyboardBinding(0,0)==Qt::Key_F9&&!m.keyboardBinding(0,1),"game key conflict not removed/compacted");
+    // Command chords, including Alt+Enter, must bypass menu/fullscreen shortcuts.
+    target(commands,FullscreenCommand);options->actions()[1]->trigger();options->actions().first()->trigger();
+    key(Qt::Key_Alt,Qt::AltModifier);key(Qt::Key_Return,Qt::AltModifier);key(Qt::Key_Return,Qt::AltModifier,false);
+    require(!accept->isEnabled(),"modifier still down allowed accept");key(Qt::Key_Alt,Qt::NoModifier,false);require(accept->isEnabled(),"chord not captured");accept->trigger();
+    require(input.commandKey(FullscreenCommand)==(int(Qt::ALT)|int(Qt::Key_Return)),"Alt+Enter chord lost");
+    // A global command removes gameplay conflicts in inactive console profiles too.
+    auto sms=input.mapping(ConsoleProfile::MasterSystem,0);sms.setKeyboardBinding(0,0,Qt::Key_F9);input.setMapping(ConsoleProfile::MasterSystem,0,sms);
+    target(commands,PauseCommand);options->actions()[1]->trigger();assignKey(Qt::Key_F9);
+    require(input.commandKey(PauseCommand)==Qt::Key_F9&&!input.mapping(ConsoleProfile::MasterSystem,0).keyboardBinding(0,0)&&!input.mapping(ConsoleProfile::MegaDrive,0).keyboardBinding(0,0),"global command conflicts survived");
+    target(buttons,0);options->actions()[1]->trigger();assignKey(Qt::Key_1,Qt::KeypadModifier);assignKey(Qt::Key_End);
+    m=input.mapping(ConsoleProfile::MegaDrive,0);require(m.keyboardBinding(0,0)!=(m.keyboardBinding(0,1))&&m.keyboardBinding(0,1)==Qt::Key_End,"numpad merged with navigation");
+    // Unsupported gameplay modifier combination stays in capture; Esc cancels.
+    options->actions().first()->trigger();key(Qt::Key_A,Qt::ControlModifier);key(Qt::Key_A,Qt::ControlModifier,false);require(!accept->isEnabled(),"game accepted a chord");key(Qt::Key_Escape);key(Qt::Key_Escape,Qt::NoModifier,false);require(menu.activePage()==options,"Esc failed to cancel capture");
+    menu.navigate(MenuNavigation::Back);menu.openPage(buttons);buttons->actions().first()->trigger();
+    for(int t:InputManager::gameTargets(ConsoleProfile::MegaDrive,true)){key(Qt::Key_F10);key(Qt::Key_F10,Qt::NoModifier,false);accept->trigger();const auto mm=input.mapping(ConsoleProfile::MegaDrive,0);require(mm.keyboardBinding(t,0)==Qt::Key_F10&&!mm.keyboardBinding(t,1),"keyboard assign-all appended");}
+    require(menu.activePage()==buttons,"keyboard assign-all incomplete");
+    // Active source doesn't change hardware, and mouse bindings use the same two alternatives.
+    openPlayer(0);choose(types,int(ControllerType::Mouse));choose(sources,2);target(buttons,0);
+    auto* mouse=child<QMenu>(menu,"gamepadControlMouseButtons");options->actions()[1]->trigger();
+    for(int b:{0,1,2}){options->actions().first()->trigger();mouse->actions()[b]->trigger();}
+    m=input.mapping(ConsoleProfile::MegaDrive,0);require(m.mouseBinding(ControllerType::Mouse,0,0)==Qt::RightButton&&m.mouseBinding(ControllerType::Mouse,0,1)==Qt::MiddleButton,qPrintable(QStringLiteral("mouse alternatives wrong: type=%1 values=%2,%3 source=%4 page=%5").arg(int(input.controllerType(0))).arg(m.mouseBinding(ControllerType::Mouse,0,0)).arg(m.mouseBinding(ControllerType::Mouse,0,1)).arg(sources->menuAction()->text()).arg(menu.activePage()->objectName())));
+    for(auto profile:{ConsoleProfile::MasterSystem,ConsoleProfile::GameGear,ConsoleProfile::SG1000,ConsoleProfile::Pico}){
+        input.setProfile(profile);openPlayer(0);menu.openPage(types);
+        require(types->actions().size()==(profile==ConsoleProfile::MasterSystem?5:2),"system device choices wrong");
+        if(profile==ConsoleProfile::MasterSystem){
+            for(int t:{int(ControllerType::LightPhaser),int(ControllerType::Paddle),int(ControllerType::SportsPad)}){choose(types,t);require(int(input.controllerType(0))==t,"SMS device not applied");}
+            choose(adapters,int(ControllerAdapter::MasterTapBoth));openPlayer(7);choose(types,0);require(input.isConnected(7),"SMS eighth player missing");
+        }
+    }
+    input.setProfile(ConsoleProfile::MegaDrive);openPlayer(0);choose(sources,1);openPlayer(0);
+    if(const auto out=qEnvironmentVariable("KEGA_CONTROLS_SETTINGS_SCREENSHOT");!out.isEmpty()){
+        QElapsedTimer timer;timer.start();while(timer.elapsed()<200){QApplication::processEvents();QThread::msleep(1);}require(menu.grab().save(out),"controls settings screenshot failed");
+    }
+    menu.openPage(sources);menu.navigate(MenuNavigation::Back);const auto objects=menu.findChildren<QObject*>().size();
+    QElapsedTimer refreshClock;refreshClock.start();
+    for(int i=0;i<200;++i){menu.openPage(sources);menu.navigate(MenuNavigation::Back);}
+    std::printf("Controls source page: %.3f ms/open-close (200 cycles), %lld objects\n",refreshClock.nsecsElapsed()/200000000.0,static_cast<long long>(objects));
+    require(menu.findChildren<QObject*>().size()==objects,"control pages accumulated objects");
+    menu.hide();InputManager restored(path);require(restored.commandKey(FullscreenCommand)==(int(Qt::ALT)|int(Qt::Key_Return)),"keyboard command not persisted");
+    require(restored.adapter(ConsoleProfile::MasterSystem)==ControllerAdapter::MasterTapBoth,"adapter not persisted");
+}
+
 void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     QSettings settings(QDir(dataPath).filePath("settings.ini"), QSettings::IniFormat);
     settings.setValue("achievements/enabled", false);settings.setValue("view/blarggFilter",0);
@@ -1505,6 +1586,28 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     require(!menu->isVisible()&&!paused,"Escape from System root did not immediately resume game");
     press(*view,Qt::Key_Escape);settle();require(menu->isVisible(),"menu did not reopen after System Back");
     settings.sync();require(settings.value("ui/startInGamepadMode").toBool(),"selected couch mode was not remembered");
+    // Exercise shortcut interception through the real MainWindow event filter,
+    // not only by calling the menu directly. Alt+Enter must be captured here.
+    auto* controlsRoot=child<QMenu>(window,"gamepadControls");
+    auto* controlTypes=child<QMenu>(window,"gamepadControlTypes");
+    auto* controlAdapters=child<QMenu>(window,"gamepadControlAdapters");
+    menu->openPage(controlsRoot);controlsRoot->actions().first()->trigger();
+    menu->openPage(controlAdapters);controlAdapters->actions()[1]->trigger();settle();
+    require(input->adapter()==ControllerAdapter::TeamPlayerPort1,"real-session adapter change missing");
+    controlAdapters->actions().first()->trigger();settle();require(input->adapter()==ControllerAdapter::None,"real-session adapter restore missing");
+    menu->resetSelection();menu->openPage(controlsRoot);controlsRoot->actions().first()->trigger();
+    auto* controlSources=child<QMenu>(window,"gamepadControlSources");menu->openPage(controlSources);controlSources->actions()[1]->trigger();
+    auto* controlCommands=child<QMenu>(window,"gamepadControlCommands");menu->openPage(controlCommands);
+    for(auto* a:controlCommands->actions())if(a->property("bindingTarget")==PauseCommand){a->trigger();break;}
+    child<QMenu>(window,"gamepadControlBinding")->actions().first()->trigger();
+    const bool fullBefore=window.isFullScreen();
+    QKeyEvent altDown(QEvent::KeyPress,Qt::Key_Alt,Qt::AltModifier);QApplication::sendEvent(menu,&altDown);
+    QKeyEvent enterDown(QEvent::KeyPress,Qt::Key_Return,Qt::AltModifier);QApplication::sendEvent(menu,&enterDown);
+    QKeyEvent enterUp(QEvent::KeyRelease,Qt::Key_Return,Qt::AltModifier);QApplication::sendEvent(menu,&enterUp);
+    QKeyEvent altUp(QEvent::KeyRelease,Qt::Key_Alt,Qt::NoModifier);QApplication::sendEvent(menu,&altUp);
+    require(menu->activePage()==child<QMenu>(window,"gamepadControlCapture")&&window.isFullScreen()==fullBefore,"capture ran fullscreen shortcut");
+    require(child<QAction>(window,"gamepadBindingAccept")->isEnabled(),"MainWindow chord interception failed");
+    menu->navigate(MenuNavigation::Back);menu->resetSelection();
     // Disabled shared actions cannot execute; navigation sees later availability changes.
     auto* selected=menu->selectedAction();selected->setEnabled(false);int invoked=0;
     QObject::connect(selected,&QAction::triggered,&window,[&]{++invoked;});
@@ -1613,6 +1716,9 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     int movieStatus=0;
     const auto movieConnection=QObject::connect(&session,&EmulationSession::movieStatusChanged,&window,[&](int mode,const QString&,quint64,quint64,double){movieStatus=mode;});
     session.startMovieRecording(moviePath);until([&]{return movieStatus==1;},"movie recording did not start");settle(350);
+    toggle->trigger();settle();menu->openPage(controlsRoot);controlsRoot->actions().first()->trigger();menu->openPage(controlTypes);
+    for(auto* a:controlTypes->actions())require(!a->isEnabled(),"recording allowed hardware mutation through couch menu");
+    toggle->trigger();settle();
     session.stopMovie();until([&]{return movieStatus==0&&!session.movieFileOperationPending()&&QFileInfo::exists(moviePath);},"movie recording did not finish saving");
     toggle->trigger();settle();child<QAction>(window,"moviePlay")->trigger();until([&]{return !picker->catalog()->browsing();},"typed browser timed out");
     require(picker->isVisible(),"movie action opened native picker");selectPickerPath(moviePath);
@@ -1651,6 +1757,7 @@ int main(int argc, char** argv) {
             testMenuBackdrop();
             testMenuPages();
             testMenuCascade();testMenuSliding();testMenuBottomEntry();testCouchControls();
+    testCouchHardwareAndKeyboard();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
         }
