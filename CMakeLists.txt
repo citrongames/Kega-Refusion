@@ -79,6 +79,7 @@ target_include_directories(core_host PUBLIC src third_party/libretro PRIVATE thi
 target_compile_definitions(core_host PRIVATE KEGA_VERSION="${PROJECT_VERSION}")
 target_link_libraries(core_host PUBLIC Qt6::Core Qt6::Gui rom_archive localization rcheevos PRIVATE kega_lua megald_media kega_archive kega_ggpo kega_libco Qt6::Network kega_video_deps)
 add_library(video_renderer STATIC
+    src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h
     src/ui/GameView.cpp src/ui/GameView.h src/ui/ShaderPreset.cpp src/ui/ShaderPipeline.cpp src/ui/ShaderPipeline.h
     src/ui/BlarggPass.cpp src/ui/BlarggKernel.cpp
     src/ui/WaylandMouseCapture.cpp src/ui/WaylandMouseCapture.h)
@@ -259,6 +260,11 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME debug_menu_tests COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}")
     set_tests_properties(debug_menu_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    if(EXISTS "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
+        add_test(NAME gamepad_ui_tests COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
+            "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --gamepad-ui)
+        set_tests_properties(gamepad_ui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    endif()
     add_executable(netplay_quality_ui_tests tests/netplay_quality_ui_tests.cpp
         src/ui/NetplayLobby.cpp src/ui/NetplayLobby.h)
     target_include_directories(netplay_quality_ui_tests PRIVATE src)

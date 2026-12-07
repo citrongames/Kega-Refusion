@@ -1882,6 +1882,18 @@
     "Запись поверх — пауза": "Recording over input — paused",
     "Пересчёт": "Recalculating",
     "Воспроизведение": "Playback",
-    "Просмотр — пауза": "Playback — paused"
+    "Просмотр — пауза": "Playback — paused",
+    "Интерфейс для геймпада": "Gamepad interface",
+    "Запускать в интерфейсе для геймпада": "Start in gamepad interface",
+    "Вернуться в игру": "Resume game",
+    "Настольный режим": "Desktop mode",
+    "Открыть игру… (настольное окно)": "Open game… (desktop window)",
+    "Настройки… (настольное окно)": "Settings… (desktop window)",
+    "%1 — выбрать    %2 — назад": "%1 — select    %2 — back",
+    "Влево / вправо — изменить или сменить раздел": "Left / right — adjust or switch section",
+    "Крест": "Cross",
+    "Круг": "Circle",
+    "Слот сохранения: %1": "Save slot: %1",
+    "Игра": "Game"
   }
 }

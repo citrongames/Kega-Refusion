@@ -21,6 +21,7 @@
 #include <QStringList>
 #include <QVector>
 
+class GamepadMenu;
 class QAction;
 class QActionGroup;
 class QCloseEvent;
@@ -164,6 +165,10 @@ private:
     void setPausedUi(bool paused);
     void setSlot(int slot);
     void toggleFullscreenMenu();
+    void createGamepadMenu();
+    void setGamepadMode(bool enabled);
+    void showGamepadMenu(bool visible);
+    void refreshGamepadMenu();
     void pauseForMenu();
     void handleInputCommand(int command, bool pressed, bool keyboard);
     QAction* commandAction(int command) const;
@@ -178,6 +183,12 @@ private:
     std::array<ControlsPage::ViewState, 5> controlsViewStates_{};
     QString dataPath_;
     GameView* view_ = nullptr;
+    GamepadMenu* gamepadMenu_ = nullptr;
+    bool gamepadMode_ = false, gamepadMenuVisible_ = false;
+    QAction* gamepadModeAction_ = nullptr;
+    QAction* gamepadResumeAction_ = nullptr;
+    QAction* gamepadSlotAction_ = nullptr;
+    QAction* gamepadVolumeAction_ = nullptr;
     AudioOutput* audio_ = nullptr;
     AchievementNetwork* achievementNetwork_ = nullptr;
     UpdateService* updateService_ = nullptr;

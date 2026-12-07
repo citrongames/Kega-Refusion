@@ -1,6 +1,8 @@
 #include "PicoWindows.h"
 #include "i18n/Localization.h"
 #include "MainWindow.h"
+#include "GamepadMenu.h"
+#include <QGridLayout>
 #include "CpuDebuggerDialog.h"
 #include "TasEditorDialog.h"
 #include "TraceDialog.h"
@@ -234,7 +236,15 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         QStringLiteral("time")).toString() != QLatin1String("frames"));
     view_->setAcceptDrops(true);
     view_->installEventFilter(this);
-    setCentralWidget(view_);
+    auto* surface = new QWidget(this);
+    auto* surfaceLayout = new QGridLayout(surface);
+    surfaceLayout->setContentsMargins(0,0,0,0);
+    surfaceLayout->setSpacing(0);
+    surfaceLayout->addWidget(view_,0,0);
+    gamepadMenu_ = new GamepadMenu(surface);
+    surfaceLayout->addWidget(gamepadMenu_,0,0);
+    gamepadMenu_->hide();
+    setCentralWidget(surface);
     connect(view_, &GameView::openGameRequested, this, [this] {
         if (!loading_ && !session_.hasGame()) openGameDialog();
     });
@@ -399,6 +409,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     });
     debugAudioGains_.fill(100);
     buildMenus();
+    createGamepadMenu();
     inspectionTimer_ = new QTimer(this);
     inspectionTimer_->setInterval(100);
     connect(inspectionTimer_, &QTimer::timeout, this, &MainWindow::refreshInspection);
@@ -819,6 +830,8 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         while (recentPaths_.size() > 10) recentPaths_.removeLast();
         settings_.setValue(QStringLiteral("recent/files"), recentPaths_);
         updateRecentMenu();
+        if (gamepadMode_) showGamepadMenu(false);
+        refreshGamepadMenu();
         view_->setFocus();
         updateInputEnabled();
         updateMovieActions();
@@ -844,7 +857,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         setWindowTitle(QStringLiteral("Kega Refusion"));
         for (auto* action : {pauseAction_,resetAction_,hardResetAction_,fastForwardAction_,
                              rewindAction_,saveAction_,loadAction_,saveFileAction_,loadFileAction_}) action->setEnabled(false);
-        view_->setFocus();
+        if (gamepadMode_) showGamepadMenu(true);
+        else view_->setFocus();
+        refreshGamepadMenu();
+        if (gamepadMode_) gamepadMenu_->resetSelection();
         updateInputEnabled();
     });
     connect(&session_, &EmulationSession::pausedChanged, this, [this](bool paused) {
@@ -881,6 +897,8 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     inputTimer_->setInterval(8);
     connect(inputTimer_, &QTimer::timeout, this, &MainWindow::updateInputEnabled);
     inputTimer_->start();
+    if (settings_.value(QStringLiteral("ui/startInGamepadMode"), false).toBool())
+        QTimer::singleShot(0, this, [this] { setGamepadMode(true); });
     qApp->installEventFilter(this);
 #ifdef Q_OS_WIN
     qApp->installNativeEventFilter(this);
@@ -921,6 +939,89 @@ MainWindow::~MainWindow() {
     // Join the PCM producer before stopping the audio worker.
     audio_->shutdown();
     netplay_->finishTemporarySessions();
+}
+
+void MainWindow::createGamepadMenu() {
+    auto add = [this](const QString& text, int section, auto callback) {
+        auto* action = new QAction(Localization::text(text), this);
+        connect(action, &QAction::triggered, this, callback);
+        gamepadMenu_->addEntry(action, section);
+        return action;
+    };
+    gamepadResumeAction_ = add(QStringLiteral("Вернуться в игру"), 0, [this] { showGamepadMenu(false); });
+    gamepadMenu_->addEntry(saveAction_);
+    gamepadMenu_->addEntry(loadAction_);
+    gamepadSlotAction_ = new QAction(this);
+    gamepadMenu_->addEntry(gamepadSlotAction_, 0, true);
+    connect(gamepadSlotAction_, &QAction::triggered, this, [this] { setSlot(stateSlot_+1); refreshGamepadMenu(); });
+    gamepadMenu_->addEntry(pauseAction_);
+    gamepadMenu_->addEntry(resetAction_);
+    gamepadMenu_->addEntry(hardResetAction_);
+    gamepadMenu_->addEntry(closeGameAction_);
+    gamepadMenu_->addEntry(fullscreenAction_, 1);
+    gamepadVolumeAction_ = new QAction(this);
+    gamepadMenu_->addEntry(gamepadVolumeAction_, 1, true);
+    gamepadMenu_->addEntry(muteAction_, 1);
+    add(QStringLiteral("Открыть игру… (настольное окно)"), 1, [this] { openGameAction_->trigger(); });
+    add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
+    add(QStringLiteral("Настольный режим"), 1, [this] { setGamepadMode(false); });
+    add(QStringLiteral("Выход"), 1, [this] { close(); });
+    connect(gamepadMenu_, &GamepadMenu::activated, this, [this](QAction* action) {
+        if (!action || !action->isEnabled() || loading_ || moviePending_ || videoExporting_) return;
+        if (action == saveAction_ || action == loadAction_ || action == resetAction_ || action == hardResetAction_)
+            showGamepadMenu(false);
+        action->trigger();
+        refreshGamepadMenu();
+    });
+    connect(gamepadMenu_, &GamepadMenu::adjusted, this, [this](QAction* action, int direction) {
+        if (loading_ || moviePending_ || videoExporting_) return;
+        if (action == gamepadSlotAction_) setSlot(stateSlot_+10+direction);
+        if (action == gamepadVolumeAction_) setVolume(volume_+5*direction);
+        refreshGamepadMenu();
+    });
+    connect(gamepadMenu_, &GamepadMenu::backRequested, this, [this] {
+        if (session_.hasGame()) showGamepadMenu(false);
+        else setGamepadMode(false);
+    });
+    connect(this, &MainWindow::volumeChanged, this, [this] { if (gamepadMenuVisible_) refreshGamepadMenu(); });
+    connect(input_, &InputManager::menuNavigated, gamepadMenu_, &GamepadMenu::navigate);
+    connect(input_, &InputManager::menuDeviceChanged, gamepadMenu_, &GamepadMenu::setDeviceHints);
+    refreshGamepadMenu();
+}
+void MainWindow::refreshGamepadMenu() {
+    if (!gamepadResumeAction_) return;
+    gamepadMenu_->setGameTitle(currentGameName_);
+    gamepadResumeAction_->setEnabled(session_.hasGame() && !loading_);
+    gamepadSlotAction_->setEnabled(session_.hasGame() && !loading_);
+    gamepadSlotAction_->setText(Localization::text(QStringLiteral("Слот сохранения: %1")).arg(stateSlot_));
+    gamepadVolumeAction_->setText(Localization::text(QStringLiteral("Громкость: %1%")).arg(volume_));
+}
+void MainWindow::setGamepadMode(bool enabled) {
+    if (gamepadMode_ == enabled) return;
+    gamepadMode_ = enabled;
+    const QSignalBlocker blocker(gamepadModeAction_);
+    gamepadModeAction_->setChecked(enabled);
+    menuBar()->setVisible(!enabled && !isFullScreen());
+    showGamepadMenu(enabled);
+}
+void MainWindow::showGamepadMenu(bool visible) {
+    visible = visible && gamepadMode_;
+    if (gamepadMenuVisible_ == visible) return;
+    gamepadMenuVisible_ = visible;
+    input_->setMenuNavigation(visible, isActiveWindow());
+    releaseInput(true);
+    if (visible) {
+        view_->releaseMouseCapture();
+        refreshGamepadMenu();
+        gamepadMenu_->setEnabled(!loading_ && !moviePending_ && !videoExporting_);
+        gamepadMenu_->resetSelection();
+        gamepadMenu_->setDeviceHints({}, {}, {});
+        gamepadMenu_->show(); gamepadMenu_->raise(); gamepadMenu_->setFocus();
+    } else { gamepadMenu_->hide(); view_->setFocus(); }
+    // Only the existing background-pause reason belongs to this menu.
+    // Manual/debugger pauses remain intact, and online sessions continue.
+    session_.setBackgroundPaused(!videoExporting_ && !netplay_->active() &&
+        (visible || menuPauseActive_ || QApplication::activeModalWidget() || QApplication::activePopupWidget()));
 }
 
 void MainWindow::buildMenus() {
@@ -1259,6 +1360,11 @@ void MainWindow::buildMenus() {
     });
 
     QMenu* viewMenu = menuBar()->addMenu(Localization::text(QStringLiteral("&Вид")));
+    gamepadModeAction_ = viewMenu->addAction(Localization::text(QStringLiteral("Интерфейс для геймпада")));
+    gamepadModeAction_->setObjectName(QStringLiteral("gamepadModeAction"));
+    gamepadModeAction_->setCheckable(true);
+    connect(gamepadModeAction_, &QAction::toggled, this, &MainWindow::setGamepadMode);
+    viewMenu->addSeparator();
     QMenu* aspectMenu = viewMenu->addMenu(Localization::text(QStringLiteral("Соотношение сторон")));
     QActionGroup* aspectGroup = new QActionGroup(this);
     aspectGroup->setExclusive(true);
@@ -2460,6 +2566,10 @@ void MainWindow::editSettings(int initialPage) {
         "Изменение языка применяется после перезапуска. Если перевода нет, используется английский.")), &dialog);
     languageHelp->setWordWrap(true);
     general->addRow(languageHelp);
+    auto* startupGamepad = new QCheckBox(Localization::text(QStringLiteral("Запускать в интерфейсе для геймпада")), &dialog);
+    startupGamepad->setObjectName(QStringLiteral("startupGamepadMode"));
+    startupGamepad->setChecked(settings_.value(QStringLiteral("ui/startInGamepadMode"), false).toBool());
+    general->addRow(startupGamepad);
     const bool checkUpdatesOnStartup = settings_.value(QStringLiteral("updates/checkOnStartup"), true).toBool();
     auto* startupUpdates = new QCheckBox(Localization::text(QStringLiteral("Проверять обновления при запуске")), &dialog);
     startupUpdates->setObjectName(QStringLiteral("checkUpdatesOnStartup"));
@@ -3319,6 +3429,7 @@ void MainWindow::editSettings(int initialPage) {
         controlsViewStates_[size_t(state.profile)] = state;
     }
     if (result == QDialog::Accepted) {
+        settings_.setValue(QStringLiteral("ui/startInGamepadMode"), startupGamepad->isChecked());
         if (startupUpdates->isChecked() != checkUpdatesOnStartup) {
             settings_.setValue(QStringLiteral("updates/checkOnStartup"), startupUpdates->isChecked());
             if (updateDialog_) updateDialog_->setCheckOnStartup(startupUpdates->isChecked());
@@ -3955,6 +4066,11 @@ void MainWindow::releaseInput(bool preserveMenuModes) {
 }
 
 void MainWindow::updateInputEnabled() {
+    if (gamepadMenuVisible_) {
+        // A disabled desktop menu (e.g. during video export) also gates the
+        // alternative presentation, even when individual QActions stay enabled.
+        gamepadMenu_->setEnabled(!loading_ && !moviePending_ && !videoExporting_);
+    }
     if (closeGameAction_) closeGameAction_->setEnabled(session_.hasGame() && !loading_ && !videoExporting_);
     if (cheatsAction_) cheatsAction_->setEnabled(session_.hasGame() && cheatsSupported_ && !loading_ &&
                                                   movieMode_ == 0 && !videoExporting_ && !achievementsHardcore_);
@@ -3977,19 +4093,20 @@ void MainWindow::updateInputEnabled() {
         }
     }
     session_.setBackgroundPaused(!videoExporting_ && !netplay_->active() &&
-        (modalActive || popupActive || (pauseOnFocusLoss_ &&
+        (gamepadMenuVisible_ || modalActive || popupActive || (pauseOnFocusLoss_ &&
         ((!isActiveWindow() && !debugWindowActive) ||
          QApplication::applicationState() != Qt::ApplicationActive))));
     const bool gameViewFocused = isActiveWindow() && view_->hasFocus();
     const bool picoFocused = picoWindows_ && picoWindows_->active() &&
         picoWindows_->ownsWindow(QApplication::activeWindow());
     const bool enabled = (gameViewFocused || picoFocused) && session_.hasGame() &&
-                         !loading_ && !moviePending_ && !videoExporting_ && !modalActive && !popupActive;
+                         !loading_ && !moviePending_ && !videoExporting_ && !modalActive && !popupActive && !gamepadMenuVisible_;
     view_->setLightgunInputEnabled(enabled && gameViewFocused);
     input_->setEnabled(enabled);
     input_->setBackgroundGamepadActive(input_->backgroundGamepadEnabled() &&
         session_.hasGame() && !loading_ && !moviePending_ && !videoExporting_ &&
-        !modalActive && !popupActive && !enabled);
+        !modalActive && !popupActive && !gamepadMenuVisible_ && !enabled);
+    input_->setMenuNavigation(gamepadMenuVisible_, isActiveWindow() && !modalActive && !popupActive);
     input_->poll();
 }
 
@@ -4067,7 +4184,8 @@ void MainWindow::setFullscreenMode(bool enabled) {
         const QSignalBlocker blocker(fullscreenAction_);
         fullscreenAction_->setChecked(isFullScreen());
     }
-    view_->setFocus();
+    if (gamepadMenuVisible_) gamepadMenu_->setFocus();
+    else view_->setFocus();
 }
 
 bool MainWindow::isMainMenuVisible() const {
@@ -4246,6 +4364,7 @@ void MainWindow::handleInputCommand(int command, bool pressed, bool keyboard) {
     case NextSlotCommand: setSlot(stateSlot_ + 1); break;
     case PreviousSlotCommand: setSlot(stateSlot_ + 9); break;
     case MenuCommand:
+        if (gamepadMode_) { showGamepadMenu(!gamepadMenuVisible_); break; }
         if (isFullScreen()) toggleFullscreenMenu();
         else {
             menuBar()->setFocus();
@@ -4300,7 +4419,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
          picoWindows_->ownsWindow(qobject_cast<QWidget*>(watched))) ||
         (watched == view_ && event->type() == QEvent::FocusOut)) {
         const bool menuFocus = event->type() == QEvent::FocusOut &&
-            (menuPauseActive_ || QApplication::activePopupWidget() ||
+            (gamepadMenuVisible_ || menuPauseActive_ || QApplication::activePopupWidget() ||
              static_cast<QFocusEvent*>(event)->reason() == Qt::PopupFocusReason ||
              static_cast<QFocusEvent*>(event)->reason() == Qt::MenuBarFocusReason);
         releaseInput(menuFocus);
@@ -4320,6 +4439,16 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         return QMainWindow::eventFilter(watched, event);
     const bool gameplayFocused = (isActiveWindow() && view_->hasFocus()) || picoFocused;
     auto* keyEvent = static_cast<QKeyEvent*>(event);
+    if (gamepadMenuVisible_ && isActiveWindow()) {
+        if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
+        if (event->type() == QEvent::KeyPress && !keyEvent->isAutoRepeat()) {
+            const int command = keyboardCommand(InputManager::keyboardChord(*keyEvent), InputManager::keyboardKey(*keyEvent), keyEvent->modifiers());
+            if (command == MenuCommand || command == FullscreenCommand) {
+                handleInputCommand(command, true, true); return true;
+            }
+        }
+        return gamepadMenu_->handleKey(keyEvent);
+    }
     const bool pressed = event->type() == QEvent::KeyPress;
     const bool shortcutOverride = event->type() == QEvent::ShortcutOverride;
     const Qt::KeyboardModifiers modifiers = keyEvent->modifiers() & ~Qt::KeypadModifier;
@@ -4378,6 +4507,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (key == Qt::Key_Escape && modifiers == Qt::NoModifier && view_->mouseCaptured()) {
         if (shortcutOverride) event->accept();
         else if (pressed && !keyEvent->isAutoRepeat()) view_->releaseMouseCapture();
+        return true;
+    }
+    if (key == Qt::Key_Escape && modifiers == Qt::NoModifier && gamepadMode_) {
+        if (shortcutOverride) event->accept();
+        else if (pressed && !keyEvent->isAutoRepeat()) showGamepadMenu(true);
         return true;
     }
     if (key == Qt::Key_Escape && modifiers == Qt::NoModifier && isFullScreen()) {
@@ -4442,7 +4576,7 @@ void MainWindow::dropEvent(QDropEvent* event) {
 
 void MainWindow::changeEvent(QEvent* event) {
     if (event->type() == QEvent::ActivationChange && !isActiveWindow())
-        releaseInput(menuPauseActive_ || QApplication::activePopupWidget());
+        releaseInput(gamepadMenuVisible_ || menuPauseActive_ || QApplication::activePopupWidget());
     if (event->type() == QEvent::WindowStateChange) {
         const auto* change = static_cast<QWindowStateChangeEvent*>(event);
 #ifdef Q_OS_WIN
@@ -4459,7 +4593,7 @@ void MainWindow::changeEvent(QEvent* event) {
         }
         if (isFullScreen() && !(change->oldState() & Qt::WindowFullScreen)) {
             menuBar()->hide();
-        } else if (!isFullScreen() && !isMinimized()) {
+        } else if (!isFullScreen() && !isMinimized() && !gamepadMode_) {
             menuBar()->show();
         }
     }

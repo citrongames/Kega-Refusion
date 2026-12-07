@@ -1,5 +1,6 @@
 #pragma once
 #include "ControllerType.h"
+#include "MenuNavigation.h"
 #include "ControllerTopology.h"
 #include <QByteArray>
 #include <QObject>
@@ -111,8 +112,13 @@ public:
     void beginCapture(const QString& deviceKey, int player); // arm each input independently; ignore a previously held input
     void cancelCapture();
     bool capturing() const;
+    void setMenuNavigation(bool active, bool focused = true);
+    bool menuNavigationActive() const;
+    int menuNavigationOwner() const;
     void poll(); // timer calls it; explicit for deterministic virtual joystick tests
 signals:
+    void menuNavigated(MenuNavigation navigation);
+    void menuDeviceChanged(const QString& name, const QString& confirm, const QString& back);
     void devicesChanged();
     void adapterChanged(int adapter);
     void jcartChanged(bool enabled);

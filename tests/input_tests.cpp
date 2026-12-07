@@ -1488,6 +1488,55 @@ void testBackgroundGamepad() {
 }
 }
 
+void testMenuNavigation() {
+    QTemporaryDir dir;
+    InputManager input(dir.filePath(QStringLiteral("input.ini")));
+    VirtualPad a(SDL_JOYSTICK_TYPE_UNKNOWN), b(SDL_JOYSTICK_TYPE_UNKNOWN);
+    input.poll();
+    auto mapping=input.mapping(ConsoleProfile::MegaDrive,0);
+    mapping.deviceKey=keyForId(input.devices(),a.id);
+    mapping.pad[0]={PadBinding::Button,0,0};
+    mapping.pad[MenuCommand]={PadBinding::Button,3,0};
+    input.setMapping(ConsoleProfile::MegaDrive,0,mapping);
+    unsigned mask=0; QVector<MenuNavigation> events; int commands=0;
+    QObject::connect(&input,&InputManager::maskChanged,[&](unsigned player,unsigned value){if(!player)mask=value;});
+    QObject::connect(&input,&InputManager::menuNavigated,[&](MenuNavigation event){events.push_back(event);});
+    QObject::connect(&input,&InputManager::commandChanged,[&](int,bool pressed){if(pressed)++commands;});
+    input.poll(); a.button(0,true); input.poll(); require(mask&1,"gameplay fixture button absent");
+    input.setMenuNavigation(true); input.poll();
+    require(mask==0 && events.empty(),"opening menu leaked held input or failed to release game");
+    a.button(0,false); input.poll(); a.button(0,true); input.poll();
+    require(events.size()==1 && events.back()==MenuNavigation::Confirm && input.menuNavigationOwner()==a.id,"fresh confirm did not claim navigation");
+    b.button(1,true); input.poll(); require(events.size()==1,"second controller stole navigation");
+    input.setMenuNavigation(false); input.poll(); require(mask==0,"closing menu leaked confirm into gameplay");
+    a.button(0,false); input.poll(); a.button(0,true); input.poll(); require(mask&1,"gameplay did not resume after release");
+    a.button(0,false);b.button(1,false);input.poll();
+    input.setMenuNavigation(true);input.poll();a.axis(0,24000);input.poll();
+    require(events.back()==MenuNavigation::Right,"stick navigation missing");
+    input.setMenuNavigation(false);input.poll();a.button(0,true);input.poll();require(mask==0,"held stick allowed gameplay before neutral");
+    a.button(0,false);a.axis(0,0);input.poll();a.button(0,true);input.poll();require(mask&1,"neutral stick did not release input gate");
+    a.button(0,false);input.poll();input.setMenuNavigation(true);input.poll();
+    a.button(1,true);input.poll();const int before=events.size();
+    input.setMenuNavigation(true,false);a.button(0,true);input.poll();require(events.size()==before,"unfocused menu consumed input");
+    input.setMenuNavigation(true,true);input.poll();require(events.size()==before,"focus return activated held button");
+    a.button(0,false);a.button(1,false);input.poll();a.button(0,true);input.poll();
+    b.button(0,true);input.poll();a.close();input.poll();require(input.menuNavigationOwner()==-1,"disconnected owner retained");
+    input.poll();require(input.menuNavigationOwner()==-1,"held button on other controller stole disconnected owner");
+    b.button(0,false);input.poll();b.button(0,true);input.poll();require(input.menuNavigationOwner()==b.id,"fresh controller takeover failed");
+    input.setMenuNavigation(false);b.button(0,false);input.poll();
+    require(commands==0,"navigation triggered unrelated emulator commands");
+    mapping.deviceKey=keyForId(input.devices(),b.id);
+    mapping.pad[RewindCommand]={PadBinding::Button,4,0};
+    input.setMapping(ConsoleProfile::MegaDrive,0,mapping);input.poll();
+    QObject::connect(&input,&InputManager::commandChanged,[&](int command,bool pressed){
+        if(command==MenuCommand && pressed)input.setMenuNavigation(true);
+    });
+    b.button(3,true);b.button(4,true);input.poll();
+    require(commands==1 && input.menuNavigationActive(),"menu callback leaked another command from the same poll");
+    b.button(3,false);b.button(4,false);input.poll();
+
+}
+
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     try {
@@ -1536,6 +1585,8 @@ int main(int argc, char** argv) {
             std::puts("alternative keyboard, pad, command, mouse and persistence tests passed");
             return 0;
         }
+        testMenuNavigation();
+        if(argc==2 && QString::fromLocal8Bit(argv[1])==QLatin1String("--menu")){std::puts("gamepad navigation passed");return 0;}
         testConnectedPorts();
         if (argc==2 && QString::fromLocal8Bit(argv[1])==QLatin1String("--connections")) {
             std::puts("input port defaults, migration, persistence and keyboard separation passed");return 0;

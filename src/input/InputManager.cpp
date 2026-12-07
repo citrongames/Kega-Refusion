@@ -256,6 +256,9 @@ struct InputManager::Impl {
         int instanceId = -1;
         QString key, name, guid;
         QVector<int> captureNeutralAxes;
+        unsigned menuPrevious = 0, menuBlocked = ~0u;
+        bool menuReleaseGate = false;
+
         ~Device() { if (controller) SDL_GameControllerClose(controller); else if (joystick) SDL_JoystickClose(joystick); }
     };
     InputManager* owner;
@@ -313,6 +316,11 @@ struct InputManager::Impl {
     bool sdlReady = false;
     bool initialScan = true;
     bool enabled = true;
+    bool menuActive = false, menuFocused = false, menuReleasePending = false;
+    int menuOwner = -1, menuRepeat = -1;
+    QElapsedTimer menuClock;
+    qint64 menuRepeatAt = 0;
+
     bool networkInputSourceEnabled = false;
     bool inputSourceConnected(int player) const {
         return connected(player) || (networkInputSourceEnabled && player == 0);
@@ -674,14 +682,14 @@ struct InputManager::Impl {
     void pollAim(const std::array<Device*, playerCount>& assigned) {
         // Only poll() advances analog input. Key events and settings changes
         // cannot multiply motion. Use the same device assignment as pad input.
-        const bool allowed = (enabled || backgroundGamepadActive) && !capture;
+        const bool allowed = (enabled || backgroundGamepadActive) && !capture && !menuActive;
         bool timedMotionNeeded = false;
         for (int player = 0; player < playerCount; ++player) {
             const auto type = inputSourceType(player);
             const auto& mapping = effective(player);
             const auto* device = assigned[player];
             const bool stick = allowed && inputSourceConnected(player) &&
-                mapping.aimSource == AimSource::LeftStick && device;
+                mapping.aimSource == AimSource::LeftStick && device && !device->menuReleaseGate;
             if (stick && type == ControllerType::Paddle) {
                 int raw;
                 if (device->controller)
@@ -717,7 +725,7 @@ struct InputManager::Impl {
             const auto& mapping = effective(player);
             const auto* device = assigned[player];
             if (!allowed || !inputSourceConnected(player) ||
-                mapping.aimSource != AimSource::LeftStick || !device) continue;
+                mapping.aimSource != AimSource::LeftStick || !device || device->menuReleaseGate) continue;
             double x, y;
             if (device->controller) {
                 x = SDL_GameControllerGetAxis(device->controller, SDL_CONTROLLER_AXIS_LEFTX) / 32768.0;
@@ -761,6 +769,106 @@ struct InputManager::Impl {
         }
         return result;
     }
+    unsigned navigationMask(Device* device) const {
+        unsigned mask = 0;
+        auto bit = [&](MenuNavigation key, bool pressed) { if (pressed) mask |= 1u << int(key); };
+        int x = 0, y = 0;
+        if (auto* controller = device->controller) {
+            auto down = [&](SDL_GameControllerButton button) { return SDL_GameControllerGetButton(controller, button) != 0; };
+            bit(MenuNavigation::Up, down(SDL_CONTROLLER_BUTTON_DPAD_UP));
+            bit(MenuNavigation::Down, down(SDL_CONTROLLER_BUTTON_DPAD_DOWN));
+            bit(MenuNavigation::Left, down(SDL_CONTROLLER_BUTTON_DPAD_LEFT));
+            bit(MenuNavigation::Right, down(SDL_CONTROLLER_BUTTON_DPAD_RIGHT));
+            bit(MenuNavigation::Confirm, down(SDL_CONTROLLER_BUTTON_A));
+            bit(MenuNavigation::Back, down(SDL_CONTROLLER_BUTTON_B));
+            bit(MenuNavigation::Previous, down(SDL_CONTROLLER_BUTTON_LEFTSHOULDER));
+            bit(MenuNavigation::Next, down(SDL_CONTROLLER_BUTTON_RIGHTSHOULDER));
+            x = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTX);
+            y = SDL_GameControllerGetAxis(controller, SDL_CONTROLLER_AXIS_LEFTY);
+        } else {
+            auto* joy = device->joystick;
+            const unsigned hat = SDL_JoystickNumHats(joy) ? SDL_JoystickGetHat(joy, 0) : 0;
+            bit(MenuNavigation::Up, hat & SDL_HAT_UP); bit(MenuNavigation::Down, hat & SDL_HAT_DOWN);
+            bit(MenuNavigation::Left, hat & SDL_HAT_LEFT); bit(MenuNavigation::Right, hat & SDL_HAT_RIGHT);
+            bit(MenuNavigation::Confirm, SDL_JoystickNumButtons(joy) > 0 && SDL_JoystickGetButton(joy, 0));
+            bit(MenuNavigation::Back, SDL_JoystickNumButtons(joy) > 1 && SDL_JoystickGetButton(joy, 1));
+            if (SDL_JoystickNumAxes(joy) >= 2) { x = SDL_JoystickGetAxis(joy, 0); y = SDL_JoystickGetAxis(joy, 1); }
+        }
+        // Hysteresis prevents stick drift from chattering at the selection threshold.
+        auto axis = [&](MenuNavigation key, int value) {
+            bit(key, value > ((device->menuPrevious & (1u << int(key))) ? 10000 : 16000));
+        };
+        axis(MenuNavigation::Left, -x); axis(MenuNavigation::Right, x);
+        axis(MenuNavigation::Up, -y); axis(MenuNavigation::Down, y);
+        return mask;
+    }
+    bool menuControlsReleased(Device* device) const {
+        auto* joy = device->joystick;
+        for (int i = 0; i < SDL_JoystickNumButtons(joy); ++i) if (SDL_JoystickGetButton(joy, i)) return false;
+        for (int i = 0; i < SDL_JoystickNumHats(joy); ++i) if (SDL_JoystickGetHat(joy, i)) return false;
+        if (device->controller) {
+            for (auto axis : {SDL_CONTROLLER_AXIS_LEFTX, SDL_CONTROLLER_AXIS_LEFTY,
+                              SDL_CONTROLLER_AXIS_RIGHTX, SDL_CONTROLLER_AXIS_RIGHTY})
+                if (std::abs(SDL_GameControllerGetAxis(device->controller, axis)) > 8000) return false;
+        } else {
+            for (int i = 0; i < std::min(2, SDL_JoystickNumAxes(joy)); ++i)
+                if (std::abs(SDL_JoystickGetAxis(joy, i)) > 8000) return false;
+        }
+        return true;
+    }
+    void pollMenu() {
+        if (menuReleasePending) {
+            menuReleasePending = false;
+            for (const auto& device : devices) {
+                if (device->menuReleaseGate && menuControlsReleased(device.get())) device->menuReleaseGate = false;
+                menuReleasePending |= device->menuReleaseGate;
+            }
+        }
+        if (!menuActive) return;
+        if (menuOwner >= 0 && !findById(menuOwner)) {
+            menuOwner = -1; menuRepeat = -1;
+            for (const auto& device : devices) device->menuBlocked = ~0u;
+            emit owner->menuDeviceChanged({}, {}, {});
+        }
+        if (!menuFocused || capture) return;
+        const qint64 now = menuClock.elapsed();
+        for (const auto& ptr : devices) {
+            auto* device = ptr.get();
+            const unsigned raw = navigationMask(device);
+            device->menuBlocked &= raw;
+            const unsigned down = raw & ~device->menuBlocked;
+            const unsigned fresh = down & ~device->menuPrevious;
+            device->menuPrevious = raw;
+            if (menuOwner < 0 && fresh) {
+                menuOwner = device->instanceId;
+                QString confirm = QStringLiteral("1"), back = QStringLiteral("2");
+                if (device->controller) {
+                    confirm = QStringLiteral("A"); back = QStringLiteral("B");
+#if SDL_VERSION_ATLEAST(2, 0, 12)
+                    const auto type = SDL_GameControllerGetType(device->controller);
+                    if (type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4
+#if SDL_VERSION_ATLEAST(2, 0, 14)
+                        || type == SDL_CONTROLLER_TYPE_PS5
+#endif
+                    ) { confirm = Localization::text(QStringLiteral("Крест")); back = Localization::text(QStringLiteral("Круг")); }
+                    else if (type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO) { confirm = QStringLiteral("B"); back = QStringLiteral("A"); }
+#endif
+                }
+                emit owner->menuDeviceChanged(device->name, confirm, back);
+            }
+            if (menuOwner != device->instanceId) continue;
+            if (menuRepeat >= 0 && !(down & (1u << menuRepeat))) menuRepeat = -1;
+            // Exactly one event per poll; callbacks may close the menu or open a modal window.
+            for (int i = 0; i < 8; ++i) if (fresh & (1u << i)) {
+                menuRepeat = i < 4 ? i : -1; menuRepeatAt = now + 380;
+                emit owner->menuNavigated(MenuNavigation(i)); return;
+            }
+            if (menuRepeat >= 0 && now >= menuRepeatAt) {
+                menuRepeatAt = now + 95;
+                emit owner->menuNavigated(MenuNavigation(menuRepeat)); return;
+            }
+        }
+    }
     void recompute(bool updateAim = false) {
         const auto assigned = assignments();
         std::array<bool, targetCount - 16> nextCommands{};
@@ -771,17 +879,18 @@ struct InputManager::Impl {
                 previews[player] = pad;
                 emit owner->previewChanged(player, pad);
             }
-            unsigned mask = pad;
+            unsigned mask = assigned[player] && assigned[player]->menuReleaseGate ? 0u : pad;
             for (int target : gameTargetRange(profile, m.sixButton, inputSourceType(player)))
                 if (keys.contains(m.keyboardBinding(target, 0)) || keys.contains(m.keyboardBinding(target, 1)))
                     mask |= (1u << target);
-            if ((!enabled && !backgroundGamepadActive) || capture || !inputSourceConnected(player)) mask = 0;
+            if ((!enabled && !backgroundGamepadActive) || capture || menuActive || !inputSourceConnected(player)) mask = 0;
             if (masks[player] != mask) {
                 masks[player] = mask;
                 emit owner->maskChanged(player, mask);
             }
-            if ((enabled || backgroundGamepadActive) && !capture && assigned[player]) {
+            if ((enabled || backgroundGamepadActive || (menuActive && menuFocused)) && !capture && assigned[player] && !assigned[player]->menuReleaseGate) {
                 for (int command = 16; command < targetCount; ++command) {
+                    if (menuActive && (command != MenuCommand || (menuOwner >= 0 && assigned[player]->instanceId != menuOwner))) continue;
                     for (int slot = 0; slot < 2; ++slot)
                         nextCommands[command - 16] |= active(assigned[player], m.padBinding(command, slot),
                             m.deadzonePercent, axisHeld[player][command][slot]);
@@ -791,7 +900,9 @@ struct InputManager::Impl {
         for (int command = 16; command < targetCount; ++command) {
             const int index = command - 16;
             bool value = nextCommands[index];
-            if ((enabled || backgroundGamepadActive) && !capture && commandBlocked[index]) {
+            // A preceding MenuCommand callback can change routing mid-dispatch.
+            if (menuActive && command != MenuCommand) value = false;
+            if ((enabled || backgroundGamepadActive || (menuActive && menuFocused)) && !capture && commandBlocked[index]) {
                 if (!value) commandBlocked[index] = false;
                 value = false;
             }
@@ -1693,5 +1804,25 @@ bool InputManager::capturing() const { return d->capture; }
 void InputManager::poll() {
     d->refreshDevices();
     d->updateCapture();
+    d->pollMenu();
     d->recompute(true);
 }
+
+void InputManager::setMenuNavigation(bool active, bool focused) {
+    focused = active && focused;
+    if (d->menuActive == active && d->menuFocused == focused) return;
+    const bool closing = d->menuActive && !active;
+    if (closing) d->menuReleasePending = true;
+    d->menuActive = active; d->menuFocused = focused;
+    d->keys.clear(); d->commandBlocked.fill(true);
+    d->menuRepeat = -1; d->menuClock.restart();
+    if (!active) d->menuOwner = -1;
+    for (const auto& device : d->devices) {
+        device->menuBlocked = ~0u; device->menuPrevious = 0;
+        if (closing) device->menuReleaseGate = true;
+    }
+    // Routing can change in a commandChanged callback; the next normal poll
+    // recomputes masks. MainWindow releases game input immediately on opening.
+}
+bool InputManager::menuNavigationActive() const { return d->menuActive; }
+int InputManager::menuNavigationOwner() const { return d->menuOwner; }

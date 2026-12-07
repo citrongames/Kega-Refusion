@@ -8,6 +8,7 @@
 #include "ui/ControllerDiagram.h"
 #include "ui/MainWindow.h"
 #include "ui/GameView.h"
+#include "ui/GamepadMenu.h"
 #include "input/InputManager.h"
 #include "input/ControllerType.h"
 #include "input/ControllerTopology.h"
@@ -1145,6 +1146,61 @@ void testControlsLayout(MainWindow& window) {
 }
 }
 
+void testGamepadInterface(const QString& corePath, const QString& dataPath) {
+    QSettings settings(QDir(dataPath).filePath("settings.ini"), QSettings::IniFormat);
+    settings.setValue("achievements/enabled", false);settings.setValue("view/blarggFilter",0);
+    settings.setValue("ui/startInGamepadMode",true);settings.sync();
+    const auto settle=[](int ms=80){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(1);}};
+    EmulationSession session(corePath,dataPath);
+    MainWindow window(session,dataPath,true);window.show();window.activateWindow();settle();
+    auto* menu=child<GamepadMenu>(window,"gamepadMenu");
+    auto* toggle=child<QAction>(window,"gamepadModeAction");
+    auto* input=window.findChild<InputManager*>();
+    auto* view=window.findChild<GameView*>();
+    require(menu->isVisible() && toggle->isChecked() && !window.menuBar()->isVisible(),"startup gamepad mode missing");
+    require(menu->selectedAction()->text().contains("Open game"),"startup did not select game opener");
+    // Cancel with no loaded game returns to the ordinary desktop.
+    press(*menu,Qt::Key_Escape);settle();
+    require(!menu->isVisible() && !toggle->isChecked() && window.menuBar()->isVisible(),"desktop return failed");
+    QByteArray rom(65536,0);qToBigEndian<quint32>(0xffff00,rom.data());
+    for(int i=1;i<64;++i)qToBigEndian<quint32>(i==1?0x200:0x300,rom.data()+4*i);
+    rom.replace(0x100,16,"SEGA MEGA DRIVE ");rom[0x1f0]='U';qToBigEndian<quint32>(65535,rom.data()+0x1a4);
+    rom.replace(0x200,24,QByteArray::fromHex("46fc270033fc800400c0000433fc814400c0000446fc200060fe"));rom.replace(0x300,2,QByteArray::fromHex("4e73"));
+    const auto path=QDir(dataPath).filePath("menu-fixture.md");QFile f(path);require(f.open(QIODevice::WriteOnly)&&f.write(rom)==rom.size(),"menu ROM write failed");f.close();
+    bool paused=false;int frames=0;
+    QObject::connect(&session,&EmulationSession::effectivePauseChanged,&window,[&](bool p){paused=p;});
+    QObject::connect(&session,&EmulationSession::videoFrameReady,&window,[&]{++frames;});
+    window.openRom(path);settle(700);require(session.hasGame()&&frames>5,"real core did not start menu fixture");
+    window.activateWindow();view->setFocus();settle();
+    const auto gameImage=view->captureGameImage();require(!gameImage.isNull(),"game capture absent");
+    toggle->trigger();settle();require(menu->isVisible()&&paused,"menu did not pause real session");
+    const int stopped=frames;settle(120);require(frames==stopped,"frames continued under local menu pause");
+    require(view->captureGameImage()==gameImage,"overlay contaminated native game capture");
+    // A configured Menu shortcut closes/reopens the couch menu, without desktop menus.
+    input->setCommandKeys({{MenuCommand,Qt::Key_F10}});
+    press(*menu,Qt::Key_F10);settle();require(!menu->isVisible()&&!paused&&frames>stopped,"menu command did not resume");
+    session.setPaused(true);settle();press(*view,Qt::Key_F10);settle();require(menu->isVisible()&&paused,"paused game menu failed");
+    press(*menu,Qt::Key_Escape);settle();const int manual=frames;settle(100);require(paused&&frames==manual,"closing menu cleared manual pause");
+    session.setPaused(false);settle();press(*view,Qt::Key_Escape);settle();require(menu->isVisible(),"Escape did not open game menu");
+    // Disabled shared actions cannot execute; navigation sees later availability changes.
+    auto* selected=menu->selectedAction();selected->setEnabled(false);int invoked=0;
+    QObject::connect(selected,&QAction::triggered,&window,[&]{++invoked;});
+    menu->navigate(MenuNavigation::Confirm);require(invoked==0&&menu->isVisible(),"disabled action bypassed");selected->setEnabled(true);
+    window.setFullscreenMode(true);settle();require(menu->isVisible()&&menu->hasFocus()&&!window.menuBar()->isVisible(),"fullscreen lost gamepad focus");
+    window.setFullscreenMode(false);settle();require(menu->isVisible()&&!window.menuBar()->isVisible(),"windowed transition restored desktop menu in couch mode");
+    for(const QSize size:{QSize(640,480),QSize(1280,720),QSize(1280,800),QSize(1920,1080),QSize(3840,2160)}) {
+        window.resize(size);settle(20);require(menu->size()==view->size(),"overlay bounds differ from game view");
+        require(menu->selectedAction()!=nullptr,"resize lost selection");
+    }
+    window.resize(1280,800);settle();
+    if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_SCREENSHOT");!output.isEmpty()) require(window.grab().save(output),"menu screenshot failed");
+    // Hidden UI has no timer/refresh loop; repeated transitions reuse one widget.
+    for(int i=0;i<30;++i){toggle->trigger();toggle->trigger();}
+    require(window.findChildren<GamepadMenu*>().size()==1,"menu widgets accumulated");
+    toggle->trigger();settle();require(!menu->isVisible()&&window.menuBar()->isVisible(),"final desktop return failed");
+    session.closeGame();settle(150);
+}
+
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
@@ -1163,6 +1219,11 @@ int main(int argc, char** argv) {
         require(Localization::currentLanguage() == QLatin1String("en"),
                 "English catalog did not load");
 
+        if (app.arguments().contains(QStringLiteral("--gamepad-ui"))) {
+            require(argc==4,"gamepad UI test requires core path");
+            testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
+            std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
+        }
         if (app.arguments().contains(QStringLiteral("--shader-migration"))) {
             testShaderMigration();
             std::puts("Dither menu, exact built-in migration, parameters, custom presets and Blargg persistence passed");

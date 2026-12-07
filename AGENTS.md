@@ -74,4 +74,4 @@
 
 - Follow [the agreed gamepad interface plan](docs/gamepad-ui-plan.md) when this work is authorized; update the phase checklist and validation evidence.
 - The approved design is a shelf for recent games, a list for the full library, and a DuckStation-style in-game menu. Keep the desktop interface and reuse the same session, commands, settings and input services.
-- The plan was preserved on 2026-12-06. Implementation is not authorized by saving it; wait for an explicit instruction to begin. Do not treat the mockups as implemented features.
+- The plan was preserved on 2026-12-06 and implementation was authorized on 2026-12-07. Continue in phase order and record actual coverage. Do not treat the mockups or later library/settings phases as implemented features.
