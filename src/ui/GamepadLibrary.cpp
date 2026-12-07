@@ -252,7 +252,9 @@ void GamepadLibrary::rememberLocation(){
     }
     history_.push_back(location());restoring_.reset();
 }
-void GamepadLibrary::restoreLocation(const Location& value){
+void GamepadLibrary::restoreLocation(const Location& saved){
+    Location value=saved;
+    if(value.page==Page::Files){value.selected=value.first=0;value.selectedPath.clear();value.selectedMember=-1;value.toolbar=value.tab=-1;}
     cancelPress();actionsOpen_=false;rebuild_.stop();keyboard_=false;message_.clear();
     page_=value.page;directory_=value.directory;query_=value.query;filter_=value.filter;
     folderChoice_=value.folderChoice;toolbarReturn_=value.toolbarReturn;
@@ -269,7 +271,9 @@ void GamepadLibrary::browse(const QString& path,bool remember){
     const QString target=QDir::fromNativeSeparators(RomArchive::isArchive(path)?QFileInfo(path).absolutePath():path);
     if(remember && (page_!=Page::Files||target!=directory_))rememberLocation();
     restoring_.reset();rebuild_.stop();if(filePicker_)query_.clear();directory_=target;
-    files_.clear();rows_.clear();page_=Page::Files;tabFocus_=-1;selection()=first_=0;toolbar_=0;
+    files_.clear();rows_.clear();page_=Page::Files;tabFocus_=-1;selection()=first_=0;toolbar_=-1;
+    // Keep list focus while its first asynchronous batch has not arrived yet.
+    restoring_=location();
     message_.clear();if(directory_.isEmpty())roots_=settings_.value("library/folders").toStringList();
     catalog_.browse(directory_,pickerSuffixes_,roots_);updateRows();
 }
@@ -336,7 +340,20 @@ void GamepadLibrary::activate(int id){
     if(id<0||id>=rows_.size())return;
     selection()=id;const auto entry=rows_[id];
     if(page_==Page::Folders){folderChoice_=false;browse(entry.path);return;}
-    if(entry.directory){browse(entry.path);return;}
+    if(entry.directory){
+        if(entry.parent){
+            // Going up is not a new visit: discard the departed descendants,
+            // retaining only ancestors and the caller outside the file browser.
+            const QString target=GameLibrary::identity(entry.path);
+            while(!history_.isEmpty()&&history_.last().page==Page::Files&&!history_.last().directory.isEmpty()){
+                const auto previous=GameLibrary::identity(history_.last().directory);
+                if(previous!=target&&target.startsWith(previous.endsWith('/')?previous:previous+'/'))break;
+                history_.removeLast();if(previous==target)break;
+            }
+            browse(entry.path,false);
+        }else browse(entry.path);
+        return;
+    }
     // Re-check at activation: a file may disappear after background validation.
     if(!QFileInfo(entry.path).isFile()){
         if(filePicker_){

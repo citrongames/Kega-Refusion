@@ -974,7 +974,7 @@ void MainWindow::createGamepadMenu() {
     gamepadSlotsMenu_=new QMenu(Localization::text(QStringLiteral("Сохранения")),this);
     gamepadSlotsMenu_->setObjectName(QStringLiteral("gamepadSlotsMenu"));
     gamepadSlotAction_=gamepadSlotsMenu_->menuAction();
-    gamepadMenu_->addEntry(gamepadSlotAction_);
+    gamepadMenu_->addEntry(gamepadSlotAction_,0,true);
     for(int slot=0;slot<10;++slot){
         auto* menu=gamepadSlotsMenu_->addMenu(QString::number(slot));gamepadSlotMenus_[slot]=menu;
         menu->setProperty("gamepadSlot",slot);

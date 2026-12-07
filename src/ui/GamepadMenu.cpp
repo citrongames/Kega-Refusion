@@ -519,11 +519,11 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             if(action->isCheckable()) {
                 p.drawRoundedRect(QRectF(x-9*s,y-9*s,18*s,18*s),3*s,3*s);
                 if(action->isChecked()) { QPainterPath tick; tick.moveTo(x-5*s,y);tick.lineTo(x-1*s,y+4*s);tick.lineTo(x+6*s,y-5*s);p.drawPath(tick); }
-            } else if(action->menu()) {
-                p.drawLine(QPointF(x-3*s,y-6*s),QPointF(x+3*s,y));p.drawLine(QPointF(x+3*s,y),QPointF(x-3*s,y+6*s));
             } else if(entry.adjustable) {
                 p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y-5*s));p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y+5*s));
                 p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y-5*s));p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y+5*s));
+            } else if(action->menu()) {
+                p.drawLine(QPointF(x-3*s,y-6*s),QPointF(x+3*s,y));p.drawLine(QPointF(x+3*s,y),QPointF(x-3*s,y+6*s));
             }
         }
         if(ordinary>count) {

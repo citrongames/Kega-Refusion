@@ -168,7 +168,7 @@ int main(int argc,char** argv){
     toolbar(library,1,3);require(library->page()==GamepadLibrary::Page::Folders,"folders page missing");
     library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});
     require(library->page()==GamepadLibrary::Page::Files,"Folders Back jumped to All instead of Files");
-    library->navigate(MenuNavigation::Confirm);require(library->page()==GamepadLibrary::Page::Folders,"Back did not restore toolbar focus");
+    library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);require(library->page()==GamepadLibrary::Page::Folders,"Back did not focus the first file row");
     toolbar(library,0,4);waitUntil([&]{return !library->catalog()->browsing();});
     require(library->page()==GamepadLibrary::Page::Files,"Add folder browser missing");
     library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Folders,"Add folder cancel lost origin");
@@ -237,18 +237,16 @@ int main(int argc,char** argv){
     menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Down);menu.setConfirmPressed(true);menu.setConfirmPressed(false);
     require(picked==1&&pickedPath==preset&&!picker->isVisible(),"file selection did not close and return result");
     choose({"glslp"});waitUntil([&]{return !picker->catalog()->browsing();});
-    menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Down);menu.setConfirmPressed(true);menu.setConfirmPressed(false);
-    waitUntil([&]{return !picker->catalog()->browsing();});require(picker->rows().size()==1&&picker->rows().first().parent,"subdirectory omitted parent entry");
+    menu.navigate(MenuNavigation::Down);menu.setConfirmPressed(true);menu.setConfirmPressed(false);
+    waitUntil([&]{return !picker->catalog()->browsing();});require(picker->rows().size()==1&&picker->rows().first().parent,"initial file focus was not the first row");
     menu.navigate(MenuNavigation::Back);waitUntil([&]{return !picker->catalog()->browsing();});
     require(picker->isVisible()&&picker->rows().size()==3,"Back closed picker instead of returning from child folder");
-    picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
-    require(picker->rows().size()==1,"Back did not restore selected child folder");
+    menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Confirm);waitUntil([&]{return !picker->catalog()->browsing();});
+    require(picker->rows().size()==1,"Back did not focus the first file row");
     picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
     require(picker->rows().size()==3&&picker->rows().last().path==preset,"parent entry did not return to containing folder");
-    menu.navigate(MenuNavigation::Back);waitUntil([&]{return !picker->catalog()->browsing();});
-    require(picker->rows().size()==1,"parent traversal did not preserve Back origin");
-    menu.navigate(MenuNavigation::Back);menu.navigate(MenuNavigation::Back);
-    require(!picker->isVisible(),"Back at picker entry did not cancel");
+    menu.navigate(MenuNavigation::Back);
+    require(!picker->isVisible(),"Back re-entered the child after navigating up");
     menu.chooseFile("Root",QDir::rootPath(),{"glslp"},[&](const QString&){++picked;return true;});
     waitUntil([&]{return !picker->catalog()->browsing();});require(picker->rows().first().parent,"root lacks Computer parent");
     picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
@@ -260,9 +258,14 @@ int main(int argc,char** argv){
         require(picker->rows().size()==1,"deep navigation did not enter child");
         picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
     }
+    menu.navigate(MenuNavigation::Back);require(!picker->isVisible(),"repeated child/parent navigation accumulated return history");
+    QString deep=presets;for(int i=0;i<40;++i){deep+="/deep";require(QDir().mkpath(deep),"deep directory fixture failed");}
+    choose({"glslp"});waitUntil([&]{return !picker->catalog()->browsing();});
+    for(int i=0;i<40;++i){click(picker,QPoint(50,303));waitUntil([&]{return !picker->catalog()->browsing();});}
     for(int i=0;i<32;++i){require(picker->isVisible(),"bounded history lost initial picker screen");menu.navigate(MenuNavigation::Back);}
     require(picker->isVisible(),"history did not retain entry location");menu.navigate(MenuNavigation::Back);
     require(!picker->isVisible(),"navigation history grew beyond its bound");
+    require(QDir(presets+"/deep").removeRecursively(),"deep fixture cleanup failed");
     waitUntil([&]{return picker->catalog()->idle();});
     // Rejecting a malformed file keeps the picker open for another choice.
     menu.chooseFile("Choose shader",presets,{"glslp"},[&](const QString&){++picked;picker->setMessage("Invalid preset");return false;});
