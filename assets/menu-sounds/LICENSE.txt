@@ -1,22 +1,15 @@
-	
+Universal UI Soundpack
 
-	Interface Sounds (1.0)
+Created and distributed by Nathan Gibson (https://nathangibson.myportfolio.com)
+Creation date: 27/9/2021
 
-	Created/distributed by Kenney (www.kenney.nl)
-	Creation date: 11-02-2020
+License: Attribution 4.0 International (CC BY 4.0)
+https://creativecommons.org/licenses/by/4.0/
 
-			------------------------------
+Support me by crediting Nathan Gibson or https://nathangibson.myportfolio.com
 
-	License: (Creative Commons Zero, CC0)
-	http://creativecommons.org/publicdomain/zero/1.0/
+Source: https://cyrex-studios.itch.io/universal-ui-soundpack
 
-	This content is free to use in personal, educational and commercial projects.
-	Support us by crediting Kenney or www.kenney.nl (this is not mandatory)
-
-			------------------------------
-
-	Donate:   http://support.kenney.nl
-	Patreon:  http://patreon.com/kenney/
-
-	Follow on Twitter for updates:
-	http://twitter.com/KenneyNL
+Adapted for Kega Refusion: trimmed surrounding silence, converted to mono
+48 kHz / signed 16-bit PCM, adjusted gain and short boundary fades.
+These sound assets remain under CC BY 4.0, separately from application code.

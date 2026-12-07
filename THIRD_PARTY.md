@@ -108,7 +108,10 @@ PicoDrive CPU, video or frontend is included.
 
 ## Controller interface sounds
 
-Three effects from [Kenney Interface Sounds 1.0](https://kenney.nl/assets/interface-sounds)
-are distributed under CC0. Sources, conversion details and the original license
-are in `assets/menu-sounds/`; binary packages include `Kenney-Interface-Sounds-CC0.txt`.
+Three effects from [Universal UI Soundpack](https://cyrex-studios.itch.io/universal-ui-soundpack)
+by [Nathan Gibson](https://nathangibson.myportfolio.com) are licensed under
+[CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+They are trimmed, gain-adjusted and converted to mono 48 kHz PCM for the menu.
+Source file mappings and modifications are recorded in `assets/menu-sounds/`;
+binary packages include `Menu-Sounds-LICENSE.txt` with attribution.
 No Nintendo sound recordings are included.

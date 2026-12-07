@@ -144,7 +144,7 @@ def main() -> None:
     copy_core32x_notices(root, notices)
     copy_megald_notices(root, notices)
     copy_lua_notices(root, notices)
-    shutil.copy2(root / "assets/menu-sounds/LICENSE.txt", notices / "Kenney-Interface-Sounds-CC0.txt")
+    shutil.copy2(root / "assets/menu-sounds/LICENSE.txt", notices / "Menu-Sounds-LICENSE.txt")
     shutil.copy2(root / "src/pico/COPYING.picodrive", notices / "PicoDrive-LICENSE.txt")
     shutil.copy2(root / "src/pico/ORIGIN.md", notices / "Pico-PROVENANCE.md")
     shutil.copy2(root / "src/pico/copera/COPYING", notices / "Copera-GPL-3.txt")
