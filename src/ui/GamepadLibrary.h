@@ -52,6 +52,8 @@ private:
     QVector<GameLibrary::Entry> rows_,files_;
     Page page_=Page::Recent;
     int selections_[6]{}, first_=0, toolbar_=-1;
+    int tabFocus_=-1, toolbarReturn_=0;
+    bool hasSearchClear() const;
     int pressed_=-1, pressSource_=0;
     bool pointerInside_=false;
     struct Hit { QRect rect; int id; };

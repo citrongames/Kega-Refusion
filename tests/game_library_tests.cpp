@@ -88,14 +88,21 @@ int main(int argc,char** argv){
     QMouseEvent move(QEvent::MouseMove,QPointF(800,620),QPointF(800,620),Qt::NoButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(library,&move);require(menu.cursor().shape()==Qt::ArrowCursor,"library pointer did not restore cursor");
     int opened=0;QObject::connect(library,&GamepadLibrary::openRequested,[&](const QString&,int,const QString&,qint64){++opened;});
     library->activateSelected();require(opened==1,"existing recent not selected");
+    // Reach top tabs with the same directional navigation as the toolbar/list.
+    library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Up);
+    library->navigate(MenuNavigation::Right);require(library->page()==GamepadLibrary::Page::All,"top tabs unreachable with arrows");
+    library->navigate(MenuNavigation::Right);require(library->page()==GamepadLibrary::Page::Favorites,"tab focus lost after switching page");
+    library->navigate(MenuNavigation::Left);library->navigate(MenuNavigation::Left);
+    require(library->page()==GamepadLibrary::Page::Recent,"left arrow did not return to Recent");
+    library->navigate(MenuNavigation::Down);library->navigate(MenuNavigation::Down);
     // Keyboard and pad operate the same favorite and on-screen search controls.
     QKeyEvent favorite(QEvent::KeyPress,Qt::Key_F,Qt::NoModifier);library->handleKey(&favorite);
     require(settings.value("library/favorites").toStringList().contains(a),"favorite did not persist");
     library->navigate(MenuNavigation::Up);library->confirm(true);library->confirm(false);
     // The initial letter is Q in the familiar QWERTY row, not A in an alphabet grid.
     library->confirm(true);library->confirm(false);require(library->rows().isEmpty(),"QWERTY key did not update search immediately");
-    library->navigate(MenuNavigation::Back);library->navigate(MenuNavigation::Left);library->confirm(true);library->confirm(false);
-    require(library->rows().size()==2,"standalone Clear search action failed");
+    library->navigate(MenuNavigation::Back);library->navigate(MenuNavigation::Down);library->confirm(true);library->confirm(false);
+    require(library->rows().size()==2,"Down from toolbar did not reach query Clear action");
     library->confirm(true);library->confirm(false);
     QKeyEvent query(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,"Alpha");library->handleKey(&query);
     require(library->rows().size()==1&&library->rows().first().path==a,"live search waited for Enter");
@@ -105,7 +112,7 @@ int main(int argc,char** argv){
     require(library->rows().size()==2,"live backspace did not restore matches");library->handleKey(&query);
     QKeyEvent accept(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);library->handleKey(&accept);
     require(library->rows().size()==1&&library->rows().first().path==a,"on-screen search did not filter");
-    library->navigate(MenuNavigation::Up);library->confirm(true);library->confirm(false);
+    library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Up);library->confirm(true);library->confirm(false);
     for(int i=0;i<5;++i){QKeyEvent backspace(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);library->handleKey(&backspace);}library->handleKey(&accept);
     require(library->rows().size()==2,"search clear failed");
     // It existed when listed, then disappeared before confirmation.
@@ -122,7 +129,7 @@ int main(int argc,char** argv){
     library->confirm(true);library->confirm(false);require(chosen=="Beta.gg"&&chosenIndex==1,"archive selection lost member identity");
     // Open a directory using only navigation and the on-screen path input.
     library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});require(library->page()==GamepadLibrary::Page::Files,"archive Back did not open containing directory");
-    library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Right);library->confirm(true);library->confirm(false);
+    library->navigate(MenuNavigation::Right);library->confirm(true);library->confirm(false);
     QKeyEvent wipe(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);for(int i=0;i<games.size();++i)library->handleKey(&wipe);
     QKeyEvent pathText(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,games+"/日本");library->handleKey(&pathText);library->handleKey(&accept);
     waitUntil([&]{return !library->catalog()->browsing();});require(library->rows().size()==1&&library->rows().first().path==b,"gamepad path browser did not enter Unicode directory");

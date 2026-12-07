@@ -972,7 +972,7 @@ void MainWindow::createGamepadMenu() {
     gamepadMenu_->addEntry(pauseAction_);
     gamepadMenu_->addEntry(resetAction_);
     gamepadMenu_->addEntry(hardResetAction_);
-    gamepadMenu_->addEntry(closeGameAction_);
+    auto* gamepadExitAction = add(QStringLiteral("Выход"), 0, [this] { close(); });
     gamepadMenu_->addEntry(fullscreenAction_, 1);
     gamepadVolumeAction_ = new QAction(this);
     gamepadMenu_->addEntry(gamepadVolumeAction_, 1, true);
@@ -985,7 +985,7 @@ void MainWindow::createGamepadMenu() {
     gamepadMenu_->setTheme(GamepadMenu::Theme(std::clamp(settings_.value(QStringLiteral("ui/gamepadTheme"),0).toInt(),0,2)));
     connect(gamepadThemeAction_,&QAction::triggered,this,[this]{setGamepadTheme((int(gamepadMenu_->theme())+1)%3);});
     add(QStringLiteral("Настольный режим"), 1, [this] { setGamepadMode(false); });
-    add(QStringLiteral("Выход"), 1, [this] { close(); });
+    gamepadMenu_->addEntry(gamepadExitAction, 1);
     connect(gamepadMenu_, &GamepadMenu::activated, this, [this](QAction* action) {
         if (!action || !action->isEnabled() || loading_ || moviePending_ || videoExporting_) return;
         if (action == saveAction_ || action == loadAction_ || action == resetAction_ || action == hardResetAction_)
