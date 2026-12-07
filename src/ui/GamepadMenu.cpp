@@ -254,7 +254,7 @@ void GamepadMenu::openPage(QMenu* menu) {
 }
 void GamepadMenu::clearPages() {
     finishSlide();
-    for(const auto& page:pages_)if(page.menu)page.menu->removeEventFilter(this);
+    for(const auto& page:pages_)if(page.menu){page.menu->removeEventFilter(this);emit pageClosed(page.menu);}
     pages_.clear();
 }
 bool GamepadMenu::backPage() {
@@ -262,7 +262,7 @@ bool GamepadMenu::backPage() {
     finishSlide();const auto positions=columnPositions();const int first=firstDepth();
     departing_=true;departingMenu_=activePage();departingFirst_=first_;departingSelection_=selected_;
     clearMousePress();const auto page=pages_.takeLast();
-    if(page.menu)page.menu->removeEventFilter(this);
+    if(page.menu){page.menu->removeEventFilter(this);emit pageClosed(page.menu);}
     selected_=page.parentSelection;first_=page.parentFirst;
     const auto old=positions.last();departingTarget_=targetPanelRect(pages_.size()+1);
     departingTarget_.moveLeft(std::max(departingTarget_.x(),old.x()+old.width()));
@@ -471,7 +471,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
         if(depth==firstDepth()){
         fontSize(16,true); label(QRect(column.x()+margin,int(20*s),column.width()-2*margin,int(28*s)),QStringLiteral("KEGA REFUSION"),accentText);
         fontSize(26,true); label(QRect(column.x()+margin,int(57*s),column.width()-2*margin,int(46*s)),
-            title_,text);
+            title_.isEmpty()?Localization::text(QStringLiteral("Игра не загружена")):title_,text);
         }
         fontSize(19,true);
         if(depth>0){

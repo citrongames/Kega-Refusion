@@ -9,6 +9,7 @@
 #include "ui/MainWindow.h"
 #include "ui/GameView.h"
 #include "ui/GamepadMenu.h"
+#include "ui/GamepadControls.h"
 #include "core/DataFolders.h"
 #include "ui/GamepadLibrary.h"
 #include "ui/OsdPalette.h"
@@ -1199,8 +1200,9 @@ void testMenuAppearance() {
         expected=QGuiApplication::styleHints()->colorScheme()==Qt::ColorScheme::Dark;
 #endif
     require(menu.darkTheme()==expected,"automatic theme did not follow system");
-    menu.setGameTitle({});const auto emptyTitle=menu.grab().toImage();const auto background=emptyTitle.pixelColor(10,75);
-    for(int y=60;y<100;++y)for(int x=30;x<480;++x)require(emptyTitle.pixelColor(x,y)==background,"empty menu still draws a mode caption");
+    menu.setGameTitle({});const auto emptyTitle=menu.grab().toImage();
+    menu.setGameTitle(Localization::text(QStringLiteral("Игра не загружена")));
+    require(emptyTitle.copy(30,60,450,40)==menu.grab().toImage().copy(30,60,450,40),"empty menu missing localized no-game caption");
 }
 
 void testMenuPages() {
@@ -1346,6 +1348,75 @@ void testMenuBackdrop() {
     require(menu.grab().toImage().pixelColor(1200,360).blue()>80,"stretched backdrop missing");
     menu.clearBackground();
     require(menu.grab().toImage().pixelColor(880,360)==QColor(Qt::black),"background retained after clear");
+}
+
+void testCouchControls(){
+    QTemporaryDir dir;InputManager input(QDir(dir.path()).filePath("input.ini"));
+    VirtualControlsPad pad;input.poll();
+    GamepadMenu menu;menu.resize(1280,720);menu.show();menu.activateWindow();
+    GamepadControls controls(input,menu);
+    QObject::connect(&menu,&GamepadMenu::activated,[](QAction* a){a->trigger();});
+    input.setMenuNavigation(true,true);
+    const auto settle=[&]{for(int i=0;i<5;++i){QApplication::processEvents();input.poll();QThread::msleep(2);}};
+    settle();require(!input.devices().isEmpty(),"couch pad absent");
+    auto m=input.mapping(ConsoleProfile::MegaDrive,0);m.deviceKey=input.devices().first().key;
+    m.pad.clear();m.padSecondary.clear();m.setPadBinding(1,0,{PadBinding::Button,8,0});input.setMapping(ConsoleProfile::MegaDrive,0,m);
+    input.setAdapter(ConsoleProfile::MegaDrive,ControllerAdapter::TeamPlayerPort1);
+    auto third=input.mapping(ConsoleProfile::MegaDrive,2);third.connected=true;input.setMapping(ConsoleProfile::MegaDrive,2,third);
+    auto* root=child<QMenu>(menu,"gamepadControls");menu.openPage(root);root->actions()[2]->trigger();
+    auto* thirdPage=child<QMenu>(menu,"gamepadControlPlayer");thirdPage->actions()[1]->trigger();
+    require(input.adapterConnection(ConsoleProfile::MegaDrive,2),"editing pad settings disconnected adapter player");
+    menu.navigate(MenuNavigation::Back);root->actions().first()->trigger();
+    auto* player=child<QMenu>(menu,"gamepadControlPlayer");require(menu.activePage()==player,"player page absent");
+    auto* devices=child<QMenu>(menu,"gamepadControlDevices");menu.openPage(devices);devices->actions()[1]->trigger();
+    require(input.mapping(ConsoleProfile::MegaDrive,0).deviceKey=="none","device selection did not persist");
+    devices->actions()[0]->trigger();require(!input.assignedDeviceKey(0).isEmpty(),"automatic pad selection failed");
+    menu.navigate(MenuNavigation::Back);
+    auto* buttons=child<QMenu>(menu,"gamepadControlButtons");menu.openPage(buttons);
+    auto selectTarget=[&](QMenu* page,int target){
+        for(auto* a:page->actions())if(a->property("bindingTarget").isValid()&&a->property("bindingTarget").toInt()==target){a->trigger();return;}
+        require(false,"binding target absent");
+    };
+    selectTarget(buttons,0);auto* options=child<QMenu>(menu,"gamepadControlBinding");
+    auto* capture=child<QMenu>(menu,"gamepadControlCapture");auto* accept=child<QAction>(menu,"gamepadBindingAccept");
+    auto assign=[&](int button){options->actions().first()->trigger();require(input.capturing(),"couch capture did not start");
+        pad.button(button,true);settle();require(!input.capturing()&&accept->isEnabled(),"fresh button not captured");
+        require(menu.activePage()==capture,"captured button escaped capture page");
+        if(button==8)if(const auto out=qEnvironmentVariable("KEGA_CONTROLS_SCREENSHOT");!out.isEmpty()){
+            QElapsedTimer timer;timer.start();while(timer.elapsed()<200)settle();require(menu.grab().save(out),"controls screenshot failed");
+        }
+        pad.button(button,false);settle();accept->trigger();require(menu.activePage()==options,"accepted binding did not return");};
+    assign(8);m=input.mapping(ConsoleProfile::MegaDrive,0);
+    require(m.padBinding(0,0)==PadBinding{PadBinding::Button,8,0}&&m.padBinding(1,0).kind==PadBinding::None,"shared conflict clearing failed");
+    assign(9);assign(10);m=input.mapping(ConsoleProfile::MegaDrive,0);
+    require(m.padBinding(0,0).index==9&&m.padBinding(0,1).index==10,"two alternatives/third evicts oldest failed");
+    assign(0);assign(1);assign(9);assign(10); // Also capture the menu's own confirm/back buttons safely.
+    // Pending input remains uncommitted until Apply; Back cancels it.
+    options->actions().first()->trigger();pad.button(11,true);settle();pad.button(11,false);settle();
+    menu.navigate(MenuNavigation::Back);require(input.mapping(ConsoleProfile::MegaDrive,0).padBinding(0,0).index==9,"cancel applied pending input");
+    options->actions().first()->trigger();require(input.capturing(),"recapture failed");menu.navigate(MenuNavigation::Back);require(!input.capturing(),"Back leaked input capture");
+    // Commands share conflict resolution with game buttons on the same device.
+    menu.navigate(MenuNavigation::Back);menu.navigate(MenuNavigation::Back);
+    auto* commands=child<QMenu>(menu,"gamepadControlCommands");menu.openPage(commands);selectTarget(commands,PauseCommand);assign(9);
+    require(input.mapping(ConsoleProfile::MegaDrive,0).padBinding(0,0).index==10&&input.mapping(ConsoleProfile::MegaDrive,0).padBinding(0,1).kind==PadBinding::None,"command did not clear game conflict");
+    require(input.mapping(ConsoleProfile::MegaDrive,0).padBinding(PauseCommand,0).index==9,"command binding absent");
+    options->actions()[1]->trigger();require(input.mapping(ConsoleProfile::MegaDrive,0).padBinding(PauseCommand,0).kind==PadBinding::None,"clear binding failed");
+    menu.navigate(MenuNavigation::Back);menu.navigate(MenuNavigation::Back);menu.openPage(buttons);
+    buttons->actions().first()->trigger();require(input.capturing(),"assign-all capture absent");
+    const auto targets=InputManager::gameTargets(ConsoleProfile::MegaDrive,true);
+    for(int target:targets){pad.button(8,true);settle();pad.button(8,false);settle();accept->trigger();
+        const auto mapping=input.mapping(ConsoleProfile::MegaDrive,0);
+        require(mapping.padBinding(target,0).index==8&&mapping.padBinding(target,1).kind==PadBinding::None,"assign-all appended instead of replacing");}
+    require(menu.activePage()==buttons&&!input.capturing(),"assign-all did not finish");
+    selectTarget(buttons,0);options->actions().first()->trigger();menu.hide();require(!input.capturing(),"hidden menu retained capture");
+    input.setAdapter(ConsoleProfile::MegaDrive,ControllerAdapter::None);
+    third=input.ordinaryMapping(ConsoleProfile::MegaDrive,2);third.controllerType=ControllerType::Justifier;
+    input.setMapping(ConsoleProfile::MegaDrive,2,third);input.setJCart(true);
+    menu.show();menu.openPage(root);root->actions()[2]->trigger();thirdPage->actions()[1]->trigger();
+    require(input.ordinaryMapping(ConsoleProfile::MegaDrive,2).controllerType==ControllerType::Justifier,"J-Cart settings overwrote ordinary controller type");
+    menu.hide();input.setJCart(false);
+    InputManager restored(QDir(dir.path()).filePath("input.ini"));
+    require(restored.mapping(ConsoleProfile::MegaDrive,0).padBinding(targets.last(),0).index==8,"couch binding did not persist");
 }
 
 void testGamepadInterface(const QString& corePath, const QString& dataPath) {
@@ -1564,7 +1635,7 @@ int main(int argc, char** argv) {
             testMenuAppearance();
             testMenuBackdrop();
             testMenuPages();
-            testMenuCascade();testMenuSliding();testMenuBottomEntry();
+            testMenuCascade();testMenuSliding();testMenuBottomEntry();testCouchControls();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
         }

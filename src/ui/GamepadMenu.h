@@ -49,6 +49,7 @@ signals:
     void adjusted(QAction* action, int direction);
     void backRequested();
     void pageOpened(QMenu* menu);
+    void pageClosed(QMenu* menu);
 protected:
     bool eventFilter(QObject*, QEvent*) override;
     void paintEvent(QPaintEvent*) override;

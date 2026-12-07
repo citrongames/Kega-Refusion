@@ -1805,6 +1805,10 @@ bool InputManager::keyEvent(int key, bool pressed) {
     return true;
 }
 void InputManager::releaseKeyboard() { d->keys.clear(); d->recompute(); }
+QString InputManager::assignedDeviceKey(unsigned player) const {
+    if(player>=MaxControllerPlayers)return {};
+    const auto* device=d->assignments()[player];return device?device->key:QString();
+}
 void InputManager::beginCapture(const QString& deviceKey, int player) {
     // Replacing an in-progress capture is a re-arm, not a cancellation event.
     d->capture = false;

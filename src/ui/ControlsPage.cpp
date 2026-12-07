@@ -1,5 +1,6 @@
 #include "i18n/Localization.h"
 #include "ControlsPage.h"
+#include "input/BindingEditor.h"
 
 #include "ControllerDiagram.h"
 
@@ -25,40 +26,8 @@
 #include <QVBoxLayout>
 
 namespace {
-const QVector<int> commands = {
-    PauseCommand, FastForwardCommand, SaveCommand, LoadCommand,
-    ResetCommand, FullscreenCommand, MuteCommand,
-    NextSlotCommand, PreviousSlotCommand, MenuCommand, RewindCommand, HardResetCommand,
-    FrameAdvanceCommand, FrameBackCommand,
-    SpeedDecreaseCommand, SpeedIncreaseCommand, SpeedResetCommand,
-    SaveFileCommand, LoadFileCommand, ScreenshotCommand
-};
-
-QString commandName(int command) {
-    switch (command) {
-    case PauseCommand: return Localization::text(QStringLiteral("Пауза"));
-    case FastForwardCommand: return Localization::text(QStringLiteral("Ускорение (удерживать)"));
-    case SaveCommand: return Localization::text(QStringLiteral("Быстрое сохранение"));
-    case LoadCommand: return Localization::text(QStringLiteral("Быстрая загрузка"));
-    case ResetCommand: return Localization::text(QStringLiteral("Сброс"));
-    case HardResetCommand: return Localization::text(QStringLiteral("Перезапуск питания"));
-    case FrameAdvanceCommand: return Localization::text(QStringLiteral("Следующий кадр"));
-    case FrameBackCommand: return Localization::text(QStringLiteral("Предыдущий кадр"));
-    case SpeedDecreaseCommand: return Localization::text(QStringLiteral("Замедлить на 5%"));
-    case SpeedIncreaseCommand: return Localization::text(QStringLiteral("Ускорить на 5%"));
-    case SpeedResetCommand: return Localization::text(QStringLiteral("Вернуть 100%"));
-    case FullscreenCommand: return Localization::text(QStringLiteral("Полный экран"));
-    case MuteCommand: return Localization::text(QStringLiteral("Без звука"));
-    case NextSlotCommand: return Localization::text(QStringLiteral("Следующий слот"));
-    case PreviousSlotCommand: return Localization::text(QStringLiteral("Предыдущий слот"));
-    case MenuCommand: return Localization::text(QStringLiteral("Меню"));
-    case RewindCommand: return Localization::text(QStringLiteral("Перемотка назад (удерживать)"));
-    case SaveFileCommand: return Localization::text(QStringLiteral("Сохранить в файл"));
-    case LoadFileCommand: return Localization::text(QStringLiteral("Загрузить из файла"));
-    case ScreenshotCommand: return Localization::text(QStringLiteral("Сохранить скриншот"));
-    default: return QString();
-    }
-}
+using BindingEditor::commands;
+using BindingEditor::commandName;
 
 bool reservedKey(int key) {
     return InputManager::reservedKeyboardKey(key);
@@ -79,16 +48,6 @@ QVector<int> updatedKeys(int first, int second, int key, bool replace) {
     return !second ? QVector<int>{first, key} : QVector<int>{second, key};
 }
 
-QVector<PadBinding> updatedPads(const PadBinding& first, const PadBinding& second,
-                              const PadBinding& binding, bool replace) {
-    if (replace) return {binding, PadBinding{}};
-    if (first == binding || second == binding) return {first, second};
-    if (first.kind == PadBinding::None)
-        return second.kind == PadBinding::None ? QVector<PadBinding>{binding, PadBinding{}}
-                                               : QVector<PadBinding>{second, binding};
-    return second.kind == PadBinding::None ? QVector<PadBinding>{first, binding}
-                                           : QVector<PadBinding>{second, binding};
-}
 
 QTableWidgetItem* cell(const QString& text, int target = -1) {
     auto* item = new QTableWidgetItem(text);
@@ -1324,70 +1283,22 @@ void ControlsPage::onCaptured(const PadBinding& binding) {
     const int target = captureTarget_;
     setCaptureTarget(-1);
     const QString deviceKey = captureDeviceKey();
-    const bool duplicate = input_.capturedBindingConflicts(selectedProfile(), deviceKey, target,
-                                                         draft().padBinding(target, 0), binding) ||
-        input_.capturedBindingConflicts(selectedProfile(), deviceKey, target,
-                                       draft().padBinding(target, 1), binding);
-    if (sequence_.isEmpty() && duplicate) {
-        // An explicit choice replaces the equivalent automatic binding, even
-        // when its physical button happens to match the current SDL default.
-        for (int slot = 0; slot < 2; ++slot) {
-            const auto configured = draft().padBinding(target, slot);
-            if (configured.kind == PadBinding::Automatic &&
-                input_.capturedBindingConflicts(selectedProfile(), deviceKey, target, configured, binding)) {
-                draft().setPadBinding(target, slot, binding);
-                dirty_.insert(draftKey());
-            }
-        }
-        refreshPadCell(target);
-        setFeedback(Localization::text(QStringLiteral("Назначено: %1")).arg(InputManager::bindingName(binding)));
-        updateActionButtons();
-        return;
+    const auto deviceKeys=resolvedDeviceKeys();
+    QVector<PlayerMapping> mappings;
+    QVector<QVector<int>> targets;
+    for(int player=0;player<int(MaxControllerPlayers);++player){
+        const int key=int(selectedProfile())*int(MaxControllerPlayers)+player;
+        mappings.push_back(drafts_.contains(key)?drafts_[key]:input_.mapping(selectedProfile(),player));
+        const auto type=selectedAdapter()==ControllerAdapter::None&&!selectedJCartPlayer(player)?mappings.last().controllerType:ControllerType::Pad;
+        targets.push_back(InputManager::gameTargets(selectedProfile(),mappings.last().sixButton,type));
     }
-    const auto deviceKeys = resolvedDeviceKeys();
-    const int profile = int(selectedProfile());
-    for (int player = 0; player < int(MaxControllerPlayers); ++player) {
-        if (deviceKeys.value(player) != deviceKey) continue;
-        const int mappingKey = profile * int(MaxControllerPlayers) + player;
-        const PlayerMapping mapping = drafts_.contains(mappingKey)
-            ? drafts_.value(mappingKey) : input_.mapping(selectedProfile(), player);
-        const ControllerType type = selectedAdapter() == ControllerAdapter::None &&
-            !selectedJCartPlayer(player) ? mapping.controllerType : ControllerType::Pad;
-        const auto gameTargets = InputManager::gameTargets(selectedProfile(), mapping.sixButton, type);
-        QSet<int> targets;
-        for (auto it = mapping.pad.cbegin(); it != mapping.pad.cend(); ++it) targets.insert(it.key());
-        for (auto it = mapping.padSecondary.cbegin(); it != mapping.padSecondary.cend(); ++it) targets.insert(it.key());
-        for (int other : targets) {
-            if (player == selectedPlayer() && other == target) continue;
-            if (other < 16 && !gameTargets.contains(other)) continue;
-            if (player != selectedPlayer() && target < 16 && other < 16) continue;
-            PadBinding first = mapping.padBinding(other, 0), second = mapping.padBinding(other, 1);
-            bool removed = false;
-            for (PadBinding* configured : {&first, &second}) {
-                if (input_.capturedBindingConflicts(selectedProfile(), deviceKey, other, *configured, binding)) {
-                    *configured = PadBinding{};
-                    removed = true;
-                }
-            }
-            if (!removed) continue;
-            if (first.kind == PadBinding::None) { first = second; second = PadBinding{}; }
-            if (!drafts_.contains(mappingKey)) drafts_.insert(mappingKey, mapping);
-            drafts_[mappingKey].setPadBinding(other, 0, first);
-            drafts_[mappingKey].setPadBinding(other, 1, second);
-            dirty_.insert(mappingKey);
-            if (player == selectedPlayer()) refreshPadCell(other);
-        }
+    const auto changed=BindingEditor::assignPad(input_,selectedProfile(),selectedPlayer(),target,deviceKey,
+                                               deviceKeys,targets,mappings,binding,!sequence_.isEmpty());
+    for(int player:changed){
+        const int key=int(selectedProfile())*int(MaxControllerPlayers)+player;
+        drafts_[key]=mappings[player];dirty_.insert(key);
     }
-    // Guide is the menu's default, not an extra permanent shortcut alongside
-    // the user's first explicit choice. Subsequent choices still support two.
-    const auto firstBinding = target==MenuCommand && draft().padBinding(target,0).kind==PadBinding::Automatic
-        ? PadBinding{} : draft().padBinding(target,0);
-    const auto bindings = updatedPads(firstBinding, draft().padBinding(target, 1),
-                                      binding, !sequence_.isEmpty());
-    draft().setPadBinding(target, 0, bindings[0]);
-    draft().setPadBinding(target, 1, bindings[1]);
-    dirty_.insert(draftKey());
-    refreshPadCell(target);
+    refreshPadLabels();
     if (sequence_.isEmpty()) {
         setFeedback(Localization::text(QStringLiteral("Назначено: %1")).arg(InputManager::bindingName(binding)));
         updateActionButtons();

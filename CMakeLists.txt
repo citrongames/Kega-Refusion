@@ -80,13 +80,14 @@ target_compile_definitions(core_host PRIVATE KEGA_VERSION="${PROJECT_VERSION}")
 target_link_libraries(core_host PUBLIC Qt6::Core Qt6::Gui rom_archive localization rcheevos PRIVATE kega_lua megald_media kega_archive kega_ggpo kega_libco Qt6::Network kega_video_deps)
 add_library(video_renderer STATIC
     src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h
+    src/ui/GamepadControls.cpp src/ui/GamepadControls.h
     src/ui/GameLibrary.cpp src/ui/GameLibrary.h src/ui/GamepadLibrary.cpp src/ui/GamepadLibrary.h
     src/ui/GamepadKeyboardLayouts.cpp src/ui/GamepadKeyboardLayouts.h
     src/ui/GameView.cpp src/ui/GameView.h src/ui/ShaderPreset.cpp src/ui/ShaderPipeline.cpp src/ui/ShaderPipeline.h
     src/ui/BlarggPass.cpp src/ui/BlarggKernel.cpp
     src/ui/WaylandMouseCapture.cpp src/ui/WaylandMouseCapture.h)
 target_include_directories(video_renderer PUBLIC src)
-target_link_libraries(video_renderer PUBLIC Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets localization rom_archive)
+target_link_libraries(video_renderer PUBLIC input_backend Qt6::Widgets Qt6::OpenGL Qt6::OpenGLWidgets localization rom_archive)
 if(UNIX AND NOT APPLE)
     find_package(PkgConfig QUIET)
     if(PkgConfig_FOUND)

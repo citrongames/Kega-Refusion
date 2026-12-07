@@ -58,6 +58,7 @@ public:
     explicit InputManager(const QString& settingsPath, QObject* parent=nullptr);
     ~InputManager() override;
     QVector<InputDevice> devices() const;
+    QString assignedDeviceKey(unsigned player) const;
     PlayerMapping mapping(ConsoleProfile profile, int player) const;
     PlayerMapping ordinaryMapping(ConsoleProfile profile, int player) const;
     void setMapping(ConsoleProfile profile, int player, const PlayerMapping& mapping);

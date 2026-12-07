@@ -2,6 +2,7 @@
 #include "i18n/Localization.h"
 #include "MainWindow.h"
 #include "GamepadMenu.h"
+#include "GamepadControls.h"
 #include "GamepadLibrary.h"
 #include <QGridLayout>
 #include "CpuDebuggerDialog.h"
@@ -1046,6 +1047,7 @@ void MainWindow::createGamepadMenu() {
     gamepadLowPassAction_->setCheckable(true);
     connect(gamepadLowPassAction_,&QAction::triggered,this,&MainWindow::setAudioLowPass);
     gamepadMenu_->addEntry(image->menuAction(),1);gamepadMenu_->addEntry(sound->menuAction(),1);
+    new GamepadControls(*input_,*gamepadMenu_);
     add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
     connect(gamepadMenu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
         refreshGamepadMenu();

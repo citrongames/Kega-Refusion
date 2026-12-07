@@ -1968,6 +1968,11 @@
     "Места": "Places",
     "Ввести путь…": "Enter path…",
     "Домашняя папка": "Home folder",
-    "Папка библиотеки": "Library folder"
+    "Папка библиотеки": "Library folder",
+    "Игрок": "Player",
+    "Кнопки": "Buttons",
+    "Назначение": "Binding",
+    "Нажмите кнопку, затем подтвердите назначение.": "Press a control, then confirm the binding.",
+    "Геймпад недоступен. Повторите назначение.": "Controller unavailable. Try assigning again."
   }
 }
