@@ -129,13 +129,54 @@ int main(int argc,char** argv){
     library->confirm(true);library->confirm(false);require(chosen=="Beta.gg"&&chosenIndex==1,"archive selection lost member identity");
     // Open a directory using only navigation and the on-screen path input.
     library->navigate(MenuNavigation::Back);waitUntil([&]{return !library->catalog()->browsing();});require(library->page()==GamepadLibrary::Page::Files,"archive Back did not open containing directory");
-    library->navigate(MenuNavigation::Right);library->confirm(true);library->confirm(false);
+    library->confirm(true);library->confirm(false);
     QKeyEvent wipe(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);for(int i=0;i<games.size();++i)library->handleKey(&wipe);
     QKeyEvent pathText(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,games+"/日本");library->handleKey(&pathText);library->handleKey(&accept);
-    waitUntil([&]{return !library->catalog()->browsing();});require(library->rows().size()==1&&library->rows().first().path==b,"gamepad path browser did not enter Unicode directory");
+    waitUntil([&]{return !library->catalog()->browsing();});require(library->rows().size()==2&&library->rows().first().parent&&library->rows().last().path==b,"gamepad path browser did not enter Unicode directory");
     // Repeated tab/back/open does not create windows, pollers or retained jobs.
     for(int i=0;i<30;++i){library->selectPage(GamepadLibrary::Page::All);library->navigate(MenuNavigation::Back);menu.showLibrary();}
     menu.hide();waitUntil([&]{return library->catalog()->idle();});settle(100);require(menu.findChildren<GamepadLibrary*>().size()==1,"library widgets accumulated");require(menu.cursor().shape()!=Qt::BlankCursor,"hidden menu retained cursor override");
+    // The same browser/keyboard serves typed file selection without loading a
+    // second game catalog, image jobs, favorites or ROM/archive behavior.
+    root.mkpath("presets/sub");const auto presets=root.filePath("presets");
+    const auto preset=root.filePath("presets/Filter.GLSLP"),source=root.filePath("presets/Filter.glsl");
+    write(preset);write(source);write(root.filePath("presets/save.krs"));write(root.filePath("presets/movie.krm"));write(root.filePath("presets/game.md"));
+    menu.show();int picked=0;QString pickedPath;
+    auto choose=[&](QStringList suffixes){menu.chooseFile("Choose shader",presets,suffixes,[&](const QString& path){++picked;pickedPath=path;return true;});};
+    const auto recentBefore=settings.value("recent/files"),favoriteBefore=settings.value("library/favorites");
+    choose({"glslp","glsl"});auto* picker=menu.filePicker();require(picker&&picker->isVisible(),"typed picker did not open");
+    waitUntil([&]{return !picker->catalog()->browsing();});
+    require(picker->rows().size()==4&&picker->rows().first().parent&&picker->catalog()->entries().isEmpty(),"typed picker scanned ROMs or loaded game index");
+    for(const auto& e:picker->rows())if(!e.directory)require(e.system=="GLSL"||e.system=="GLSLP","file picker labeled files as consoles");
+    menu.navigate(MenuNavigation::Next);require(picker->page()==GamepadLibrary::Page::Files,"bumper escaped file picker into library");
+    menu.navigate(MenuNavigation::Right);menu.setConfirmPressed(true);menu.setConfirmPressed(false);
+    QKeyEvent fileQuery(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,"GLSLP");menu.handleKey(&fileQuery);
+    require(picker->rows().size()==3&&picker->rows()[0].parent&&picker->rows()[1].directory&&picker->rows().last().path==preset,"file picker search hid directories or failed to filter files");
+    menu.navigate(MenuNavigation::Back);picker->handleKey(&favorite);require(settings.value("library/favorites")==favoriteBefore,"picker changed favorites");
+    if(const auto out=qEnvironmentVariable("KEGA_FILE_PICKER_SCREENSHOT");!out.isEmpty())require(menu.grab().save(out),"file picker screenshot failed");
+    menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Down);menu.setConfirmPressed(true);menu.setConfirmPressed(false);
+    require(picked==1&&pickedPath==preset&&!picker->isVisible(),"file selection did not close and return result");
+    choose({"glslp"});waitUntil([&]{return !picker->catalog()->browsing();});
+    menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Down);menu.setConfirmPressed(true);menu.setConfirmPressed(false);
+    waitUntil([&]{return !picker->catalog()->browsing();});require(picker->rows().size()==1&&picker->rows().first().parent,"subdirectory omitted parent entry");
+    picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
+    require(picker->rows().size()==3&&picker->rows().last().path==preset,"parent entry did not return to containing folder");menu.navigate(MenuNavigation::Back);
+    menu.chooseFile("Root",QDir::rootPath(),{"glslp"},[&](const QString&){++picked;return true;});
+    waitUntil([&]{return !picker->catalog()->browsing();});require(picker->rows().first().parent,"root lacks Computer parent");
+    picker->activateSelected();waitUntil([&]{return !picker->catalog()->browsing();});
+    require(!picker->rows().isEmpty()&&!picker->rows().first().parent&&picker->rows().first().directory,"root parent did not open locations");menu.navigate(MenuNavigation::Back);
+    // Rejecting a malformed file keeps the picker open for another choice.
+    menu.chooseFile("Choose shader",presets,{"glslp"},[&](const QString&){++picked;picker->setMessage("Invalid preset");return false;});
+    waitUntil([&]{return !picker->catalog()->browsing();});picker->navigate(MenuNavigation::Down);picker->navigate(MenuNavigation::Down);picker->navigate(MenuNavigation::Down);picker->activateSelected();
+    require(picker->isVisible()&&picked==2,"failed load closed the picker");menu.navigate(MenuNavigation::Back);
+    require(!picker->isVisible()&&picked==2,"picker cancel invoked selection");
+    for(int i=0;i<30;++i){choose({i%2?"krs":"krm"});menu.navigate(MenuNavigation::Back);}
+    choose({"glslp"});waitUntil([&]{return !picker->catalog()->browsing();});
+    picker->navigate(MenuNavigation::Down);picker->navigate(MenuNavigation::Down);picker->navigate(MenuNavigation::Down);QFile::remove(preset);picker->activateSelected();
+    require(picked==2&&picker->isVisible()&&settings.value("recent/files")==recentBefore,"missing selected file invoked callback or changed recents");
+    menu.hide();waitUntil([&]{return picker->catalog()->idle();});
+    require(picker->rows().isEmpty()&&menu.findChildren<GamepadLibrary*>().size()==2,"picker retained rows or accumulated widgets");
+    require(!picker->catalog()->image(source),"file picker requested game pictures");
     // Larger inventory: event-loop heartbeats continue and rows are bounded.
     root.mkpath("many");for(int i=0;i<1200;++i)write(root.filePath(QString("many/Game %1.sms").arg(i)));
     int heartbeats=0;QTimer pulse;QObject::connect(&pulse,&QTimer::timeout,[&]{++heartbeats;});pulse.start(1);finished=false;clock.restart();catalog.scan({root.filePath("many")});waitUntil([&]{return finished;});

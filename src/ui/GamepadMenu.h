@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QVector>
 #include <QVariantAnimation>
+#include <functional>
 class QAction;
 class QMenu;
 class QSettings;
@@ -35,6 +36,9 @@ public:
     void resetSelection();
     void configureLibrary(QSettings& settings, const QString& dataPath);
     void showLibrary();
+    void chooseFile(const QString& title, const QString& directory, const QStringList& suffixes,
+                    std::function<bool(const QString&)> selected);
+    GamepadLibrary* filePicker() const { return filePicker_; }
     GamepadLibrary* library() const { return library_; }
     QAction* selectedAction() const;
     QMenu* activePage() const;
@@ -58,6 +62,12 @@ protected:
     void wheelEvent(QWheelEvent*) override;
 private:
     GamepadLibrary* library_ = nullptr;
+    GamepadLibrary* filePicker_ = nullptr;
+    QSettings* settings_ = nullptr;
+    QString dataPath_;
+    std::function<bool(const QString&)> fileSelected_;
+    GamepadLibrary* activeBrowser() const;
+    void closeFilePicker();
     struct Entry { QPointer<QAction> action; int section; bool adjustable; };
     QVector<Entry> entries_;
     struct Page { QPointer<QMenu> menu; int parentSelection=0, parentFirst=0; };
@@ -105,6 +115,8 @@ private:
     qreal scale() const;
     QRect panelRect(int depth = -1) const;
     QRect rowsRect(int depth = -1) const;
+    int bottomEntry(int depth) const;
+    QRect entryRect(int depth, int row) const;
     int rowHeight() const;
     QVector<Entry> visibleEntries(int depth = -1) const;
     void ensureSelection();

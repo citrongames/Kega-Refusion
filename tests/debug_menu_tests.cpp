@@ -9,6 +9,7 @@
 #include "ui/MainWindow.h"
 #include "ui/GameView.h"
 #include "ui/GamepadMenu.h"
+#include "core/DataFolders.h"
 #include "ui/GamepadLibrary.h"
 #include "ui/OsdPalette.h"
 #include <QStyleHints>
@@ -1306,6 +1307,27 @@ void testMenuSliding() {
     menu.removeEventFilter(&counter);
 }
 
+void testMenuBottomEntry() {
+    GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);menu.setGameTitle("Bottom actions");
+    QAction root[8];const QString names[]={"Resume","Save","Load","Slots","Console","Actions","Library","Exit"};
+    for(int i=0;i<8;++i){root[i].setText(names[i]);menu.addEntry(&root[i]);}
+    root[7].setProperty("gamepadBottom",true);menu.show();
+    QAction* invoked=nullptr;QObject::connect(&menu,&GamepadMenu::activated,[&](QAction* a){invoked=a;});
+    for(const QSize size:{QSize(1280,720),QSize(640,480),QSize(1920,1080)}){
+        menu.resize(size);menu.resetSelection();menu.navigate(MenuNavigation::Up);
+        require(menu.selectedAction()==&root[7],"bottom entry lost keyboard selection");
+        const qreal scale=std::clamp(std::min(size.height()/720.0,size.width()/1100.0),0.72,2.5);
+        const QPoint point(int(80*scale),size.height()-int(114*scale)-int(26*scale));
+        invoked=nullptr;
+        QMouseEvent down(QEvent::MouseButtonPress,QPointF(point),QPointF(point),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QMouseEvent up(QEvent::MouseButtonRelease,QPointF(point),QPointF(point),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(&menu,&down);QApplication::sendEvent(&menu,&up);
+        require(invoked==&root[7],"pinned Exit was not clickable at bottom");
+        for(int i=0;i<7;++i)menu.navigate(MenuNavigation::Up);
+        require(!menu.grab().isNull(),"bottom-entry scrolling render failed");
+    }
+}
+
 void testMenuBackdrop() {
     GamepadMenu menu;
     menu.resize(1280,720);menu.show();
@@ -1331,6 +1353,7 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     settings.setValue("achievements/enabled", false);settings.setValue("view/blarggFilter",0);
     settings.setValue("ui/startInGamepadMode",true);settings.sync();
     const auto settle=[](int ms=80){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(1);}};
+    const auto until=[&](auto done,const char* message){QElapsedTimer t;t.start();while(!done()&&t.elapsed()<5000)settle(5);require(done(),message);};
     EmulationSession session(corePath,dataPath);
     MainWindow window(session,dataPath,true);window.show();window.activateWindow();settle();
     auto* menu=child<GamepadMenu>(window,"gamepadMenu");
@@ -1375,10 +1398,18 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     view->setFrame(pattern,4.0/3.0);settle();
     const auto gameImage=view->captureGameImage();require(!gameImage.isNull(),"game capture absent");
     toggle->trigger();settle();require(menu->isVisible()&&paused,"menu did not pause real session");
-    menu->navigate(MenuNavigation::Down);require(menu->selectedAction()->text()=="Library","Library is not visible directly below Resume");menu->navigate(MenuNavigation::Up);
+    menu->navigate(MenuNavigation::Up);require(menu->selectedAction()==child<QAction>(window,"gamepadExit"),"Exit is not the final root entry");
+    menu->navigate(MenuNavigation::Up);require(menu->selectedAction()->text()=="Library","Library is not directly above Exit");
+    menu->navigate(MenuNavigation::Down);menu->navigate(MenuNavigation::Confirm);
+    require(menu->activePage(),"Exit confirmation page missing");
+    require(menu->activePage()->property("gamepadHeading").toString()==Localization::text(QStringLiteral("Выйти из эмулятора?")),"Exit confirmation heading missing");
+    require(menu->selectedAction()->text()=="Back",qPrintable(QStringLiteral("Exit default: ")+menu->selectedAction()->text()));
+    menu->navigate(MenuNavigation::Confirm);require(!menu->activePage()&&window.isVisible(),"default confirmation did not cancel exit");
+    menu->navigate(MenuNavigation::Down);
     const int stopped=frames;settle(120);require(frames==stopped,"frames continued under local menu pause");
     require(view->captureGameImage()==gameImage,"overlay contaminated native game capture");
     const QImage menuImage=menu->grab().toImage();
+    if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_ROOT_SCREENSHOT");!output.isEmpty()) require(menuImage.save(output),"root screenshot failed");
     const QColor outside=menuImage.pixelColor(menuImage.width()*3/4,menuImage.height()/2);
     require(outside.red()>40 || outside.green()>40,"visible area outside menu lost game background");
     require(view->captureGameImage()==gameImage,"blur modified the original frame");
@@ -1391,6 +1422,7 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     session.setPaused(true);settle();press(*view,Qt::Key_F10);settle();require(menu->isVisible()&&paused,"paused game menu failed");
     press(*menu,Qt::Key_Escape);settle();const int manual=frames;settle(100);require(paused&&frames==manual,"closing menu cleared manual pause");
     session.setPaused(false);settle();press(*view,Qt::Key_Escape);settle();require(menu->isVisible(),"Escape did not open game menu");
+    settings.sync();require(settings.value("ui/startInGamepadMode").toBool(),"selected couch mode was not remembered");
     // Disabled shared actions cannot execute; navigation sees later availability changes.
     auto* selected=menu->selectedAction();selected->setEnabled(false);int invoked=0;
     QObject::connect(selected,&QAction::triggered,&window,[&]{++invoked;});
@@ -1403,6 +1435,50 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     menu->navigate(MenuNavigation::Down);auto* nextAspect=menu->selectedAction();menu->navigate(MenuNavigation::Confirm);
     require(nextAspect->isChecked()&&!aspectChoice->isChecked(),"couch aspect selection diverged from desktop QAction group");
     menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Back);
+    // Controller picker uses the normal shader loader; errors remain in the
+    // picker, and parameters share the desktop setting values.
+    const QString shaderDir=DataFolders::path(dataPath,"shaders");QDir().mkpath(shaderDir);
+    QFile shaderResource(":/shaders/refusion-dither.glsl");require(shaderResource.open(QIODevice::ReadOnly),"shader resource missing");
+    const QString presetPath=QDir(shaderDir).filePath("picker-test.glsl");
+    QFile shaderFile(presetPath);require(shaderFile.open(QIODevice::WriteOnly),"shader fixture open");shaderFile.write(shaderResource.readAll());shaderFile.close();
+    auto* shaderLoad=child<QAction>(window,"shaderLoad");shaderLoad->trigger();settle(200);
+    auto* picker=menu->filePicker();require(picker&&picker->isVisible()&&!QApplication::activeModalWidget(),"shader action opened native dialog in couch mode");
+    auto selectPickerPath=[&](const QString& wanted){
+        int row=-1;for(int i=0;i<picker->rows().size();++i)if(picker->rows()[i].path==wanted){row=i;break;}
+        require(row>=0,"file absent from typed picker");menu->navigate(MenuNavigation::Down);
+        for(int i=0;i<row;++i)menu->navigate(MenuNavigation::Down);
+        menu->setConfirmPressed(true);menu->setConfirmPressed(false);settle(80);
+    };
+    selectPickerPath(presetPath);
+    if(QGuiApplication::platformName()=="offscreen"||QGuiApplication::platformName()=="minimal"){
+        require(picker->isVisible()&&view->shaderPreset().isEmpty()&&!QApplication::activeModalWidget(),"raster shader error did not stay in picker");
+        menu->navigate(MenuNavigation::Back);
+    }else{
+        require(!picker->isVisible()&&view->shaderPreset()==presetPath,"controller shader load failed");
+        auto* parameters=child<QMenu>(window,"gamepadShaderParameters");menu->openPage(parameters);
+        require(!parameters->actions().isEmpty(),"couch shader parameters empty");
+        const float priorValue=view->shaderParameters().first().value;
+        menu->navigate(MenuNavigation::Left);
+        require(menu->activePage()==parameters&&view->shaderParameters().first().value<priorValue,"Left did not adjust shared shader parameter");
+        menu->navigate(MenuNavigation::Right);require(qAbs(view->shaderParameters().first().value-priorValue)<0.0001f,"shader parameter not restored");
+        menu->navigate(MenuNavigation::Back);menu->openPage(parameters);
+        require(menu->selectedAction()->property("shaderParameterId").isValid(),"rebuilt parameter page selected Back instead of first value");
+        menu->navigate(MenuNavigation::Back);child<QAction>(window,"shaderOff")->trigger();
+        require(!parameters->isEnabled(),"empty parameter menu stayed enabled");
+    }
+    // Availability is rechecked after asynchronous picking, not just at open.
+    shaderLoad->trigger();settle(200);shaderLoad->setEnabled(false);selectPickerPath(presetPath);
+    require(view->shaderPreset().isEmpty()&&!picker->isVisible(),"disabled action bypassed by picker callback");shaderLoad->setEnabled(true);
+    const QString statePath=QDir(DataFolders::path(dataPath,"states")).filePath("picker-test.krs");
+    QStringList fileErrors;int fileCompletions=0;
+    const auto errorConnection=QObject::connect(&session,&EmulationSession::errorOccurred,&window,[&](const QString& e){fileErrors<<e;});
+    const auto completionConnection=QObject::connect(&session,&EmulationSession::actionCompleted,&window,[&](const QString&){++fileCompletions;});
+    session.saveStateToFile(statePath);until([&]{return QFileInfo::exists(statePath);},"state file save timed out");settle();fileCompletions=0;
+    child<QAction>(window,"loadStateFileAction")->trigger();until([&]{return !picker->catalog()->browsing();},"typed browser timed out");
+    require(picker->isVisible(),"state file action opened native picker");selectPickerPath(statePath);
+    until([&]{return fileCompletions>0||!fileErrors.isEmpty();},"state file load completion timed out");require(fileErrors.isEmpty()&&!menu->isVisible()&&session.hasGame(),"controller state load failed");
+    QObject::disconnect(errorConnection);QObject::disconnect(completionConnection);
+    press(*view,Qt::Key_Escape);settle();
     auto* lowPass=child<QAction>(window,"gamepadAudioLowPass");const bool oldLowPass=lowPass->isChecked();lowPass->trigger();
     settings.sync();require(settings.value("audio/lowPass").toBool()!=oldLowPass,"couch low-pass did not persist");lowPass->trigger();
     child<QAction>(window,"gamepadLatency1")->trigger();settings.sync();require(settings.value("audio/latencyProfile").toInt()==1,"couch latency not applied");child<QAction>(window,"gamepadLatency0")->trigger();
@@ -1434,7 +1510,24 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     for(int i=0;i<30;++i){toggle->trigger();toggle->trigger();}
     require(window.findChildren<GamepadMenu*>().size()==1,"menu widgets accumulated");
     toggle->trigger();settle();require(!menu->isVisible()&&window.menuBar()->isVisible(),"final desktop return failed");
+    settings.sync();require(!settings.value("ui/startInGamepadMode").toBool(),"desktop mode was not remembered");
+    const QString moviePath=QDir(DataFolders::path(dataPath,"movies")).filePath("picker-test.krm");
+    QDir().mkpath(QFileInfo(moviePath).absolutePath());
+    int movieStatus=0;
+    const auto movieConnection=QObject::connect(&session,&EmulationSession::movieStatusChanged,&window,[&](int mode,const QString&,quint64,quint64,double){movieStatus=mode;});
+    session.startMovieRecording(moviePath);until([&]{return movieStatus==1;},"movie recording did not start");settle(350);
+    session.stopMovie();until([&]{return movieStatus==0&&!session.movieFileOperationPending()&&QFileInfo::exists(moviePath);},"movie recording did not finish saving");
+    toggle->trigger();settle();child<QAction>(window,"moviePlay")->trigger();until([&]{return !picker->catalog()->browsing();},"typed browser timed out");
+    require(picker->isVisible(),"movie action opened native picker");selectPickerPath(moviePath);
+    until([&]{return movieStatus==2;},"movie playback did not start from picker");require(!menu->isVisible(),"movie playback retained menu pause");
+    session.stopMovie();until([&]{return movieStatus==0;},"movie playback did not stop");QObject::disconnect(movieConnection);
+    toggle->trigger();settle();
     session.closeGame();settle(150);
+    toggle->trigger();settle();require(menu->library()->isVisible(),"no-game couch entry did not open library");
+    menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Down);
+    require(menu->selectedAction()==child<QAction>(window,"gamepadExit"),"no-game Library selection did not restore");
+    menu->navigate(MenuNavigation::Confirm);menu->navigate(MenuNavigation::Down);menu->navigate(MenuNavigation::Confirm);settle();
+    require(!window.isVisible(),"confirmed Exit did not close emulator window");
 }
 
 int main(int argc, char** argv) {
@@ -1460,7 +1553,7 @@ int main(int argc, char** argv) {
             testMenuAppearance();
             testMenuBackdrop();
             testMenuPages();
-            testMenuCascade();testMenuSliding();
+            testMenuCascade();testMenuSliding();testMenuBottomEntry();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
         }

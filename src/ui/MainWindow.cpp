@@ -742,7 +742,9 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(view_, &GameView::shaderFailed, this, [this](const QString& error) {
         settings_.setValue(QStringLiteral("view/shaderPreset"), QString());
         updateShaderActions();
-        if (!smokeTest_) QMessageBox::warning(this, Localization::text(QStringLiteral("Шейдер")), error);
+        if(gamepadMenuVisible_&&gamepadMenu_->filePicker()&&gamepadMenu_->filePicker()->isVisible())
+            gamepadMenu_->filePicker()->setMessage(error);
+        else if (!smokeTest_) QMessageBox::warning(this, Localization::text(QStringLiteral("Шейдер")), error);
     });
     QString shader = settings_.value(QStringLiteral("view/shaderPreset")).toString();
     if (shader == QLatin1String(":/shaders/gdapt.glslp")) {
@@ -966,7 +968,6 @@ void MainWindow::createGamepadMenu() {
         return action;
     };
     gamepadResumeAction_ = add(QStringLiteral("Вернуться в игру"), 0, [this] { showGamepadMenu(false); });
-    add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();});
     gamepadMenu_->addEntry(saveAction_);
     gamepadMenu_->addEntry(loadAction_);
     gamepadSlotsMenu_=new QMenu(Localization::text(QStringLiteral("Сохранения")),this);
@@ -988,6 +989,7 @@ void MainWindow::createGamepadMenu() {
             setSlot(slot);showGamepadMenu(false);loadAction_->trigger();
         });
     }
+    gamepadSlotsMenu_->addAction(loadFileAction_);
     auto* console=new QMenu(Localization::text(QStringLiteral("Консоль")),this);
     console->addAction(pauseAction_);console->addAction(resetAction_);console->addAction(hardResetAction_);
     console->addMenu(regionMenu_);console->addMenu(gameSpeedMenu_);
@@ -997,9 +999,20 @@ void MainWindow::createGamepadMenu() {
     auto* actions=new QMenu(Localization::text(QStringLiteral("Действия")),this);
     actions->addAction(screenshotAction_);
     actions->addMenu(discDriveMenu_);
-    gamepadMenu_->setActionHint(changeDiscAction_,Localization::text(QStringLiteral("Откроется настольное окно выбора файла")));
+    auto* inputMovies=actions->addMenu(Localization::text(QStringLiteral("Ввод")));
+    inputMovies->setObjectName(QStringLiteral("gamepadMoviesMenu"));
+    for(auto* action:{moviePlayAction_,movieResumeAction_,movieTakeoverAction_,movieStopAction_})inputMovies->addAction(action);
     gamepadMenu_->addEntry(actions->menuAction());
-    auto* gamepadExitAction = add(QStringLiteral("Выход"), 0, [this] { close(); });
+    add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();})->setProperty("gamepadEmptyDefault",true);
+    auto* gamepadExitAction = add(QStringLiteral("Выход"), 0, [] {});
+    gamepadExitAction->setObjectName(QStringLiteral("gamepadExit"));
+    gamepadExitAction->setProperty("gamepadBottom",true);
+    auto* confirmExit=new QMenu(Localization::text(QStringLiteral("Выйти из эмулятора?")),this);
+    confirmExit->setProperty("gamepadDefaultBack",true);
+    confirmExit->setProperty("gamepadHeading",Localization::text(QStringLiteral("Выйти из эмулятора?")));
+    gamepadExitAction->setMenu(confirmExit);
+    auto* confirmYes=confirmExit->addAction(Localization::text(QStringLiteral("Да, выйти")));
+    connect(confirmYes,&QAction::triggered,this,[this]{close();});
     auto* image=new QMenu(Localization::text(QStringLiteral("Изображение")),this);
     image->setObjectName(QStringLiteral("gamepadImageMenu"));
     image->addAction(fullscreenAction_);
@@ -1009,6 +1022,11 @@ void MainWindow::createGamepadMenu() {
     // Built-in effects use the original exclusive QAction group and callbacks.
     for(auto* action:findChild<QMenu*>(QStringLiteral("shaderMenu"))->actions())
         if(action->isCheckable())shaders->addAction(action);
+    shaders->addAction(findChild<QAction*>(QStringLiteral("shaderLoad")));
+    gamepadShaderParameters_=shaders->addMenu(Localization::text(QStringLiteral("Параметры…")));
+    gamepadShaderParameters_->setObjectName(QStringLiteral("gamepadShaderParameters"));
+    gamepadShaderParameters_->setEnabled(shaderParametersAction_->isEnabled());
+    connect(shaderParametersAction_,&QAction::changed,this,[this]{gamepadShaderParameters_->setEnabled(shaderParametersAction_->isEnabled());});
     image->addMenu(shaders);image->addAction(osdAction_);image->addAction(fpsAction_);
     image->addAction(findChild<QAction*>(QStringLiteral("inputDisplayAction")));
     image->addMenu(findChild<QMenu*>(QStringLiteral("runTimerMenu")));
@@ -1031,6 +1049,7 @@ void MainWindow::createGamepadMenu() {
     add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
     connect(gamepadMenu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
         refreshGamepadMenu();
+        if(page==gamepadShaderParameters_)populateGamepadShaderParameters();
         if(page==gamepadSlotsMenu_)requestGamepadSlots();
         else if(page->property("gamepadSlot").isValid())setSlot(page->property("gamepadSlot").toInt());
     });
@@ -1062,6 +1081,7 @@ void MainWindow::createGamepadMenu() {
     connect(gamepadMenu_, &GamepadMenu::adjusted, this, [this](QAction* action, int direction) {
         if (loading_ || moviePending_ || videoExporting_) return;
         if (action == gamepadSlotAction_) setSlot(stateSlot_+10+direction);
+        if(action->property("shaderParameterId").isValid())adjustGamepadShaderParameter(action,direction);
         if (action == gamepadVolumeAction_) setVolume(volume_+5*direction);
         if (action == gamepadThemeAction_) setGamepadTheme((int(gamepadMenu_->theme())+3+direction)%3);
         refreshGamepadMenu();
@@ -1152,6 +1172,7 @@ void MainWindow::refreshGamepadMenu() {
 void MainWindow::setGamepadMode(bool enabled) {
     if (gamepadMode_ == enabled) return;
     gamepadMode_ = enabled;
+    settings_.setValue(QStringLiteral("ui/startInGamepadMode"),enabled);
     const QSignalBlocker blocker(gamepadModeAction_);
     gamepadModeAction_->setChecked(enabled);
     menuBar()->setVisible(!enabled && !isFullScreen());
@@ -1222,30 +1243,22 @@ void MainWindow::buildMenus() {
     movieResumeAction_ = movieMenu_->addAction(Localization::text(QStringLiteral("Продолжить запись…")));
     movieResumeAction_->setObjectName(QStringLiteral("movieResume"));
     connect(movieResumeAction_, &QAction::triggered, this, [this] {
-        releaseInput();
-        const QString directory = DataFolders::path(dataPath_, QStringLiteral("movies"));
-        const QString path = QFileDialog::getOpenFileName(this, Localization::text(QStringLiteral("Продолжить запись ввода")),
-            directory, Localization::text(QStringLiteral("Записи ввода (*.krm);;Все файлы (*)")));
-        view_->setFocus();
-        if (path.isEmpty()) return;
-        moviePending_ = true;
-        moviePendingMode_ = 1;
-        updateMovieActions();
-        session_.resumeMovieRecording(path);
+        chooseInputFile(movieResumeAction_,Localization::text(QStringLiteral("Продолжить запись ввода")),
+            DataFolders::path(dataPath_,QStringLiteral("movies")),
+            Localization::text(QStringLiteral("Записи ввода (*.krm);;Все файлы (*)")),{"krm"},[this](const QString& path){
+                showGamepadMenu(false);moviePending_=true;moviePendingMode_=1;updateMovieActions();
+                session_.resumeMovieRecording(path);return true;
+            });
     });
     moviePlayAction_ = movieMenu_->addAction(Localization::text(QStringLiteral("Воспроизвести…")));
     moviePlayAction_->setObjectName(QStringLiteral("moviePlay"));
     connect(moviePlayAction_, &QAction::triggered, this, [this] {
-        releaseInput();
-        const QString directory = DataFolders::path(dataPath_, QStringLiteral("movies"));
-        const QString path = QFileDialog::getOpenFileName(this, Localization::text(QStringLiteral("Воспроизвести запись ввода")),
-            directory, Localization::text(QStringLiteral("Записи ввода (*.krm);;Все файлы (*)")));
-        view_->setFocus();
-        if (path.isEmpty()) return;
-        moviePending_ = true;
-        moviePendingMode_ = 2;
-        updateMovieActions();
-        session_.playMovie(path);
+        chooseInputFile(moviePlayAction_,Localization::text(QStringLiteral("Воспроизвести запись ввода")),
+            DataFolders::path(dataPath_,QStringLiteral("movies")),
+            Localization::text(QStringLiteral("Записи ввода (*.krm);;Все файлы (*)")),{"krm"},[this](const QString& path){
+                showGamepadMenu(false);moviePending_=true;moviePendingMode_=2;updateMovieActions();
+                session_.playMovie(path);return true;
+            });
     });
     movieMenu_->addSeparator();
     movieTakeoverAction_ = movieMenu_->addAction(Localization::text(QStringLiteral("Перехватить управление")));
@@ -1311,14 +1324,12 @@ void MainWindow::buildMenus() {
     changeDiscAction_ = discDriveMenu_->addAction(Localization::text(QStringLiteral("Сменить диск…")));
     changeDiscAction_->setObjectName(QStringLiteral("changeDisc"));
     connect(changeDiscAction_, &QAction::triggered, this, [this] {
-        releaseInput();
         const QString initial = discIndex_ >= 0 && discIndex_ < discPaths_.size()
             ? QFileInfo(discPaths_[discIndex_]).absolutePath()
             : settings_.value(QStringLiteral("files/lastDirectory"), QDir::homePath()).toString();
-        const QString path = QFileDialog::getOpenFileName(this, Localization::text(QStringLiteral("Сменить диск")), initial,
-            Localization::text(QStringLiteral("Диски Sega CD (*.cue *.iso *.chd);;Все файлы (*)")));
-        if (!path.isEmpty()) session_.changeDisc(path);
-        view_->setFocus();
+        chooseInputFile(changeDiscAction_,Localization::text(QStringLiteral("Сменить диск")),initial,
+            Localization::text(QStringLiteral("Диски Sega CD (*.cue *.iso *.chd);;Все файлы (*)")),{"cue","iso","chd"},
+            [this](const QString& path){showGamepadMenu(false);session_.changeDisc(path);return true;});
     });
     ejectDiscAction_ = discDriveMenu_->addAction(Localization::text(QStringLiteral("Извлечь диск")));
     ejectDiscAction_->setObjectName(QStringLiteral("ejectDisc"));
@@ -1485,14 +1496,10 @@ void MainWindow::buildMenus() {
     loadFileAction_->setEnabled(false);
     connect(loadFileAction_, &QAction::triggered, this, [this] {
         if (!session_.hasGame() || loading_ || moviePending_ || achievementsHardcore_ || session_.networkClient()) return;
-        releaseInput();
-        const QString directory = DataFolders::path(dataPath_, QStringLiteral("states"));
-        const QString path = QFileDialog::getOpenFileName(this,
-            Localization::text(QStringLiteral("Загрузить из файла")), directory,
-            Localization::text(QStringLiteral("Сохранения Kega Refusion (*.krs);;Все файлы (*)")));
-        view_->setFocus();
-        if (path.isEmpty()) return;
-        session_.loadStateFromFile(QFileInfo(path).absoluteFilePath());
+        chooseInputFile(loadFileAction_,Localization::text(QStringLiteral("Загрузить из файла")),
+            DataFolders::path(dataPath_,QStringLiteral("states")),
+            Localization::text(QStringLiteral("Сохранения Kega Refusion (*.krs);;Все файлы (*)")),{"krs"},
+            [this](const QString& path){showGamepadMenu(false);session_.loadStateFromFile(QFileInfo(path).absoluteFilePath());return true;});
     });
     QMenu* slotMenu = emulationMenu->addMenu(Localization::text(QStringLiteral("Слот сохранения")));
     QActionGroup* slotGroup = new QActionGroup(this);
@@ -1604,13 +1611,12 @@ void MainWindow::buildMenus() {
     connect(shaderMmpxAction_, &QAction::triggered, this, [this] { applyShaderPreset(QStringLiteral(":/shaders/mmpx-advanced.glslp")); });
     shaderMenu->addSeparator();
     QAction* shaderLoad = shaderMenu->addAction(Localization::text(QStringLiteral("Загрузить GLSL-пресет…")));
-    connect(shaderLoad, &QAction::triggered, this, [this] {
-        releaseInput();
-        const QString path = QFileDialog::getOpenFileName(this, Localization::text(QStringLiteral("Загрузить GLSL-пресет")),
-            DataFolders::path(dataPath_, QStringLiteral("shaders")),
-            Localization::text(QStringLiteral("GLSL-пресеты (*.glslp);;GLSL-шейдеры (*.glsl)")));
-        if (!path.isEmpty()) applyShaderPreset(path);
-        view_->setFocus();
+    shaderLoad->setObjectName(QStringLiteral("shaderLoad"));
+    connect(shaderLoad, &QAction::triggered, this, [this,shaderLoad] {
+        chooseInputFile(shaderLoad,Localization::text(QStringLiteral("Загрузить GLSL-пресет")),
+            DataFolders::path(dataPath_,QStringLiteral("shaders")),
+            Localization::text(QStringLiteral("GLSL-пресеты (*.glslp);;GLSL-шейдеры (*.glsl)")),{"glslp","glsl"},
+            [this](const QString& path){return applyShaderPreset(path);});
     });
     shaderParametersAction_ = shaderMenu->addAction(Localization::text(QStringLiteral("Параметры…")));
     shaderParametersAction_->setObjectName(QStringLiteral("shaderParameters"));
@@ -2328,11 +2334,31 @@ void MainWindow::refreshInspection() {
     if (!inspectionTimer_->isActive()) inspectionTimer_->start();
 }
 
+void MainWindow::chooseInputFile(QAction* action,const QString& title,const QString& directory,
+                                  const QString& nativeFilter,const QStringList& suffixes,
+                                  std::function<bool(const QString&)> selected) {
+    if(!action||!action->isEnabled())return;
+    releaseInput();
+    if(gamepadMenuVisible_){
+        gamepadMenu_->chooseFile(title,directory,suffixes,[this,guard=QPointer<QAction>(action),selected=std::move(selected)](const QString& path){
+            // Conditions may change while the asynchronous browser is open.
+            if(!guard||!guard->isEnabled()||loading_||moviePending_||videoExporting_)return true;
+            return selected(path);
+        });
+        return;
+    }
+    const QString path=QFileDialog::getOpenFileName(this,title,directory,nativeFilter);
+    view_->setFocus();
+    if(!path.isEmpty()&&action->isEnabled())selected(path);
+}
+
 bool MainWindow::applyShaderPreset(const QString& path, int blarggFilter) {
     QString error;
     if (!view_->setShaderPreset(path, &error, blarggFilter)) {
         updateShaderActions();
-        if (!smokeTest_) QMessageBox::warning(this, Localization::text(QStringLiteral("Шейдер")), error);
+        if(gamepadMenuVisible_&&gamepadMenu_->filePicker()&&gamepadMenu_->filePicker()->isVisible())
+            gamepadMenu_->filePicker()->setMessage(error);
+        else if (!smokeTest_) QMessageBox::warning(this, Localization::text(QStringLiteral("Шейдер")), error);
         return false;
     }
     settings_.setValue(QStringLiteral("view/shaderPreset"), path);
@@ -2380,6 +2406,30 @@ void MainWindow::updateShaderActions() {
     shaderParametersAction_->setEnabled(!view_->shaderParameters().isEmpty());
 }
 
+bool MainWindow::setShaderParameter(const QString& id,double value) {
+    if(!view_->setShaderParameter(id,float(value)))return false;
+    settings_.setValue(shaderParameterPrefix(view_->shaderPreset())+id,value);return true;
+}
+void MainWindow::populateGamepadShaderParameters() {
+    gamepadShaderParameters_->clear();
+    const auto parameters=view_->shaderParameters();
+    for(const auto& parameter:parameters){
+        auto* action=gamepadShaderParameters_->addAction(Localization::text(parameter.label)+QStringLiteral(": %1").arg(parameter.value,0,'g',6));
+        action->setProperty("shaderParameterId",parameter.id);
+        action->setProperty("gamepadAdjustable",true);
+        connect(action,&QAction::triggered,this,[this,action]{adjustGamepadShaderParameter(action,1);});
+    }
+}
+void MainWindow::adjustGamepadShaderParameter(QAction* action,int direction) {
+    const QString id=action->property("shaderParameterId").toString();
+    for(const auto& parameter:view_->shaderParameters())if(parameter.id==id){
+        const double step=parameter.step>0?parameter.step:0.01;
+        const double value=std::clamp(double(parameter.value)+direction*step,double(parameter.minimum),double(parameter.maximum));
+        if(setShaderParameter(id,value))action->setText(Localization::text(parameter.label)+QStringLiteral(": %1").arg(value,0,'g',6));
+        return;
+    }
+}
+
 void MainWindow::editShaderParameters() {
     const auto parameters = view_->shaderParameters();
     if (parameters.isEmpty()) return;
@@ -2390,7 +2440,6 @@ void MainWindow::editShaderParameters() {
     auto* layout = new QVBoxLayout(&dialog);
     auto* form = new QFormLayout;
     layout->addLayout(form);
-    const QString prefix = shaderParameterPrefix(view_->shaderPreset());
     for (const auto& parameter : parameters) {
         auto* value = new QDoubleSpinBox(&dialog);
         value->setDecimals(6);
@@ -2399,8 +2448,8 @@ void MainWindow::editShaderParameters() {
         value->setValue(parameter.value);
         value->setObjectName(parameter.id);
         form->addRow(Localization::text(parameter.label), value);
-        connect(value, &QDoubleSpinBox::valueChanged, &dialog, [this, prefix, id = parameter.id](double selected) {
-            if (view_->setShaderParameter(id, float(selected))) settings_.setValue(prefix + id, selected);
+        connect(value, &QDoubleSpinBox::valueChanged, &dialog, [this, id = parameter.id](double selected) {
+            setShaderParameter(id,selected);
         });
     }
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close, &dialog);

@@ -13,7 +13,7 @@ class QThread;
 class GameLibrary final : public QObject {
     Q_OBJECT
 public:
-    struct Entry { QString path, system; qint64 size=0; bool directory=false; int member=-1; QString memberName; };
+    struct Entry { QString path, system; qint64 size=0; bool directory=false; int member=-1; QString memberName; bool parent=false; };
     static constexpr int MaxEntries=50000;
     static QString identity(QString path);
     static bool supported(const QString& path);
@@ -24,7 +24,7 @@ public:
     void load();
     void scan(const QStringList& roots);
     void cancelScan();
-    void browse(const QString& directory);
+    void browse(const QString& directory, const QStringList& suffixes = {});
     void browseArchive(const QString& path);
     void validate(const QStringList& paths);
     void stopTransient();

@@ -62,13 +62,14 @@ QString GameLibrary::systemFor(const QString& path) {
     return "Mega Drive";
 }
 QString GameLibrary::title(const Entry& entry) {
+    if(entry.parent)return QStringLiteral("..");
     return entry.directory?QFileInfo(entry.path).fileName():QFileInfo(entry.memberName.isEmpty()?entry.path:entry.memberName).completeBaseName();
 }
-static GameLibrary::Entry makeEntry(const QFileInfo& file) {
-    GameLibrary::Entry e; e.path=file.absoluteFilePath();e.directory=file.isDir();e.size=file.size();e.system=GameLibrary::systemFor(e.path);
+static GameLibrary::Entry makeEntry(const QFileInfo& file, bool inspectRom = true) {
+    GameLibrary::Entry e; e.path=file.absoluteFilePath();e.directory=file.isDir();e.size=file.size();e.system=inspectRom?GameLibrary::systemFor(e.path):file.suffix().toUpper();
     // Catalog hints only; the existing loader remains authoritative (including
     // patches, archives, headerless dumps and CD+32X boot-loader detection).
-    if(!e.directory && e.system=="Mega Drive") {
+    if(inspectRom && !e.directory && e.system=="Mega Drive") {
         QFile f(e.path);
         if(f.open(QIODevice::ReadOnly)) {
             const auto header=f.read(512);
@@ -165,9 +166,9 @@ void GameLibrary::scan(const QStringList& roots) {
     };launch(job);startPoll();emit changed();
 }
 void GameLibrary::cancelScan(){if(scan_){if(!scan_->replace)loaded_=false;scan_->cancel=true;scan_->space.wakeAll();}}
-void GameLibrary::browse(const QString& directory) {
+void GameLibrary::browse(const QString& directory,const QStringList& suffixes) {
     retire(browser_);browser_=std::make_shared<Job>();auto job=browser_;job->location=directory;
-    job->work=[job=job.get(),directory]{
+    job->work=[job=job.get(),directory,suffixes]{
         if(directory.isEmpty()) {
             QStringList roots{QDir::homePath()};for(const auto& f:QDir::drives())if(!roots.contains(f.absoluteFilePath()))roots.push_back(f.absoluteFilePath());
             for(const auto& p:roots){Entry e;e.path=p;e.directory=true;job->push(e);}
@@ -177,7 +178,7 @@ void GameLibrary::browse(const QString& directory) {
             else {
                 QDirIterator it(directory,QDir::Files|QDir::Dirs|QDir::NoDotAndDotDot|QDir::Readable);
                 int count=0;
-                while(it.hasNext()&&!job->cancel){it.next();const auto f=it.fileInfo();if(f.isDir()||supported(f.filePath())) {if(++count>10000){job->error=QStringLiteral("Достигнут предел папки (10000).");break;}if(!job->push(makeEntry(f)))break;}}
+                while(it.hasNext()&&!job->cancel){it.next();const auto f=it.fileInfo();if(f.isDir()||(suffixes.isEmpty()?supported(f.filePath()):suffixes.contains(f.suffix(),Qt::CaseInsensitive))) {if(++count>10000){job->error=QStringLiteral("Достигнут предел папки (10000).");break;}if(!job->push(makeEntry(f,suffixes.isEmpty())))break;}}
             }
         }
         job->done=true;

@@ -8,6 +8,7 @@
 #include "../core/DebugProject.h"
 #include <memory>
 #include <optional>
+#include <functional>
 #include "../core/Achievements.h"
 #include <array>
 
@@ -127,6 +128,9 @@ private:
     void scheduleInspection();
     void refreshInspection();
     void openGameDialog();
+    void chooseInputFile(QAction* action, const QString& title, const QString& directory,
+                         const QString& nativeFilter, const QStringList& suffixes,
+                         std::function<bool(const QString&)> selected);
     void setLoadingUi(bool loading, const QString& fileName = {});
     void saveScreenshot();
     void updateRecentMenu();
@@ -143,6 +147,9 @@ private:
     void resetAnalogMotion();
     bool applyShaderPreset(const QString& path, int blarggFilter = 0);
     void editShaderParameters();
+    bool setShaderParameter(const QString& id, double value);
+    void populateGamepadShaderParameters();
+    void adjustGamepadShaderParameter(QAction* action, int direction);
     void updateShaderActions();
     void setGameGearLcdEnabled(bool enabled);
     void releaseInput(bool preserveMenuModes = false);
@@ -198,6 +205,7 @@ private:
     QAction* gamepadThemeAction_ = nullptr;
     QAction* gamepadLowPassAction_ = nullptr;
     QMenu* gamepadSlotsMenu_ = nullptr;
+    QMenu* gamepadShaderParameters_ = nullptr;
     std::array<QMenu*,10> gamepadSlotMenus_{};
     std::array<QAction*,10> gamepadSaveSlots_{}, gamepadLoadSlots_{};
     QVector<qint64> gamepadSlotDates_;

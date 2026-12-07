@@ -13,6 +13,7 @@ public:
     enum class Page { Recent, All, Favorites, Files, Folders, Archive };
     explicit GamepadLibrary(GamepadMenu* parent, QSettings& settings, const QString& dataPath);
     void open();
+    void openFilePicker(const QString& title, const QString& directory, const QStringList& suffixes);
     void setRecent(const QStringList& paths);
     void navigate(MenuNavigation nav);
     void confirm(bool pressed, bool keyboard=false);
@@ -30,6 +31,7 @@ signals:
     void openRequested(const QString& path, int member, const QString& memberName, qint64 memberSize);
     void missingPaths(const QStringList& paths);
     void favoritesChanged();
+    void fileSelected(const QString& path);
 protected:
     void paintEvent(QPaintEvent*) override;
     void mouseMoveEvent(QMouseEvent*) override;
@@ -58,6 +60,9 @@ private:
     bool pointerInside_=false;
     struct Hit { QRect rect; int id; };
     QVector<Hit> hits_;
+    bool filePicker_=false;
+    QString pickerTitle_;
+    QStringList pickerSuffixes_;
     bool folderChoice_=false, keyboard_=false, pathKeyboard_=false, uppercase_=false;
     QString edit_;
     int key_=0;

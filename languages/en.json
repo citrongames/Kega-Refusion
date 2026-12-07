@@ -1956,6 +1956,13 @@
     "Параметры зафиксированы записью ввода": "Settings are locked by the input recording",
     "Пусто": "Empty",
     "Сохранить": "Save",
-    "Вернуться к меню": "Back"
+    "Вернуться к меню": "Back",
+    "Поиск файлов": "Find files",
+    "Файл больше недоступен. Выберите другой файл.": "The file is no longer available. Choose another file.",
+    "Нет подходящих файлов. Измените поиск или выберите другую папку.": "No matching files. Change the search or choose another folder.",
+    "%1 — открыть    %2 — назад": "%1 — open    %2 — back",
+    "Выйти из эмулятора?": "Exit the emulator?",
+    "Да, выйти": "Yes, exit",
+    "На уровень выше": "Parent folder"
   }
 }

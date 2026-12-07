@@ -28,21 +28,46 @@ GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
     setMouseTracking(true);
 #if QT_VERSION >= QT_VERSION_CHECK(6,5,0)
     connect(QGuiApplication::styleHints(), &QStyleHints::colorSchemeChanged, this, [this] {
-        if(theme_==Theme::Automatic && isVisible()){update();if(library_)library_->refresh();}
+        if(theme_==Theme::Automatic && isVisible()){update();if(library_)library_->refresh();if(filePicker_)filePicker_->refresh();}
     });
 #endif
     setAttribute(Qt::WA_StyledBackground, false);
 }
 void GamepadMenu::configureLibrary(QSettings& settings, const QString& dataPath) {
     if(library_)return;
+    settings_=&settings;dataPath_=dataPath;
     library_=new GamepadLibrary(this,settings,dataPath);library_->setGeometry(rect());
     connect(library_,&GamepadLibrary::backRequested,this,[this]{library_->hide();setFocus();});
 }
-void GamepadMenu::showLibrary() { if(library_){finishSlide();cancelPress();library_->setGeometry(rect());library_->open();} }
+void GamepadMenu::showLibrary() { if(library_){finishSlide();closeFilePicker();cancelPress();library_->setGeometry(rect());library_->open();} }
+GamepadLibrary* GamepadMenu::activeBrowser() const {
+    if(filePicker_&&filePicker_->isVisible())return filePicker_;
+    return library_&&library_->isVisible()?library_:nullptr;
+}
+void GamepadMenu::closeFilePicker() {
+    fileSelected_={};if(filePicker_)filePicker_->hide();
+}
+void GamepadMenu::chooseFile(const QString& title,const QString& directory,const QStringList& suffixes,
+                             std::function<bool(const QString&)> selected) {
+    if(!settings_||!isVisible()||!isEnabled())return;
+    finishSlide();cancelPress();
+    if(!filePicker_){
+        filePicker_=new GamepadLibrary(this,*settings_,dataPath_);
+        filePicker_->setObjectName(QStringLiteral("gamepadFilePicker"));
+        connect(filePicker_,&GamepadLibrary::backRequested,this,[this]{closeFilePicker();setFocus();});
+        connect(filePicker_,&GamepadLibrary::fileSelected,this,[this](const QString& path){
+            auto selected=fileSelected_;
+            if(selected&&isVisible()&&isEnabled()&&selected(path)){closeFilePicker();if(isVisible())setFocus();}
+        });
+    }
+    fileSelected_=std::move(selected);filePicker_->setGeometry(rect());
+    filePicker_->openFilePicker(title,directory,suffixes);
+}
 void GamepadMenu::setTheme(Theme theme) {
     if(theme_==theme)return;
     theme_=theme;
     if(library_)library_->refresh();
+    if(filePicker_)filePicker_->refresh();
     if(isVisible())update();
 }
 bool GamepadMenu::darkTheme() const {
@@ -55,7 +80,7 @@ bool GamepadMenu::darkTheme() const {
 }
 void GamepadMenu::changeEvent(QEvent* event) {
     if(event->type()==QEvent::PaletteChange || event->type()==QEvent::ApplicationPaletteChange)
-        if(isVisible()){update();if(library_)library_->refresh();}
+        if(isVisible()){update();if(library_)library_->refresh();if(filePicker_)filePicker_->refresh();}
     QWidget::changeEvent(event);
 }
 int GamepadMenu::tabAt(const QPoint& point) const {
@@ -78,13 +103,15 @@ int GamepadMenu::firstAt(int depth) const { if(depth>pages_.size())return depart
 int GamepadMenu::selectionAt(int depth) const { if(depth>pages_.size())return departingSelection_;return depth<pages_.size()?pages_[depth].parentSelection:selected_; }
 int GamepadMenu::rowAt(const QPoint& point,int depth) const {
     if(depth<0)depth=pages_.size();
+    const int bottom=bottomEntry(depth);
+    if(bottom>=0&&entryRect(depth,bottom).contains(point))return bottom;
     const auto area=rowsRect(depth);
     if(!area.contains(point))return -1;
     const int offset=point.y()-area.top();
     if(offset%rowHeight()>=rowHeight()-int(5*scale()))return -1;
     const int row=firstAt(depth)+offset/rowHeight();
     const int count=std::max(1,area.height()/rowHeight());
-    return row<visibleEntries(depth).size() && row<firstAt(depth)+count?row:-1;
+    return row<visibleEntries(depth).size() && row!=bottom && row<firstAt(depth)+count?row:-1;
 }
 void GamepadMenu::mouseMoveEvent(QMouseEvent* event) {
     if(!pointerMoved(event->globalPosition().toPoint()))return;
@@ -145,7 +172,7 @@ void GamepadMenu::addEntry(QAction* action, int section, bool adjustable) {
 }
 void GamepadMenu::setGameTitle(const QString& title) { if (title_ != title) { title_ = title; if (isVisible()) update(); } }
 void GamepadMenu::setDeviceHints(const QString& name, const QString& confirm, const QString& back) {
-    device_ = name; confirm_ = confirm; back_ = back; if (isVisible()) update();if(library_)library_->refresh();
+    device_ = name; confirm_ = confirm; back_ = back; if (isVisible()) update();if(library_)library_->refresh();if(filePicker_)filePicker_->refresh();
 }
 qreal GamepadMenu::scale() const { return std::clamp(std::min(height()/720.0, width()/1100.0), 0.72, 2.5); }
 QRect GamepadMenu::targetPanelRect(int depth) const {
@@ -182,7 +209,23 @@ void GamepadMenu::startSlide(QVector<QRect> from,int first) {
     slide_.start();
 }
 int GamepadMenu::rowHeight() const { return int(52*scale()); }
-QRect GamepadMenu::rowsRect(int depth) const { const int m = int(26*scale()); return panelRect(depth).adjusted(m, int(172*scale()), -m, -int(114*scale())); }
+int GamepadMenu::bottomEntry(int depth) const {
+    if(depth<0)depth=pages_.size();
+    if(depth!=0)return -1;
+    const auto rows=visibleEntries(depth);
+    return !rows.isEmpty()&&rows.last().action&&rows.last().action->property("gamepadBottom").toBool()?rows.size()-1:-1;
+}
+QRect GamepadMenu::rowsRect(int depth) const {
+    const int m=int(26*scale());
+    auto area=panelRect(depth).adjusted(m,int(172*scale()),-m,-int(114*scale()));
+    if(bottomEntry(depth)>=0)area.setBottom(area.bottom()-rowHeight()-int(14*scale()));
+    return area;
+}
+QRect GamepadMenu::entryRect(int depth,int row) const {
+    const auto area=rowsRect(depth);
+    const int y=row==bottomEntry(depth)?height()-int(114*scale())-rowHeight():area.y()+(row-firstAt(depth))*rowHeight();
+    return QRect(area.x(),y,area.width(),rowHeight()-int(5*scale()));
+}
 QVector<GamepadMenu::Entry> GamepadMenu::visibleEntries(int depth) const {
     if(depth<0)depth=pages_.size();
     QVector<Entry> rows;
@@ -202,8 +245,11 @@ void GamepadMenu::openPage(QMenu* menu) {
     finishSlide();const auto positions=columnPositions();const int first=firstDepth();
     clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;
     pages_.push_back({menu,selected_,first_});
-    menu->installEventFilter(this);selected_=1;first_=0;
+    const int initialSelection=menu->property("gamepadDefaultBack").toBool()?0:1;
+    menu->installEventFilter(this);selected_=initialSelection;first_=0;
     emit pageOpened(menu);
+    // Dynamic pages may remove/reinsert their actions while opening.
+    if(activePage()==menu)selected_=initialSelection;
     ensureSelection();startSlide(positions,first);update();
 }
 void GamepadMenu::clearPages() {
@@ -254,15 +300,25 @@ void GamepadMenu::ensureSelection() {
         int& first=depth<pages_.size()?pages_[depth].parentFirst:first_;
         selected=std::clamp(selected,0,std::max(0,int(rows.size())-1));
         const int count=std::max(1,rowsRect(depth).height()/rowHeight());
-        first=std::clamp(first,0,std::max(0,int(rows.size())-count));
-        if(selected<first)first=selected;
-        if(selected>=first+count)first=selected-count+1;
+        const int bottom=bottomEntry(depth),ordinary=rows.size()-(bottom>=0?1:0);
+        first=std::clamp(first,0,std::max(0,ordinary-count));
+        if(selected!=bottom){
+            if(selected<first)first=selected;
+            if(selected>=first+count)first=selected-count+1;
+        }
     }
 }
 QAction* GamepadMenu::selectedAction() const {
     const auto rows=visibleEntries(); return selected_ < rows.size() ? rows[selected_].action.data() : nullptr;
 }
-void GamepadMenu::resetSelection() { clearPages();if(library_)library_->hide(); section_=0; selected_=title_.isEmpty()?1:0; first_=0; ensureSelection(); update(); }
+void GamepadMenu::resetSelection() {
+    closeFilePicker();clearPages();if(library_)library_->hide();section_=0;selected_=first_=0;
+    if(title_.isEmpty()){
+        const auto rows=visibleEntries();
+        for(int i=0;i<rows.size();++i)if(rows[i].action&&rows[i].action->property("gamepadEmptyDefault").toBool()){selected_=i;break;}
+    }
+    ensureSelection();update();
+}
 void GamepadMenu::selectSection(int section) { clearPages();section_=section; selected_=first_=0; ensureSelection(); update(); }
 void GamepadMenu::usePointer() { if(cursor().shape()!=Qt::ArrowCursor)setCursor(Qt::ArrowCursor); }
 bool GamepadMenu::pointerMoved(const QPoint& point) {
@@ -274,7 +330,7 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     if (!isVisible() || !isEnabled()) return;
     if(!pointer)useNavigation();
     finishSlide();
-    if(library_&&library_->isVisible()){library_->navigate(navigation);return;}
+    if(auto* browser=activeBrowser()){browser->navigate(navigation);return;}
     clearMousePress();
     if(hoveredTab_>=0 || hoveredDepth_>=0){hoveredTab_=hoveredDepth_=hoveredRow_=-1;update();}
     const auto rows = visibleEntries();
@@ -295,7 +351,7 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     } else if (navigation == MenuNavigation::Confirm && entry.action->isEnabled()) activateAction(entry.action);
 }
 bool GamepadMenu::handleKey(QKeyEvent* event) {
-    if(library_&&library_->isVisible())return library_->handleKey(event);
+    if(auto* browser=activeBrowser())return browser->handleKey(event);
     if(event->type()==QEvent::KeyPress)useNavigation();
     const bool confirm=event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter || event->key()==Qt::Key_Space;
     if(confirm) {
@@ -317,14 +373,14 @@ bool GamepadMenu::handleKey(QKeyEvent* event) {
     }
     navigate(nav); return true;
 }
-void GamepadMenu::resizeEvent(QResizeEvent*) { finishSlide();clearMousePress();ensureSelection();if(library_)library_->setGeometry(rect()); }
+void GamepadMenu::resizeEvent(QResizeEvent*) { finishSlide();clearMousePress();ensureSelection();if(library_)library_->setGeometry(rect());if(filePicker_)filePicker_->setGeometry(rect()); }
 void GamepadMenu::clearMousePress() {
     if(pressedRow_<0 && pressedTab_<0)return;
     pressedRow_=pressedTab_=-1;pressedBounds_={};pressedInside_=false;pressedAction_.clear();pressSource_=PressSource::None;update();
 }
-void GamepadMenu::cancelPress() { clearMousePress();if(library_)library_->cancelPress(); }
+void GamepadMenu::cancelPress() { clearMousePress();if(library_)library_->cancelPress();if(filePicker_)filePicker_->cancelPress(); }
 void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
-    if(library_&&library_->isVisible()){library_->confirm(pressed,keyboard);return;}
+    if(auto* browser=activeBrowser()){browser->confirm(pressed,keyboard);return;}
     const auto source=keyboard?PressSource::Keyboard:PressSource::Gamepad;
     if(pressed) {
         finishSlide();useNavigation();
@@ -340,7 +396,7 @@ void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
         if(valid && isVisible() && isEnabled() && action->isEnabled())activateAction(action);
     }
 }
-void GamepadMenu::hideEvent(QHideEvent*) { clearPages();clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;unsetCursor();if(library_)library_->hide(); }
+void GamepadMenu::hideEvent(QHideEvent*) { closeFilePicker();clearPages();clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;unsetCursor();if(library_)library_->hide(); }
 void GamepadMenu::mousePressEvent(QMouseEvent* event) {
     usePointer();
     if(event->button()!=Qt::LeftButton || !isEnabled() || slide_.state()==QAbstractAnimation::Running)return;
@@ -349,8 +405,7 @@ void GamepadMenu::mousePressEvent(QMouseEvent* event) {
     const int tab=tabAt(point),depth=depthAt(point),row=depth>=0?rowAt(point,depth):-1;
     if(tab>=0) {pressedTab_=tab;pressedBounds_=QRect(tab*panelRect(0).width()/2,int(118*scale()),panelRect(0).width()/2,int(42*scale()));pressedInside_=true;pressSource_=PressSource::Mouse;update();return;}
     if(row<0)return;
-    const auto area=rowsRect(depth);
-    const QRect bounds(area.x(),area.y()+(row-firstAt(depth))*rowHeight(),area.width(),rowHeight()-int(5*scale()));
+    const QRect bounds=entryRect(depth,row);
     while(pages_.size()>depth)backPage();
     finishSlide();selected_=row;ensureSelection();
     auto* action=selectedAction();
@@ -421,7 +476,9 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
         fontSize(19,true);
         if(depth>0){
             auto* page=depth>pages_.size()?departingMenu_.data():pages_[depth-1].menu.data();
-            QString heading=page?page->title():Localization::text(QStringLiteral("Назад"));heading.remove(QLatin1Char('&'));
+            QString heading=page?page->property("gamepadHeading").toString():QString();
+            if(heading.isEmpty())heading=page?page->title():Localization::text(QStringLiteral("Назад"));
+            heading.remove(QLatin1Char('&'));
             label(QRect(column.x()+margin,int(119*s),column.width()-2*margin,int(40*s)),heading,accentText);
         }else for(int i=0;i<2;++i) {
             QRect tab(column.x()+margin+i*(column.width()-2*margin)/2,int(119*s),(column.width()-2*margin)/2,int(40*s));
@@ -432,9 +489,12 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
         }
         const auto rows=visibleEntries(depth); const auto area=rowsRect(depth);
         const int first=firstAt(depth),selected=selectionAt(depth); const int count=std::max(1,area.height()/rowHeight());
-        for(int n=first;n<std::min(int(rows.size()),first+count);++n) {
+        const int bottom=bottomEntry(depth),ordinary=rows.size()-(bottom>=0?1:0);
+        const int end=std::min(ordinary,first+count);
+        for(int index=first;index<end+(bottom>=0?1:0);++index) {
+            const int n=index==end?bottom:index;
             const auto& entry=rows[n]; auto* action=entry.action.data(); if(!action)continue;
-            QRect row(area.x(),area.y()+(n-first)*rowHeight(),area.width(),rowHeight()-int(5*s));
+            QRect row=entryRect(depth,n);
             const bool current=n==selected;
             const bool hover=hoveredDepth_==depth && hoveredRow_==n;
             if(current || hover) {
@@ -466,9 +526,9 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
                 p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y-5*s));p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y+5*s));
             }
         }
-        if(rows.size()>count) {
+        if(ordinary>count) {
             const int h=area.height(); p.fillRect(QRect(column.right()-8,area.y(),3,h),muted);
-            p.fillRect(QRect(column.right()-8,area.y()+h*first/rows.size(),3,std::max(6,h*count/int(rows.size()))),accent);
+            p.fillRect(QRect(column.right()-8,area.y()+h*first/ordinary,3,std::max(6,h*count/ordinary)),accent);
         }
         p.restore();
     }
