@@ -79,6 +79,7 @@ target_include_directories(core_host PUBLIC src third_party/libretro PRIVATE thi
 target_compile_definitions(core_host PRIVATE KEGA_VERSION="${PROJECT_VERSION}")
 target_link_libraries(core_host PUBLIC Qt6::Core Qt6::Gui rom_archive localization rcheevos PRIVATE kega_lua megald_media kega_archive kega_ggpo kega_libco Qt6::Network kega_video_deps)
 add_library(video_renderer STATIC
+    src/ui/UiPresentationTrace.cpp src/ui/UiPresentationTrace.h
     src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h src/ui/GamepadTextScroll.h
     src/ui/GamepadControls.cpp src/ui/GamepadControls.h
     src/ui/GamepadForm.cpp src/ui/GamepadForm.h

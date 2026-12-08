@@ -1,3 +1,4 @@
+#include "UiPresentationTrace.h"
 #include "PicoWindows.h"
 #include "i18n/Localization.h"
 #include "MainWindow.h"
@@ -918,9 +919,11 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
 #ifdef Q_OS_WIN
     qApp->installNativeEventFilter(this);
 #endif
+    presentationTrace_ = std::make_unique<UiPresentationTrace>(*this,*gamepadMenu_,*view_,dataPath_);
 }
 
 MainWindow::~MainWindow() {
+    presentationTrace_.reset();
     if (coverageTimer_) coverageTimer_->stop();
     if (coverageDialog_) {
         disconnect(coverageDialog_, nullptr, this, nullptr);

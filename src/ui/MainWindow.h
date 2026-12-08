@@ -24,6 +24,7 @@
 #include <QVector>
 
 class GamepadMenu;
+class UiPresentationTrace;
 class QAction;
 class QActionGroup;
 class QCloseEvent;
@@ -85,6 +86,7 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    std::unique_ptr<UiPresentationTrace> presentationTrace_;
     PicoWindows* picoWindows_ = nullptr;
     QMenu* picoMenu_ = nullptr;
     QMenu* gamepadExportPage_ = nullptr;

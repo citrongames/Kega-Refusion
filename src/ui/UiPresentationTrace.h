@@ -1,0 +1,52 @@
+#pragma once
+#include <QObject>
+#include <QAbstractNativeEventFilter>
+#include <QElapsedTimer>
+#include <QPointer>
+#include <QTimer>
+#include <array>
+#include <memory>
+class QWidget;
+class QOpenGLWidget;
+class QOpenGLContext;
+class QThread;
+class GamepadMenu;
+
+// Temporary, bounded diagnostics for the intermittent Windows menu flash.
+// Observation only: never changes HWNDs, focus, rendering or GL state.
+class UiPresentationTrace final : public QObject, public QAbstractNativeEventFilter {
+public:
+    UiPresentationTrace(QWidget& window, GamepadMenu& menu, QWidget& video, const QString& dataPath);
+    ~UiPresentationTrace() override;
+    void mark();
+    QString outputPath() const { return outputPath_; }
+    static constexpr int Capacity = 16384;
+protected:
+    bool eventFilter(QObject*, QEvent*) override;
+    bool nativeEventFilter(const QByteArray&, void*, qintptr*) override;
+private:
+    struct Event {
+        qint64 us=0;
+        quintptr object=0;
+        const char* kind=nullptr;
+        int target=0;
+        qint64 a=0,b=0,c=0,d=0,e=0;
+        char detail[48]{};
+    };
+    QWidget& window_;
+    GamepadMenu& menu_;
+    QWidget& video_;
+    QPointer<QOpenGLWidget> gpu_;
+    QPointer<QOpenGLContext> context_;
+    QString outputPath_, started_;
+    QElapsedTimer clock_;
+    QTimer heartbeat_, tail_;
+    std::array<Event,Capacity> ring_{};
+    quint64 total_=0;
+    int next_=0,count_=0;
+    std::unique_ptr<QThread> writer_;
+    int target(QObject*) const;
+    void add(const char*,QObject* = nullptr,qint64=0,qint64=0,qint64=0,qint64=0,qint64=0,const char* = nullptr);
+    void attachGpu(QObject*);
+    void flush();
+};
