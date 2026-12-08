@@ -3,9 +3,6 @@
 #include "GamepadLibrary.h"
 #include <QApplication>
 #include <QAbstractEventDispatcher>
-#include <QBackingStore>
-#include <QImage>
-#include <QOpenGLExtraFunctions>
 #include <QTimerEvent>
 #include <QDateTime>
 #include <QDir>
@@ -129,59 +126,11 @@ void UiPresentationTrace::attachGpu(QObject* object){
         }
         if(menu_.isVisible())add("compose-begin",gl);
     });
-    connect(gl,&QOpenGLWidget::frameSwapped,this,[this,gl]{if(menu_.isVisible()){add("frame-swapped",gl);probePresentedFrame();}});
+    connect(gl,&QOpenGLWidget::frameSwapped,this,[this,gl]{if(menu_.isVisible()){add("frame-swapped",gl);}});
     connect(gl,&QOpenGLWidget::aboutToResize,this,[this,gl]{add("gpu-resize-begin",gl);});
     connect(gl,&QOpenGLWidget::resized,this,[this,gl]{add("gpu-resize-end",gl);});
     connect(gl,&QObject::destroyed,this,[this](QObject* object){add("gpu-destroyed",object);});
 }
-void UiPresentationTrace::probePresentedFrame(){
-    // Observe the composed native window, NOT QOpenGLWidget::grabFramebuffer()
-    // (that contains only the game, before QWidget overlays are composited).
-    auto* ctx=QOpenGLContext::currentContext();
-    auto* surface=video_.windowHandle()?video_.windowHandle():window_.windowHandle();
-    if(!ctx || ctx->isOpenGLES() || ctx->surface()!=surface){
-        add("present-unavailable",gpu_,quintptr(ctx),ctx?quintptr(ctx->surface()):0,quintptr(surface));return;
-    }
-    auto* store=window_.backingStore();
-    auto* backing=store?dynamic_cast<QImage*>(store->paintDevice()):nullptr;
-    if(!backing || backing->isNull()){
-        add("present-no-backing",gpu_);return;
-    }
-    auto* gl=ctx->extraFunctions();
-    GLint fbo=0;gl->glGetIntegerv(GL_FRAMEBUFFER_BINDING,&fbo);
-    if(fbo){add("present-fbo",gpu_,fbo);return;}
-    const qreal dpr=surface->devicePixelRatio();
-    const int width=qRound(surface->width()*dpr),height=qRound(surface->height()*dpr);
-    if(width<32 || height<32)return;
-    const QPoint origin=video_.mapTo(&window_,QPoint());
-    const int y=8;
-    probeRow_.resize(size_t(width)*4);
-    GLint readBuffer=0,packBuffer=0,alignment=0,rowLength=0,skipRows=0,skipPixels=0;
-    gl->glGetIntegerv(GL_READ_BUFFER,&readBuffer);
-    gl->glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING,&packBuffer);
-    gl->glGetIntegerv(GL_PACK_ALIGNMENT,&alignment);
-    gl->glGetIntegerv(GL_PACK_ROW_LENGTH,&rowLength);
-    gl->glGetIntegerv(GL_PACK_SKIP_ROWS,&skipRows);
-    gl->glGetIntegerv(GL_PACK_SKIP_PIXELS,&skipPixels);
-    gl->glBindBuffer(GL_PIXEL_PACK_BUFFER,0);
-    gl->glPixelStorei(GL_PACK_ALIGNMENT,1);gl->glPixelStorei(GL_PACK_ROW_LENGTH,0);
-    gl->glPixelStorei(GL_PACK_SKIP_ROWS,0);gl->glPixelStorei(GL_PACK_SKIP_PIXELS,0);
-    gl->glReadBuffer(GL_FRONT);
-    const qint64 begin=clock_.nsecsElapsed()/1000;
-    gl->glReadPixels(0,height-1-y,width,1,GL_RGBA,GL_UNSIGNED_BYTE,probeRow_.data());
-    const qint64 cost=clock_.nsecsElapsed()/1000-begin;
-    gl->glReadBuffer(readBuffer);gl->glBindBuffer(GL_PIXEL_PACK_BUFFER,packBuffer);
-    gl->glPixelStorei(GL_PACK_ALIGNMENT,alignment);gl->glPixelStorei(GL_PACK_ROW_LENGTH,rowLength);
-    gl->glPixelStorei(GL_PACK_SKIP_ROWS,skipRows);gl->glPixelStorei(GL_PACK_SKIP_PIXELS,skipPixels);
-    for(int x:{8,width/2,width-9}){
-        const QPoint point(qRound(origin.x()*dpr)+x,qRound(origin.y()*dpr)+y);
-        if(!backing->rect().contains(point))continue;
-        const auto* pixel=probeRow_.data()+x*4;
-        const auto actual=qRgb(pixel[0],pixel[1],pixel[2]);
-        add("present-pixel",gpu_,x,y,backing->pixelColor(point).rgb(),actual,cost);
-    }
-}
-
 bool UiPresentationTrace::eventFilter(QObject* object,QEvent* event){
     const auto type=event->type();
     if(type==QEvent::Show || type==QEvent::Polish)attachGpu(object);
@@ -256,7 +205,7 @@ void UiPresentationTrace::flush(){
     std::vector<Event> events;events.reserve(batchCount);
     for(int i=0;i<batchCount;++i)events.push_back(ring_[(next_-batchCount+i+Capacity)%Capacity]);
     QString header;QTextStream meta(&header);
-    meta<<"Kega menu presentation trace v3 automatic\nStarted UTC: "<<started_<<"\nSaved UTC: "<<QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
+    meta<<"Kega menu presentation trace v4 automatic\nStarted UTC: "<<started_<<"\nSaved UTC: "<<QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
         <<"\nApplication: "<<QCoreApplication::applicationVersion()<<" Qt: "<<qVersion()<<" OS: "<<QSysInfo::prettyProductName()
         <<"\nRecords retained: "<<count_<<" total: "<<total_<<" capacity: "<<Capacity<<" batch: "<<batchCount<<" overwritten-before-write: "<<dropped<<"\n";
     meta<<"Targets: 0 other, 1 main, 2 menu, 3 video, 4 GL, 5 library, 6 file picker\n"
@@ -266,7 +215,7 @@ void UiPresentationTrace::flush(){
         <<"focus-changed: a=old object,b=old target,c=new target. heartbeat (Windows): focus,foreground,active HWND.\n"
         <<"compose-begin/frame-swapped describe Qt composition, not proof of physical monitor presentation.\n"
         <<"dispatch-begin: event type, serial, depth, timer ID, class/name; dispatch-end: event type, duration us, serial, depth.\n"
-        <<"present-pixel: native x,y, backing-store RGB, GL_FRONT RGB, readback us. These are app buffers, not physical scanout.\n"
+        <<"GPU readback removed: this trace does not read framebuffers or wait for GPU completion.\n"
         <<"No screenshots, ROM data or typed text are recorded. Automatic incremental flush every 2 seconds and on exit. No marker key.\n";
     for(auto* w:{&window_,static_cast<QWidget*>(&menu_),&video_,static_cast<QWidget*>(gpu_.data())})if(w){
         const auto rect=w->geometry();meta<<"Widget "<<target(w)<<" object="<<quintptr(w)<<" hwnd="<<w->internalWinId()<<" visible="<<w->isVisible()

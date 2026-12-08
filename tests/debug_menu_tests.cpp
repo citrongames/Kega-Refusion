@@ -1875,11 +1875,7 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     until([&]{QFile f(presentationLog);if(f.open(QIODevice::ReadOnly))presentation=f.readAll();
         return presentation.contains("page-open")&&(!gpu||(presentation.contains("compose-begin")&&presentation.contains("frame-swapped")&&presentation.contains("gl-context")));},
         "automatic real-window trace missed navigation/GL composition");
-    if(gpu){
-        require(presentation.contains("present-pixel")||presentation.contains("present-unavailable")||presentation.contains("present-fbo")||presentation.contains("present-no-backing"),
-                "composed frame probe did not report its result");
-        std::printf("Composed front-buffer probe: %s\n",presentation.contains("present-pixel")?"pixels available":"backend unavailable (reported)");
-    }
+
 
     // Repeated keyboard scrolling, including key repeats against both shelf
     // ends, must keep native focus on the library, not the covered video.
