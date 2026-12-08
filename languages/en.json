@@ -2,6 +2,10 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "Удержание %1 — действия": "Hold %1 for actions",
+    "Убрать из недавних": "Remove from recent",
+    "Убрать из избранного": "Remove from favorites",
+    "Добавить в избранное": "Add to favorites",
     "Авто (%1)": "Auto (%1)",
     "Ось %1": "Axis %1",
     "Звонить": "Call",

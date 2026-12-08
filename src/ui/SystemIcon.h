@@ -4,9 +4,9 @@
 #include <QString>
 #include <algorithm>
 
-// Monochrome console silhouettes in logical coordinates, independent of fonts
-// and screen DPI. The browser supplies its existing catalog hint; never inspect
-// files while painting. Unknown formats remain a generic file, not a guessed MD.
+// Original monochrome hardware silhouettes. Use catalog hints, never file IO
+// or font glyphs, while painting. Logical coordinates keep the strokes crisp
+// on every monitor and allow the same drawings in rows, filters and previews.
 namespace SystemIcon {
 inline void draw(QPainter& p, QRectF rect, const QString& system, QColor color,
                  bool directory = false, bool parent = false) {
@@ -14,8 +14,8 @@ inline void draw(QPainter& p, QRectF rect, const QString& system, QColor color,
     p.setRenderHint(QPainter::Antialiasing);
     const qreal size = std::min(rect.width(), rect.height());
     p.translate(rect.center() - QPointF(size / 2, size / 2));
-    p.scale(size / 40, size / 40);
-    p.setPen(QPen(color, 1.8, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.scale(size / 64, size / 64);
+    p.setPen(QPen(color, 2.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
     p.setBrush(Qt::NoBrush);
     auto line = [&](qreal x1, qreal y1, qreal x2, qreal y2) {
         p.drawLine(QPointF(x1, y1), QPointF(x2, y2));
@@ -23,74 +23,104 @@ inline void draw(QPainter& p, QRectF rect, const QString& system, QColor color,
     auto box = [&](qreal x, qreal y, qreal w, qreal h, qreal radius = 2) {
         p.drawRoundedRect(QRectF(x, y, w, h), radius, radius);
     };
-    auto dot = [&](qreal x, qreal y, qreal radius = 1) {
+    auto dot = [&](qreal x, qreal y, qreal radius = 1.6) {
         p.drawEllipse(QPointF(x, y), radius, radius);
     };
     if (directory) {
         QPainterPath path;
-        path.moveTo(4, 31); path.lineTo(4, 11); path.lineTo(15, 11);
-        path.lineTo(19, 15); path.lineTo(36, 15); path.lineTo(36, 31); path.closeSubpath();
+        path.moveTo(6, 50); path.lineTo(6, 18); path.lineTo(24, 18);
+        path.lineTo(30, 24); path.lineTo(58, 24); path.lineTo(58, 50); path.closeSubpath();
         p.drawPath(path);
-        if (parent) { line(20, 27, 20, 19); line(16, 23, 20, 19); line(24, 23, 20, 19); }
+        if (parent) { line(32, 44, 32, 30); line(25, 37, 32, 30); line(39, 37, 32, 30); }
+    } else if (system.isEmpty()) {
+        // All systems, distinct from an unknown file or an archive.
+        for (int y : {11, 36}) for (int x : {11, 36}) box(x, y, 17, 17, 3);
     } else if (system == QLatin1String("Mega Drive")) {
-        box(3, 10, 34, 22, 4);
-        p.drawEllipse(QRectF(13, 12, 19, 17));
-        box(15, 16, 15, 3, 0.6);
-        line(7, 15, 10, 15); line(7, 21, 10, 21);
-        box(9, 29, 6, 3, 0.6); box(24, 29, 6, 3, 0.6);
+        // Model 1: asymmetric case, circular cartridge housing, left controls.
+        QPainterPath shell;
+        shell.moveTo(8, 10); shell.lineTo(45, 10); shell.quadTo(59, 10, 59, 24);
+        shell.lineTo(59, 48); shell.quadTo(59, 53, 54, 53); shell.lineTo(10, 53);
+        shell.quadTo(5, 53, 5, 48); shell.lineTo(5, 14); shell.quadTo(5, 10, 8, 10);
+        p.drawPath(shell);
+        p.drawEllipse(QRectF(22, 12, 32, 31));
+        box(26, 22, 24, 5, 1);
+        for (int y : {16, 21, 26}) line(9, y, 16, y);
+        line(12, 33, 12, 43); line(9, 36, 15, 36);
+        box(20, 44, 6, 4, 1); line(7, 49, 56, 49);
     } else if (system == QLatin1String("Master System")) {
-        QPolygonF outline{QPointF(8, 11), QPointF(32, 11), QPointF(37, 29), QPointF(3, 29)};
-        p.drawPolygon(outline);
-        line(7, 20, 34, 20); box(12, 14, 16, 3, 0.6);
-        box(9, 24, 4, 2, 0.5); box(27, 24, 4, 2, 0.5);
+        // Model 1: angular two-level wedge, rear slot and recessed front panel.
+        QPainterPath shell;
+        shell.moveTo(10, 12); shell.lineTo(54, 12); shell.lineTo(60, 39);
+        shell.lineTo(58, 51); shell.lineTo(6, 51); shell.lineTo(4, 39); shell.closeSubpath();
+        p.drawPath(shell); line(5, 39, 59, 39);
+        box(20, 17, 25, 5, 0.6); line(14, 29, 49, 29);
+        box(10, 42, 7, 4, 0.6); box(23, 42, 7, 4, 0.6); box(40, 42, 13, 5, 0.6);
     } else if (system == QLatin1String("Game Gear")) {
-        box(2, 9, 36, 23, 6); box(12, 13, 16, 15, 1);
-        line(5, 20, 9, 20); line(7, 18, 7, 22);
-        dot(31, 23); dot(34, 19);
+        QPainterPath shell;
+        shell.moveTo(14, 13); shell.lineTo(50, 13); shell.cubicTo(58, 13, 61, 20, 61, 33);
+        shell.cubicTo(61, 46, 57, 51, 49, 51); shell.lineTo(15, 51);
+        shell.cubicTo(7, 51, 3, 46, 3, 33); shell.cubicTo(3, 20, 6, 13, 14, 13);
+        p.drawPath(shell); box(19, 18, 27, 26, 2); box(23, 22, 19, 18, 1);
+        line(7, 30, 15, 30); line(11, 26, 11, 34);
+        dot(51, 33, 2.1); dot(56, 27, 2.1); line(51, 20, 54, 20);
+        line(49, 43, 53, 39); line(53, 45, 57, 41);
     } else if (system == QLatin1String("SG-1000")) {
-        box(3, 11, 34, 20, 2); box(13, 14, 17, 4, 0.6);
-        for (int x = 14; x <= 29; x += 3) line(x, 22, x, 26);
-        dot(8, 25); line(5, 31, 5, 34); line(35, 31, 35, 34);
+        // Broad white case with the inset dark cartridge/ventilation panel.
+        box(5, 12, 54, 40, 3); box(15, 16, 35, 29, 1);
+        box(20, 20, 25, 5, 0.6);
+        for (int x = 20; x <= 45; x += 5) line(x, 32, x, 40);
+        line(9, 22, 9, 30); dot(10, 44); line(9, 52, 9, 55); line(55, 52, 55, 55);
     } else if (system == QLatin1String("32X")) {
-        QPainterPath path;
-        path.moveTo(13, 33); path.lineTo(13, 25); path.cubicTo(1, 25, 2, 10, 11, 8);
-        path.quadTo(20, 5, 29, 8); path.cubicTo(38, 10, 39, 25, 27, 25);
-        path.lineTo(27, 33); path.closeSubpath(); p.drawPath(path);
-        box(10, 12, 20, 4, 1); line(17, 29, 23, 29);
+        QPainterPath shell;
+        shell.moveTo(21, 55); shell.lineTo(21, 43); shell.cubicTo(10, 41, 5, 33, 7, 22);
+        shell.cubicTo(8, 12, 18, 8, 32, 8); shell.cubicTo(46, 8, 56, 12, 57, 22);
+        shell.cubicTo(59, 33, 54, 41, 43, 43); shell.lineTo(43, 55); shell.closeSubpath();
+        p.drawPath(shell); box(16, 16, 32, 7, 2);
+        p.drawArc(QRectF(10, 12, 44, 27), 185 * 16, 170 * 16);
+        line(26, 48, 38, 48); line(26, 52, 38, 52);
     } else if (system == QLatin1String("Sega CD")) {
-        box(3, 7, 34, 21, 3); box(3, 28, 34, 7, 1);
-        p.drawEllipse(QRectF(17, 11, 16, 13)); line(19, 17, 31, 17);
-        box(6, 30, 19, 3, 0.6); dot(31, 31.5);
-        line(7, 14, 11, 14); line(7, 20, 11, 20);
+        // Model 2: tray on the right, matching small MD deck on the left.
+        QPainterPath shell;
+        shell.moveTo(5, 10); shell.lineTo(31, 10); shell.lineTo(31, 20);
+        shell.lineTo(51, 20); shell.quadTo(59, 20, 59, 28); shell.lineTo(59, 49);
+        shell.quadTo(59, 53, 55, 53); shell.lineTo(5, 53); shell.closeSubpath();
+        p.drawPath(shell); box(9, 15, 18, 5, 1); line(5, 41, 31, 41);
+        p.drawEllipse(QRectF(33, 24, 22, 21)); dot(44, 34.5, 2);
+        box(10, 44, 6, 4, 1); box(22, 44, 6, 4, 1); line(40, 49, 49, 49);
     } else if (system == QLatin1String("MegaLD")) {
-        box(2, 11, 36, 20, 2); box(6, 15, 24, 8, 1);
-        line(9, 19, 27, 19); dot(34, 18);
-        box(6, 26, 13, 3, 0.6); line(24, 27, 28, 27); line(32, 27, 34, 27);
+        // LaserActive face: wide LD tray above PAC bay and display/transport.
+        box(3, 15, 58, 35, 2); box(8, 20, 39, 11, 1);
+        line(12, 25, 42, 25); dot(54, 25, 2);
+        box(8, 36, 22, 9, 1); box(36, 35, 20, 5, 0.6);
+        for (int x : {38, 45, 52}) line(x, 45, x + 3, 45);
+        line(9, 50, 9, 53); line(55, 50, 55, 53);
     } else if (system == QLatin1String("Sega Pico")) {
+        // Open Storyware book, hinge, tablet, directional pad and tethered pen.
         QPainterPath book;
-        book.moveTo(5, 17); book.lineTo(5, 5); book.quadTo(12, 3, 20, 6);
-        book.quadTo(28, 3, 35, 5); book.lineTo(35, 17);
-        book.quadTo(27, 15, 20, 18); book.quadTo(13, 15, 5, 17);
-        p.drawPath(book); line(20, 6, 20, 18);
-        box(3, 21, 34, 15, 3); box(13, 24, 17, 9, 1);
-        dot(8, 28, 1.5); line(33, 25, 33, 32);
+        book.moveTo(8, 26); book.lineTo(8, 6); book.quadTo(19, 3, 32, 7);
+        book.quadTo(45, 3, 56, 6); book.lineTo(56, 26);
+        book.quadTo(44, 23, 32, 27); book.quadTo(20, 23, 8, 26);
+        p.drawPath(book); line(32, 7, 32, 27);
+        box(4, 31, 53, 28, 4); box(22, 36, 28, 18, 2);
+        line(9, 40, 17, 40); line(13, 36, 13, 44); dot(13, 51, 3);
+        line(60, 35, 60, 49); line(58, 52, 60, 49);
     } else if (system == QLatin1String("Firecore")) {
-        QPainterPath pad;
-        pad.moveTo(10, 11); pad.cubicTo(6, 11, 3, 18, 3, 27);
-        pad.cubicTo(3, 35, 9, 32, 14, 26); pad.lineTo(26, 26);
-        pad.cubicTo(31, 32, 37, 35, 37, 27); pad.cubicTo(37, 18, 34, 11, 30, 11);
-        pad.closeSubpath(); p.drawPath(pad);
-        line(8, 19, 14, 19); line(11, 16, 11, 22);
-        dot(27, 20); dot(31, 17); line(18, 21, 21, 21);
+        // AtGames Classic console: a compact rectangular deck, not a gamepad.
+        QPainterPath shell;
+        shell.moveTo(15, 14); shell.lineTo(49, 14); shell.quadTo(57, 14, 59, 25);
+        shell.lineTo(60, 46); shell.quadTo(60, 52, 53, 52); shell.lineTo(11, 52);
+        shell.quadTo(4, 52, 4, 46); shell.lineTo(5, 25); shell.quadTo(7, 14, 15, 14);
+        p.drawPath(shell); box(14, 21, 36, 6, 2); line(9, 40, 55, 40);
+        dot(14, 33, 2); dot(50, 33, 2); box(14, 44, 10, 5, 1); box(40, 44, 10, 5, 1);
     } else {
         QPainterPath file;
-        file.moveTo(10, 4); file.lineTo(24, 4); file.lineTo(31, 11);
-        file.lineTo(31, 36); file.lineTo(10, 36); file.closeSubpath();
-        p.drawPath(file); line(24, 4, 24, 11); line(24, 11, 31, 11);
+        file.moveTo(16, 6); file.lineTo(38, 6); file.lineTo(49, 17);
+        file.lineTo(49, 58); file.lineTo(16, 58); file.closeSubpath();
+        p.drawPath(file); line(38, 6, 38, 17); line(38, 17, 49, 17);
         if (system == QLatin1String("ZIP / 7z")) {
-            for (int y = 15; y <= 27; y += 4) line(18, y, 22, y);
-            box(18, 30, 4, 3, 0.5);
-        } else { line(15, 20, 26, 20); line(15, 26, 26, 26); }
+            for (int y = 24; y <= 42; y += 6) line(29, y, 35, y);
+            box(29, 47, 6, 5, 0.6);
+        } else { line(24, 31, 42, 31); line(24, 41, 42, 41); }
     }
     p.restore();
 }

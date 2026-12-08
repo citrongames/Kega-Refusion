@@ -34,6 +34,7 @@ signals:
     void openRequested(const QString& path, int member, const QString& memberName, qint64 memberSize);
     void missingPaths(const QStringList& paths);
     void favoritesChanged();
+    void recentRemoved(const QString& path);
     void fileSelected(const QString& path);
 protected:
     void paintEvent(QPaintEvent*) override;
@@ -52,7 +53,7 @@ private:
     int layout_=0;
     QString layoutName_;
     bool altGr_=false;
-    QTimer rebuild_;
+    QTimer rebuild_, hold_;
     bool rowsPending_=false;
     QStringList recent_,favorites_,roots_;
     QString query_,filter_,directory_,message_;
@@ -114,7 +115,11 @@ private:
     int popupRows() const;
     QVector<QRect> toolbarRects() const;
     QRect actionsRect() const;
-    bool actionsOpen_=false,details_=false,systemsOpen_=false;
+    bool actionsOpen_=false,details_=false,systemsOpen_=false,contextOpen_=false;
+    bool canOpenContext(int id) const;
+    void startHold();
+    void closeActions();
+    void removeRecent();
     QStringList systemChoices_;
     int detailScroll_=0,detailMaxScroll_=0;
     int actionSelection_=0;

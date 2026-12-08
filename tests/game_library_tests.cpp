@@ -324,6 +324,56 @@ int main(int argc,char** argv){
     menu.hide();waitUntil([&]{return picker->catalog()->idle();});
     require(picker->rows().isEmpty()&&menu.findChildren<GamepadLibrary*>().size()==2,"picker retained rows or accumulated widgets");
     require(!picker->catalog()->image(source),"file picker requested game pictures");
+    // A held confirm belongs to the selected game, not to the popup it opens.
+    // Use real down/up events for all three input sources and async row refresh.
+    {
+        const auto dir=root.filePath("context");QDir().mkpath(dir);
+        const auto first=dir+"/First.md",second=dir+"/Second.gg";
+        write(first,"context first");write(second,"context second");
+        for(const auto& ext:QStringList{"sms","sg","32x","cue","mmi","pco","atf"})
+            write(dir+"/Console."+ext,QByteArray("context ")+ext.toUtf8());
+        QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
+        prefs.setValue("recent/files",QStringList{first,second});prefs.setValue("library/folders",QStringList{dir});
+        GamepadMenu host;host.setTheme(GamepadMenu::Theme::Dark);host.configureLibrary(prefs,dir);host.resize(1280,720);host.show();host.showLibrary();
+        auto* browser=host.library();waitUntil([&]{return browser->catalog()->idle();});settle(250);browser->selectPage(GamepadLibrary::Page::Recent);
+        int launches=0,removed=0;QString removedPath;
+        QObject::connect(browser,&GamepadLibrary::openRequested,[&](const QString&,int,const QString&,qint64){++launches;});
+        QObject::connect(browser,&GamepadLibrary::recentRemoved,[&](const QString& path){++removed;removedPath=path;});
+        browser->confirm(true);settle(800);
+        require(launches==0,"held gamepad confirm launched game");
+        browser->setRecent({second,first});settle(50);
+        require(browser->rows().first().path==first,"async update moved context target");
+        browser->confirm(false);
+        browser->navigate(MenuNavigation::Down);browser->confirm(true);browser->confirm(false);
+        require(launches==0&&prefs.value("library/favorites").toStringList()==QStringList{first},"hold release activated popup or changed wrong favorite");
+        QKeyEvent keyDown(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier),keyUp(QEvent::KeyRelease,Qt::Key_Return,Qt::NoModifier);
+        browser->handleKey(&keyDown);settle(800);browser->handleKey(&keyUp);
+        if(const auto out=qEnvironmentVariable("KEGA_CONTEXT_SCREENSHOT");!out.isEmpty())require(host.grab().save(out),"context screenshot failed");
+        browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Down);browser->confirm(true);browser->confirm(false);
+        require(removed==1&&removedPath==first&&prefs.value("recent/files").toStringList()==QStringList{second},"context remove did not update only recents");
+        require(QFileInfo::exists(first)&&prefs.value("library/favorites").toStringList().contains(first),"remove recent touched ROM or favorite");
+        require(browser->catalog()->entries().size()==9,"remove recent removed catalog entry");
+        // The same removal is available in the existing Recent > Actions list.
+        focusToolbar(browser);browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Confirm);
+        browser->navigate(MenuNavigation::Up);browser->navigate(MenuNavigation::Confirm);
+        require(removed==2&&removedPath==second&&browser->rows().isEmpty()&&QFileInfo::exists(second),"Actions did not remove the last recent safely");
+        browser->selectPage(GamepadLibrary::Page::Favorites);browser->grab();
+        QMouseEvent down(QEvent::MouseButtonPress,QPointF(90,249),QPointF(90,249),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+        QMouseEvent up(QEvent::MouseButtonRelease,QPointF(90,249),QPointF(90,249),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+        QApplication::sendEvent(browser,&down);settle(800);QApplication::sendEvent(browser,&up);
+        browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);
+        require(launches==0&&prefs.value("library/favorites").toStringList().isEmpty()&&browser->rows().isEmpty(),"held mouse click launched game or failed to remove favorite");
+        browser->selectPage(GamepadLibrary::Page::All);browser->confirm(true);settle(50);browser->cancelPress();settle(750);browser->confirm(false);
+        require(launches==0,"cancelled hold launched game");
+        browser->confirm(true);browser->confirm(false);require(launches==1,"short click stopped launching games");
+        browser->confirm(true);host.hide();settle(750);browser->confirm(false);require(launches==1,"hidden browser retained held press");host.show();host.showLibrary();browser->selectPage(GamepadLibrary::Page::All);
+        if(const auto out=qEnvironmentVariable("KEGA_SYSTEM_ICONS_SCREENSHOT");!out.isEmpty())require(host.grab().save(out),"system icons screenshot failed");
+        focusToolbar(browser);browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Confirm);
+        if(const auto out=qEnvironmentVariable("KEGA_SYSTEM_FILTER_SCREENSHOT");!out.isEmpty())require(host.grab().save(out),"system filter screenshot failed");
+        host.setTheme(GamepadMenu::Theme::Light);
+        if(const auto out=qEnvironmentVariable("KEGA_SYSTEM_FILTER_LIGHT_SCREENSHOT");!out.isEmpty())require(host.grab().save(out),"light system filter screenshot failed");
+        browser->navigate(MenuNavigation::Back);host.hide();waitUntil([&]{return browser->catalog()->idle();});
+    }
     // Larger inventory: event-loop heartbeats continue and rows are bounded.
     root.mkpath("many");for(int i=0;i<1200;++i)write(root.filePath(QString("many/Game %1.sms").arg(i)),QByteArray("original fixture ")+QByteArray::number(i));
     int heartbeats=0;QTimer pulse;QObject::connect(&pulse,&QTimer::timeout,[&]{++heartbeats;});pulse.start(1);finished=false;clock.restart();catalog.scan({root.filePath("many")});waitUntil([&]{return finished;});

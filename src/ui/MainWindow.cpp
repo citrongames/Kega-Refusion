@@ -969,6 +969,11 @@ void MainWindow::createGamepadMenu() {
         settings_.setValue(QStringLiteral("recent/files"),recentPaths_);
         updateRecentMenu();
     });
+    connect(gamepadMenu_->library(),&GamepadLibrary::recentRemoved,this,[this](const QString& path) {
+        recentPaths_.removeAll(path);
+        settings_.setValue(QStringLiteral("recent/files"),recentPaths_);
+        updateRecentMenu();
+    });
     auto add = [this](const QString& text, int section, auto callback) {
         auto* action = new QAction(Localization::text(text), this);
         connect(action, &QAction::triggered, this, callback);
