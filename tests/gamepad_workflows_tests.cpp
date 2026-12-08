@@ -133,9 +133,13 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
             auto* root=menu.activePage();auto* row=root->actions().value(1);
             check(row->text()==entry.title+"0"&&!row->icon().isNull(),"achievement title/badge missing");
             check(row->property("gamepadSubtitle").toString().contains("5"),"achievement status summary missing");
-            check(!row->menu()&&row->property("gamepadInformation").toBool(),"achievement still has redundant detail page");
-            menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Confirm);menu.navigate(MenuNavigation::Right);
-            check(menu.activePage()==root&&menu.selectedAction()==row,"read-only achievement opened a page or lost selection");
+            check(row->menu(),"achievement detail page missing");
+            menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Confirm);
+            auto* detail=menu.activePage();check(detail&&detail!=root,"achievement details did not open");
+            for(auto* field:detail->actions())check(!field->menu()&&field->property("gamepadInformation").toBool(),"achievement information opens redundant nested page");
+            menu.navigate(MenuNavigation::Right);menu.navigate(MenuNavigation::Confirm);
+            check(menu.activePage()==detail,"information field opened another page");
+            menu.navigate(MenuNavigation::Back);check(menu.activePage()==root,"details Back did not return to achievements");
             check(requested>0&&requested<12,"badge loading exceeded visible rows");
             int count=0;for(auto* a:root->actions()){if(a->property("gamepadModelIndex").isValid())++count;check(a->text()!=QStringLiteral("Следующие")&&a->text()!=QStringLiteral("Предыдущие"),"pagination still present");}check(count==120,"continuous list lost rows");
             if(const auto dir=qEnvironmentVariable("KEGA_WORKFLOW_SCREENSHOTS");!dir.isEmpty()){QDir().mkpath(dir);check(menu.grab().save(QDir(dir).filePath("achievements.png")),"achievement screenshot");}

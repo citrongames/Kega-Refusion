@@ -159,8 +159,8 @@ public:
                 }
             });
         }
-        auto* detail=achievements?nullptr:new QMenu(list);
-        if(detail)connect(&ui,&GamepadMenu::pageOpened,detail,[this,detail,table](QMenu* page){
+        auto* detail=new QMenu(list);
+        connect(&ui,&GamepadMenu::pageOpened,detail,[this,detail,table](QMenu* page){
                     const auto anchor=detail->property("gamepadModelIndex").value<QPersistentModelIndex>();
                     if(page!=detail||!anchor.isValid())return;
                     qDeleteAll(detail->findChildren<QMenu*>(QString(),Qt::FindDirectChildrenOnly));detail->clear();
@@ -175,8 +175,7 @@ public:
                         else if(flags&Qt::ItemIsEditable)connect(a,&QAction::triggered,this,[this,index,model,heading,a]{if(!index.isValid())return;auto text=ui.inputDialog(heading,index.data().toString(),3);if(!text.isNull())model->setData(index,text);a->setText(heading+" "+index.data().toString());refresh();});
                         else {
                             const QString body=index.data(Qt::ToolTipRole).toString().isEmpty()?display:index.data(Qt::ToolTipRole).toString();
-                            if(body.size()>70||body.contains('\n')){auto* info=new QMenu(heading,detail);info->setProperty("gamepadBody",body);a->setMenu(info);}
-                            else {a->setEnabled(false);a->setProperty("gamepadInformation",true);a->setProperty("gamepadHint",body);}
+                            a->setEnabled(false);a->setProperty("gamepadInformation",true);a->setProperty("gamepadHint",body);
                         }
                     }
                 });
@@ -190,10 +189,7 @@ public:
             QAction* before=nullptr;for(auto* a:list->actions())if(!a->property("gamepadListHeader").toBool()){before=a;break;}
             auto insert=[&](QAction* a){list->insertAction(before,a);state->actions.push_back(a);};
             for(int row=0;row<model->rowCount();++row){
-                auto* a=new QAction(list);
-                if(detail)a->setMenu(detail);
-                else {a->setEnabled(false);a->setProperty("gamepadInformation",true);}
-                insert(a);
+                auto* a=new QAction(list);a->setMenu(detail);insert(a);
                 QPersistentModelIndex anchor(model->index(row,0));a->setProperty("gamepadModelIndex",QVariant::fromValue(anchor));state->rows.push_back({a,anchor});
                 if(cheats){a->setCheckable(true);a->setProperty("gamepadToggleOnConfirm",true);
                     connect(a,&QAction::triggered,this,[this,table,anchor,update](bool checked){
