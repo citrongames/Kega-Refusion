@@ -48,7 +48,7 @@ void GamepadMenu::configureLibrary(QSettings& settings, const QString& dataPath)
     library_=new GamepadLibrary(this,settings,dataPath);library_->setGeometry(rect());
     connect(library_,&GamepadLibrary::backRequested,this,[this]{library_->hide();setFocus();});
 }
-void GamepadMenu::showLibrary() { if(library_){finishSlide();closeFilePicker();cancelPress();library_->setGeometry(rect());library_->open();} }
+void GamepadMenu::showLibrary() { if(library_){textScroll_.reset();finishSlide();closeFilePicker();cancelPress();library_->setGeometry(rect());library_->open();} }
 GamepadLibrary* GamepadMenu::activeBrowser() const {
     if(filePicker_&&filePicker_->isVisible())return filePicker_;
     return library_&&library_->isVisible()?library_:nullptr;
@@ -59,7 +59,7 @@ void GamepadMenu::closeFilePicker() {
 void GamepadMenu::chooseFile(const QString& title,const QString& directory,const QStringList& suffixes,
                              std::function<bool(const QString&)> selected,bool browseFiles) {
     if(!settings_||!isVisible()||!isEnabled())return;
-    finishSlide();cancelPress();
+    textScroll_.reset();finishSlide();cancelPress();
     if(!filePicker_){
         filePicker_=new GamepadLibrary(this,*settings_,dataPath_);
         filePicker_->setObjectName(QStringLiteral("gamepadFilePicker"));
@@ -410,6 +410,7 @@ void GamepadMenu::ensureSelection() {
            rows[pressedRow_].action!=pressedAction_ ||
            (pressSource_==PressSource::Mouse && entryRect(pages_.size(),pressedRow_)!=pressedBounds_))clearMousePress();
     }
+    textScroll_.resetIfDifferent(reinterpret_cast<quintptr>(selectedAction()));
     const int count=std::max(1,rowsRect().height()/rowHeight());
     if(viewportMenu_!=activePage()||viewportFirst_!=first_||viewportCount_!=count){
         viewportMenu_=activePage();viewportFirst_=first_;viewportCount_=count;
@@ -553,6 +554,7 @@ void GamepadMenu::wheelEvent(QWheelEvent* event) {
     event->accept();
 }
 void GamepadMenu::paintEvent(QPaintEvent*) {
+    textScroll_.beginPaint();const auto scrollPaint=qScopeGuard([this]{textScroll_.endPaint();});
     QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
     const bool dark = darkTheme();
     const QColor panel = dark ? OsdPalette::panel() : QColor(245,248,251,250);
@@ -640,10 +642,15 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             }
             const int trailing=int((submenu && action->isCheckable()?78:48)*s);
             QRect caption=row.adjusted(inset,0,-trailing,0);
+            if(!subtitle.isEmpty())caption.setHeight(int(35*s));
+            const bool scrollCaption=current && active && !activeBrowser() && hoveredTab_<0 &&
+                (hoveredDepth_<0 || (hoveredDepth_==depth && hoveredRow_==n)) &&
+                slide_.state()!=QAbstractAnimation::Running;
+            if(!textScroll_.draw(p,caption,value,available?text:muted,scrollCaption,reinterpret_cast<quintptr>(action)))
+                label(caption,value,available?text:muted);
             if(!subtitle.isEmpty()){
-                caption.setHeight(int(35*s));label(caption,value,available?text:muted);
                 fontSize(16);label(row.adjusted(inset,int(35*s),-trailing,0),subtitle,muted);
-            }else label(caption,value,available?text:muted);
+            }
             if(back){
                 p.setPen(QPen(text,2*s));const QPointF c(row.left()+24*s,row.center().y());
                 p.drawLine(c+QPointF(7*s,0),c+QPointF(-6*s,0));

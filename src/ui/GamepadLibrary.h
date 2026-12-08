@@ -1,4 +1,5 @@
 #pragma once
+#include "GamepadTextScroll.h"
 #include "GameLibrary.h"
 #include "GamepadKeyboardLayouts.h"
 #include "input/MenuNavigation.h"
@@ -45,6 +46,7 @@ protected:
     void hideEvent(QHideEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 private:
+    GamepadTextScroll textScroll_{*this};
     GamepadMenu* menu_;
     QString mediaRoot_;
     QSettings& settings_;

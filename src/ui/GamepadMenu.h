@@ -1,4 +1,5 @@
 #pragma once
+#include "GamepadTextScroll.h"
 #include "input/MenuNavigation.h"
 #include "MenuSound.h"
 #include <QElapsedTimer>
@@ -83,6 +84,7 @@ protected:
     void hideEvent(QHideEvent*) override;
     void wheelEvent(QWheelEvent*) override;
 private:
+    GamepadTextScroll textScroll_{*this};
     bool soundsEnabled_=true;
     QElapsedTimer soundClock_;
     MenuSound lastSound_=MenuSound::Move;

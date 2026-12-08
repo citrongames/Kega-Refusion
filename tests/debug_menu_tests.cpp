@@ -1270,6 +1270,66 @@ void testMenuCascade() {
     finish();require(menu.grab().toImage().pixelColor(550,400)==QColor(Qt::black),"closed column remained on screen");
 }
 
+void testMenuTextScroll() {
+    struct Caption : QWidget {
+        GamepadTextScroll scroll{*this};
+        QString text=QStringLiteral("A very long caption — Кириллица — 0123456789 — long ending");
+        bool selected=true;quintptr key=1;int paints=0;
+        void paintEvent(QPaintEvent*) override {
+            ++paints;QPainter p(this);p.fillRect(rect(),Qt::black);
+            QFont f=font();f.setPixelSize(20);p.setFont(f);
+            const QRect label(20,10,width()-40,50);
+            scroll.beginPaint();
+            if(!scroll.draw(p,label,text,Qt::white,selected,key)){
+                p.setPen(Qt::white);p.drawText(label,Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(text,Qt::ElideRight,label.width()));
+            }
+            scroll.endPaint();
+        }
+    } caption;
+    caption.resize(240,80);caption.show();QApplication::processEvents();
+    const auto originalText=caption.text;const auto initial=caption.grab().toImage();
+    auto* animation=caption.findChild<QVariantAnimation*>("gamepadTextScroll");require(animation,"caption animation missing");
+    require(animation->state()==QAbstractAnimation::Running,"selected overflow did not start scrolling");
+    animation->setCurrentTime(400);require(animation->currentValue().toReal()==0,"caption skipped initial pause");
+    animation->setCurrentTime(animation->duration()/2);const auto far=caption.grab().toImage();
+    require(animation->currentValue().toReal()>0&&far!=initial,"caption did not reveal its ending");
+    require(far.pixelColor(5,40)==Qt::black&&far.pixelColor(235,40)==Qt::black,"caption escaped its clipping area");
+    animation->setCurrentTime(animation->duration()-1);require(animation->currentValue().toReal()<1,"caption did not scroll back");
+    caption.key=2;caption.text="Short";caption.grab();require(animation->state()==QAbstractAnimation::Stopped,"fitting caption kept timer running");
+    caption.key=1;caption.text=originalText;require(caption.grab().toImage()==initial,"returning selection did not restart from beginning");
+    caption.selected=false;caption.grab();require(animation->state()==QAbstractAnimation::Stopped,"unselected caption kept scrolling");
+    caption.selected=true;caption.grab();caption.hide();require(animation->state()==QAbstractAnimation::Stopped,"hidden caption kept scrolling");
+    caption.show();caption.grab();caption.resize(2000,80);QApplication::processEvents();caption.grab();
+    require(animation->state()==QAbstractAnimation::Stopped,"resized fitting caption kept scrolling");
+    QApplication::processEvents();caption.paints=0;QElapsedTimer idle;idle.start();
+    while(idle.elapsed()<150){QApplication::processEvents();QThread::msleep(1);}
+    require(caption.paints==0,"fitting caption caused idle repaints");
+
+    GamepadMenu menu;menu.resize(640,480);QAction longAction(originalText,&menu),shortAction("Short",&menu);
+    menu.addEntry(&longAction);menu.addEntry(&shortAction);menu.show();QApplication::processEvents();menu.grab();
+    auto* scroll=menu.findChild<QVariantAnimation*>("gamepadTextScroll");
+    require(scroll&&scroll->state()==QAbstractAnimation::Running,"menu caption not connected to scrolling");
+    scroll->setCurrentTime(scroll->duration()/2);
+    menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Up);menu.grab();
+    require(scroll->currentValue().toReal()==0,"rapid leave/return retained old text offset");
+    menu.navigate(MenuNavigation::Down);menu.grab();require(scroll->state()==QAbstractAnimation::Stopped,"short selected menu item kept scrolling");
+    QTemporaryDir data;require(data.isValid(),"marquee data unavailable");
+    QSettings settings(QDir(data.path()).filePath("settings.ini"),QSettings::IniFormat);
+    const auto longPath=QDir(data.path()).filePath(QString(100,QLatin1Char('W'))+".md");
+    const auto shortPath=QDir(data.path()).filePath("Short.md");
+    for(const auto& path:{longPath,shortPath}){QFile f(path);require(f.open(QIODevice::WriteOnly)&&f.write("fixture")==7,"caption fixture write failed");}
+    menu.configureLibrary(settings,data.path());menu.showLibrary();auto* library=menu.library();
+    library->setRecent({longPath,shortPath});library->selectPage(GamepadLibrary::Page::Recent);QApplication::processEvents();library->grab();
+    auto* libraryScroll=library->findChild<QVariantAnimation*>("gamepadTextScroll");
+    require(libraryScroll&&libraryScroll->state()==QAbstractAnimation::Running,"recent title did not scroll");
+    require(scroll->state()==QAbstractAnimation::Stopped,"covered menu kept scrolling");
+    libraryScroll->setCurrentTime(libraryScroll->duration()/2);
+    library->navigate(MenuNavigation::Right);library->grab();require(libraryScroll->state()==QAbstractAnimation::Stopped,"unselected recent title kept scrolling");
+    library->navigate(MenuNavigation::Left);library->grab();require(libraryScroll->currentValue().toReal()==0,"recent title did not reset");
+    library->hide();require(libraryScroll->state()==QAbstractAnimation::Stopped,"hidden library kept scrolling");
+
+}
+
 void testMenuSliding() {
     GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);
     QMenu first("Picture"),second("Shader"),third("Parameters");QAction value("Value",&third);
@@ -1849,7 +1909,7 @@ int main(int argc, char** argv) {
             testMenuAppearance();
             testMenuBackdrop();
             testMenuPages();
-            testMenuCascade();testMenuSliding();testMenuBottomEntry();testCouchControls();
+            testMenuCascade();testMenuTextScroll();testMenuSliding();testMenuBottomEntry();testCouchControls();
     testCouchHardwareAndKeyboard();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
