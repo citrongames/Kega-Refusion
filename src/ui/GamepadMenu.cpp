@@ -306,7 +306,8 @@ QMenu* GamepadMenu::activePage() const { return pages_.isEmpty()?nullptr:pages_.
 void GamepadMenu::openPage(QMenu* menu) {
     if(!menu || !menu->isEnabled() || pages_.size()>=8)return;
     for(const auto& page:pages_)if(page.menu==menu)return;
-    finishSlide();const auto positions=columnPositions();const int first=firstDepth();
+    // Retarget from the currently displayed columns, including an unfinished slide.
+    const auto positions=columnPositions();const int first=paintedFirstDepth();finishSlide();
     clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;
     pages_.push_back({menu,selected_,first_});
     const int initialSelection=menu->property("gamepadDefaultBack").toBool()?0:1;
@@ -323,7 +324,7 @@ void GamepadMenu::clearPages() {
 }
 bool GamepadMenu::backPage() {
     if(pages_.isEmpty())return false;
-    finishSlide();const auto positions=columnPositions();const int first=firstDepth();
+    const auto positions=columnPositions();const int first=paintedFirstDepth();finishSlide();
     departing_=true;departingMenu_=activePage();departingFirst_=first_;departingSelection_=selected_;
     clearMousePress();const auto page=pages_.takeLast();
     if(page.menu){page.menu->removeEventFilter(this);emit pageClosed(page.menu);}
@@ -436,7 +437,6 @@ void GamepadMenu::useNavigation() { if(cursor().shape()!=Qt::BlankCursor){hidden
 void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     if (!isVisible() || !isEnabled()) return;
     if(!pointer)useNavigation();
-    finishSlide();
     if(auto* browser=activeBrowser()){browser->navigate(navigation);return;}
     clearMousePress();
     if(hoveredTab_>=0 || hoveredDepth_>=0){hoveredTab_=hoveredDepth_=hoveredRow_=-1;update();}
@@ -498,7 +498,7 @@ void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
     if(auto* browser=activeBrowser()){browser->confirm(pressed,keyboard);return;}
     const auto source=keyboard?PressSource::Keyboard:PressSource::Gamepad;
     if(pressed) {
-        finishSlide();useNavigation();
+        useNavigation();
         if(pressSource_==source)return;
         clearMousePress();
         auto* action=selectedAction();

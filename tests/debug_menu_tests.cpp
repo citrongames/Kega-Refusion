@@ -1279,7 +1279,17 @@ void testMenuSliding() {
     auto finish=[&]{slide->setCurrentTime(slide->duration());};
     const auto initial=menu.grab().toImage();const auto children=menu.children().size();
     menu.navigate(MenuNavigation::Right);require(slide->state()==QAbstractAnimation::Running,"opening did not slide");
-    slide->setCurrentTime(40);const auto middle=menu.grab().toImage();finish();const auto opened=menu.grab().toImage();
+    slide->setCurrentTime(40);const auto middle=menu.grab().toImage();
+    menu.navigate(MenuNavigation::Down);
+    require(slide->state()==QAbstractAnimation::Running&&slide->currentTime()==40,"selection key abruptly finished slide");
+    menu.navigate(MenuNavigation::Up);
+    QKeyEvent confirmDown(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);menu.handleKey(&confirmDown);
+    require(slide->state()==QAbstractAnimation::Running&&slide->currentTime()==40,"confirm press abruptly finished slide");
+    menu.cancelPress();
+    menu.navigate(MenuNavigation::Right);
+    require(menu.grab().toImage().pixelColor(700,500)==middle.pixelColor(700,500),"next submenu snapped its moving parent to destination");
+    menu.navigate(MenuNavigation::Back);
+    finish();const auto opened=menu.grab().toImage();
     require(initial!=middle&&middle!=opened,"opening jumped directly to final image");
     menu.navigate(MenuNavigation::Right);finish();menu.navigate(MenuNavigation::Right);
     slide->setCurrentTime(40);const auto deepMiddle=menu.grab().toImage();
@@ -1704,6 +1714,39 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_SLOTS_SCREENSHOT");!output.isEmpty()) require(window.grab().save(output),"slots screenshot failed");
     menu->navigate(MenuNavigation::Back);
     window.setFullscreenMode(true);settle();require(menu->isVisible()&&menu->hasFocus()&&!window.menuBar()->isVisible(),"fullscreen lost gamepad focus");
+    // Opening the aspect page only changes the couch panel, not the video
+    // mode, native window lifetime, application focus or desktop QMenus.
+
+    auto* aspectPage=child<QMenu>(window,"aspectMenu");
+    menu->resetSelection();menu->navigate(MenuNavigation::Next);settle();
+    struct SurfaceEvents : QObject {
+        int changes=0;
+        bool eventFilter(QObject*,QEvent* e) override {
+            switch(e->type()){
+            case QEvent::Hide:case QEvent::Show:case QEvent::Resize:
+            case QEvent::WinIdChange:case QEvent::PlatformSurface:
+            case QEvent::WindowActivate:case QEvent::WindowDeactivate:++changes;break;
+            default:break;
+            }return false;
+        }
+    } surfaceEvents;
+    window.installEventFilter(&surfaceEvents);view->installEventFilter(&surfaceEvents);
+    auto* gpu=view->findChild<QWidget*>("gpuVideo");if(gpu)gpu->installEventFilter(&surfaceEvents);
+    int aspectFocusChanges=0;
+    auto aspectFocus=QObject::connect(qApp,&QApplication::focusChanged,&window,[&](QWidget*,QWidget*){++aspectFocusChanges;});
+    const auto originalAspect=view->aspectMode();qint64 maxOpenNs=0;
+    for(int i=0;i<64;++i){
+        menu->openPage(imagePage);settle(i%4==0?1:20);
+        QElapsedTimer clock;clock.start();menu->openPage(aspectPage);maxOpenNs=std::max(maxOpenNs,clock.nsecsElapsed());
+        settle(i%3==0?1:20);
+        require(menu->activePage()==aspectPage&&!aspectPage->isVisible()&&!imagePage->isVisible()&&
+                !QApplication::activePopupWidget()&&view->aspectMode()==originalAspect,"aspect page changed video or opened desktop popup");
+        menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Back);
+    }
+    QObject::disconnect(aspectFocus);window.removeEventFilter(&surfaceEvents);view->removeEventFilter(&surfaceEvents);
+    if(gpu)gpu->removeEventFilter(&surfaceEvents);
+    require(surfaceEvents.changes==0&&aspectFocusChanges==0,"opening aspect pages changed video surfaces or focus");
+    std::printf("Aspect submenu: 64 openings, maximum %.3f ms, no focus/surface changes\n",maxOpenNs/1e6);
     // Repeated keyboard scrolling, including key repeats against both shelf
     // ends, must keep native focus on the library, not the covered video.
     QStringList recentFixtures;
