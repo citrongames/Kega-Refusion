@@ -111,6 +111,17 @@ public:
         setMouseTracking(true);
         installEventFilter(owner_);
         setObjectName(QStringLiteral("gpuVideo"));
+        // Qt leaves its backing-store compositor context current after a swap.
+        // Deferred font-cache eviction then destroys our glyph VAOs from that
+        // other context, creating temporary QOffscreenSurfaces. On Windows this
+        // can kick fullscreen presentation out of flip mode and flash the screen.
+        // Composition is finished here: keep the existing owning context current
+        // for deferred resource cleanup, without creating/painting another surface.
+        connect(this, &QOpenGLWidget::frameSwapped, this, [this] {
+            if (initialized_ && context() && context()->isValid() &&
+                QOpenGLContext::currentContext() != context())
+                makeCurrent();
+        });
     }
     ~ShaderView() override {
         if (context()) {

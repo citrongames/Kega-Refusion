@@ -36,6 +36,9 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMouseEvent>
+#include <QOffscreenSurface>
+#include <QOpenGLContext>
+#include <QOpenGLWidget>
 #include <QLabel>
 #include <QListWidget>
 #include <QLineEdit>
@@ -1855,6 +1858,31 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     require(combined.size()==overlay.size(),"combined menu capture size differs");
     for(int y=40;y<200;y+=25)for(int x=30;x<200;x+=25)
         require(combined.pixel(x,y)==overlay.pixel(x,y),"composited menu differs from its painted panel");
+    if (auto* gl = qobject_cast<QOpenGLWidget*>(gpu); gl && gl->isValid()) {
+        // Force Qt's normal deferred font eviction at a deterministic point.
+        // It must not manufacture offscreen surfaces to destroy glyph VAOs.
+        struct CleanupSurfaces : QObject {
+            int count = 0;
+            bool eventFilter(QObject* object, QEvent* event) override {
+                if (event->type() == QEvent::PlatformSurface &&
+                    qobject_cast<QOffscreenSurface*>(object)) ++count;
+                return false;
+            }
+        } cleanupSurfaces;
+        menu->update(); view->update(); settle();
+        qApp->installEventFilter(&cleanupSurfaces);
+        QElapsedTimer cleanupClock; cleanupClock.start();
+        QFont::cleanup(); // Test only: production keeps Qt's normal cache policy.
+        const auto cleanupNs = cleanupClock.nsecsElapsed();
+        qApp->removeEventFilter(&cleanupSurfaces);
+        std::printf("Font eviction: %d auxiliary surface events, %.3f ms\n",
+                    cleanupSurfaces.count, cleanupNs / 1e6);
+        require(cleanupSurfaces.count == 0, "font eviction created temporary GL surfaces");
+        view->update(); menu->update(); settle();
+        const auto afterCleanup = view->grab().toImage();
+        for(int y=40;y<200;y+=25)for(int x=30;x<200;x+=25)
+            require(afterCleanup.pixel(x,y)==overlay.pixel(x,y),"font eviction corrupted composed menu");
+    }
     int aspectFocusChanges=0;
     auto aspectFocus=QObject::connect(qApp,&QApplication::focusChanged,&window,[&](QWidget*,QWidget*){++aspectFocusChanges;});
     const auto originalAspect=view->aspectMode();qint64 maxOpenNs=0;

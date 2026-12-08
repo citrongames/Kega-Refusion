@@ -25,6 +25,7 @@
 #include <algorithm>
 #include <cstring>
 #include <vector>
+#include <typeinfo>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
 #endif
@@ -34,6 +35,10 @@ thread_local UiPresentationTrace* UiPresentationTrace::current_=nullptr;
 bool PresentationTraceApplication::notify(QObject* object,QEvent* event) {
     QPointer<UiPresentationTrace> trace=UiPresentationTrace::current_;
     const auto type=event->type();
+    if (trace && trace->menu_.isVisible() && object && type==QEvent::PlatformSurface)
+        trace->add("surface-lifetime",object,
+            static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType(),
+            quintptr(QOpenGLContext::currentContext()),0,0,0,typeid(*object).name());
     const bool tracked=trace && trace->menu_.isVisible() && object &&
         (type==QEvent::Timer || type==QEvent::MetaCall || type==QEvent::UpdateRequest ||
          type==QEvent::Paint || type==QEvent::KeyPress || type==QEvent::KeyRelease ||
@@ -42,7 +47,7 @@ bool PresentationTraceApplication::notify(QObject* object,QEvent* event) {
     const qint64 start=trace->clock_.nsecsElapsed()/1000;
     const auto serial=++trace->dispatchSerial_;
     const int depth=++trace->dispatchDepth_;
-    QByteArray name=object->metaObject()->className();
+    QByteArray name=typeid(*object).name();
     name+=':';
     name+=object->objectName().isEmpty() && object->parent()
         ? QByteArray(object->parent()->metaObject()->className()) : object->objectName().toUtf8();
