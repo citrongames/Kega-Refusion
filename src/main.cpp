@@ -1,7 +1,6 @@
 #include "i18n/Localization.h"
 #include "core/EmulationSession.h"
 #include "ui/MainWindow.h"
-#include "ui/UiPresentationTrace.h"
 #ifdef Q_OS_LINUX
 #include "ui/LinuxDesktopEntry.h"
 #endif
@@ -77,7 +76,7 @@ void configurePluginPaths() {
 
 int main(int argc, char* argv[]) {
     configurePluginPaths(); // The platform plugin loads in QApplication's constructor.
-    PresentationTraceApplication app(argc, argv);
+    QApplication app(argc, argv);
 #ifdef Q_OS_LINUX
     QGuiApplication::setDesktopFileName(QStringLiteral("io.github.citrongames.KegaRefusion"));
 #endif

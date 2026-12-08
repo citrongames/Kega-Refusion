@@ -79,7 +79,6 @@ target_include_directories(core_host PUBLIC src third_party/libretro PRIVATE thi
 target_compile_definitions(core_host PRIVATE KEGA_VERSION="${PROJECT_VERSION}")
 target_link_libraries(core_host PUBLIC Qt6::Core Qt6::Gui rom_archive localization rcheevos PRIVATE kega_lua megald_media kega_archive kega_ggpo kega_libco Qt6::Network kega_video_deps)
 add_library(video_renderer STATIC
-    src/ui/UiPresentationTrace.cpp src/ui/UiPresentationTrace.h
     src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h src/ui/GamepadTextScroll.h
     src/ui/GamepadControls.cpp src/ui/GamepadControls.h
     src/ui/GamepadForm.cpp src/ui/GamepadForm.h
@@ -267,7 +266,8 @@ if(BUILD_TESTING)
     target_link_libraries(game_library_tests PRIVATE video_renderer)
     add_test(NAME game_library_tests COMMAND game_library_tests "${CMAKE_SOURCE_DIR}")
     set_tests_properties(game_library_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_executable(debug_menu_tests tests/debug_menu_tests.cpp ${KEGA_DEBUG_UI_SOURCES})
+    add_executable(debug_menu_tests tests/debug_menu_tests.cpp
+        tests/UiPresentationTrace.cpp tests/UiPresentationTrace.h ${KEGA_DEBUG_UI_SOURCES})
     target_link_libraries(debug_menu_tests PRIVATE update_archive core_host input_backend video_renderer localization Qt6::Widgets Qt6::Multimedia Qt6::Network OpenSSL::Crypto)
     if(WIN32)
         target_link_libraries(debug_menu_tests PRIVATE iphlpapi ws2_32)

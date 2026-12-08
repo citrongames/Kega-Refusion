@@ -1,6 +1,6 @@
 #include "UiPresentationTrace.h"
-#include "GamepadMenu.h"
-#include "GamepadLibrary.h"
+#include "ui/GamepadMenu.h"
+#include "ui/GamepadLibrary.h"
 #include <QApplication>
 #include <QAbstractEventDispatcher>
 #include <QTimerEvent>

@@ -1,4 +1,4 @@
-#include "ui/UiPresentationTrace.h"
+#include "UiPresentationTrace.h"
 #include "core/EmulationSession.h"
 #include "PicoFixture.h"
 #include "ui/PicoWindows.h"
@@ -1639,6 +1639,7 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     theme->trigger();require(menu->theme()==GamepadMenu::Theme::Automatic,"theme action did not cycle to automatic");
     auto* input=window.findChild<InputManager*>();
     auto* view=window.findChild<GameView*>();
+    UiPresentationTrace presentationTrace(window,*menu,*view,dataPath);
     require(menu->parentWidget()==view,"couch UI must share the game's presentation surface");
     if(view->internalWinId()) {
         require(!menu->internalWinId()&&menu->nativeParentWidget()==view,

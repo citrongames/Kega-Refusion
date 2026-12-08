@@ -14,7 +14,7 @@ class QOpenGLContext;
 class QThread;
 class GamepadMenu;
 
-// Temporary, bounded diagnostics for the intermittent Windows menu flash.
+// Test-only, bounded presentation diagnostics; never linked into the emulator.
 // Observation only: never changes HWNDs/focus or reads/waits for GPU buffers.
 class UiPresentationTrace final : public QObject, public QAbstractNativeEventFilter {
 public:
