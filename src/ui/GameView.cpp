@@ -280,7 +280,7 @@ QImage GameView::captureImage() {
         // Omit aiming, controller and Lua overlays from the captured image.
         const QScopedValueRollback<bool> capture(capturingImage_, true);
         // QWidget::grab does not include a composited QOpenGLWidget on every driver.
-        image = shaderView_ && shaderView_->isValid()
+        image = shaderView_ && shaderView_->isVisible() && shaderView_->isValid()
             ? shaderView_->grabFramebuffer() : grab().toImage();
     }
     if (scriptOverlay_ || inputDisplayEnabled_ || std::any_of(std::begin(guns_), std::end(guns_),
@@ -291,9 +291,7 @@ QImage GameView::captureImage() {
 QImage GameView::captureGameImage() {
     if (frame_.isNull()) return {};
     const QSize native = VideoFrameGeometry::nativeSize(frame_);
-    // A covered view still owns a valid shader context. Explicit captures must
-    // retain filtering while the couch UI hides on-screen video presentation.
-    if (shaderView_ && shaderView_->isValid() && (!shaderPreset_.path.isEmpty() || shaderPreset_.blarggFilter))
+    if (shaderView_ && shaderView_->isVisible() && shaderView_->isValid() && (!shaderPreset_.path.isEmpty() || shaderPreset_.blarggFilter))
         return shaderView_->captureGameImage(native);
     // Debug masks and backdrop are already applied in the core. A core video
     // filter can produce more samples than the console raster (e.g. Blargg).

@@ -1522,10 +1522,19 @@ void testGamepadPresentation(const QString& dataPath) {
     auto* gpu=child<QOpenGLWidget>(*view,"gpuVideo");require(gpu->isValid(),"presentation test needs working OpenGL");
     auto* context=gpu->context();int swaps=0;
     QObject::connect(gpu,&QOpenGLWidget::frameSwapped,&window,[&]{++swaps;});
+    struct PaintProbe final : QObject {
+        int paints=0,hides=0;
+        bool eventFilter(QObject*,QEvent* e) override {
+            if(e->type()==QEvent::Paint)++paints;
+            if(e->type()==QEvent::Hide)++hides;
+            return false;
+        }
+    } probe;
+    gpu->installEventFilter(&probe);
     window.setFullscreenMode(true);settle();
     const auto original=view->captureGameImage();require(!original.isNull(),"native shader screenshot unavailable");
     toggle->trigger();menu->navigate(MenuNavigation::Back);settle();
-    const int before=swaps;
+    const int before=swaps,beforePaints=probe.paints,beforeHides=probe.hides;
     for(int i=0;i<40;++i){
         // Network sessions may still feed frames; OSD timers can tick while paused.
         view->setFrame(pattern,4.0/3.0);view->showOsd("Presentation probe",20);
@@ -1536,20 +1545,24 @@ void testGamepadPresentation(const QString& dataPath) {
     }
     settle();
     std::printf("Covered video swaps: %d; native child: %d; menu visible: %d\n",swaps-before,view->testAttribute(Qt::WA_NativeWindow),menu->isVisible());std::fflush(stdout);
-    require(swaps==before,"covered game renderer continued presenting under fullscreen menu");
-    require(!view->isVisible()&&menu->isVisible(),"menu did not isolate video presentation");
-    require(view->captureGameImage()==original,"hidden shader capture lost filter or source frame");
+    std::printf("Covered video paints: %d; hides: %d\n",probe.paints-beforePaints,probe.hides-beforeHides);
+    // On shared Linux composition frameSwapped also counts menu redraws. The
+    // renderer's Paint events, not that signal, measure redundant game draws.
+    require(probe.paints==beforePaints,"covered game renderer continued repainting");
+    require(view->isVisible()&&gpu->isVisible()&&probe.hides==beforeHides,"menu hid the native video surface");
+    require(!view->updatesEnabled()&&menu->updatesEnabled()&&menu->isVisible(),"video suspension disabled menu updates");
+    require(view->captureGameImage()==original,"suspended shader capture lost filter or source frame");
     require(view->setShaderPreset({},&error),qPrintable(error));
-    require(view->captureGameImage()==pattern,"hidden video could not disable shader");
+    require(view->captureGameImage()==pattern,"suspended video could not disable shader");
     require(view->setShaderPreset(":/shaders/refusion-dither.glslp",&error),qPrintable(error));
     require(view->captureGameImage()==original,"changing shader from menu lost filtered capture");
     window.resize(1100,700);settle();require(view->size()==menu->size(),"covered video lost its layout size");
     for(int i=0;i<5;++i){window.setFullscreenMode(false);settle(20);window.setFullscreenMode(true);settle(20);}
     require(gpu->context()==context&&gpu->isValid(),"fullscreen recreated shader context");
-    for(int i=0;i<10;++i){toggle->trigger();settle(20);require(view->isVisible()&&!menu->isVisible(),"game presentation did not resume");toggle->trigger();settle(20);}
+    for(int i=0;i<10;++i){toggle->trigger();settle(20);require(view->isVisible()&&view->updatesEnabled()&&!menu->isVisible(),"game presentation did not resume");toggle->trigger();settle(20);}
     require(gpu->context()==context&&view->findChildren<QOpenGLWidget*>().size()==1,"menu transitions recreated GPU resources");
-    toggle->trigger();settle();const int resumed=swaps;view->setFrame(pattern,4.0/3.0);settle();
-    require(swaps>resumed&&view->captureGameImage()==original,"video did not resume with original filter");
+    toggle->trigger();settle();const int resumed=probe.paints;view->setFrame(pattern,4.0/3.0);settle();
+    require(probe.paints>resumed&&view->captureGameImage()==original,"video did not resume with original filter");
     window.setFullscreenMode(false);window.close();
 }
 
