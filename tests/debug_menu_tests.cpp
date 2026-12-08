@@ -1276,23 +1276,32 @@ void testPresentationTrace() {
     QWidget window;window.resize(640,480);QWidget video(&window);video.resize(640,480);
     GamepadMenu menu(&window);menu.resize(640,480);window.show();menu.show();window.activateWindow();menu.setFocus();QApplication::processEvents();
     auto trace=std::make_unique<UiPresentationTrace>(window,menu,video,data.path());
-    const auto path=trace->outputPath();require(!QFileInfo::exists(path),"trace wrote to disk before a marker");
+    const auto path=trace->outputPath();
+    QElapsedTimer startup;startup.start();while(!QFileInfo::exists(path)&&startup.elapsed()<5000){QApplication::processEvents();QThread::msleep(2);}
+    require(QFileInfo::exists(path),"automatic trace did not create its file at startup");
     QElapsedTimer clock;clock.start();
     for(int i=0;i<UiPresentationTrace::Capacity+4000;++i){QKeyEvent key(QEvent::KeyPress,Qt::Key_Up,Qt::NoModifier);QApplication::sendEvent(&menu,&key);}
     std::printf("Presentation trace: %.3f us per synthetic navigation event including Qt dispatch\n",clock.nsecsElapsed()/1000.0/(UiPresentationTrace::Capacity+4000));
     QKeyEvent secret(QEvent::KeyPress,Qt::Key_P,Qt::NoModifier,"trace-secret-text");QApplication::sendEvent(&menu,&secret);
-    QKeyEvent marker(QEvent::KeyPress,Qt::Key_F12,Qt::NoModifier);QApplication::sendEvent(&menu,&marker);
-    clock.restart();while(!QFileInfo::exists(path)&&clock.elapsed()<5000){QApplication::processEvents();QThread::msleep(2);}
-    require(QFileInfo::exists(path),"F12 did not save presentation trace");
-    QFile file(path);require(file.open(QIODevice::ReadOnly),"trace log unreadable");const auto bytes=file.readAll();file.close();
-    require(bytes.contains("USER-SAW-FLASH")&&bytes.contains("key-down")&&bytes.contains("Records retained: 16384"),"trace missing marker/history or ring bound");
-    require(!bytes.contains("trace-secret-text")&&bytes.size()<4*1024*1024,"trace captured text or exceeded size bound");
+    QByteArray bytes;
+    clock.restart();while(clock.elapsed()<5000){
+        QFile f(path);if(f.open(QIODevice::ReadOnly))bytes=f.readAll();
+        if(bytes.contains("Records retained: 16384")&&bytes.contains("key-down"))break;
+        QApplication::processEvents();QThread::msleep(2);
+    }
+    require(bytes.contains("key-down")&&bytes.contains("Records retained: 16384"),"automatic trace missed history or ring bound");
+    require(!bytes.contains("trace-secret-text")&&bytes.size()<UiPresentationTrace::MaxLogBytes,"trace captured text or exceeded size bound");
     QWidget owned(&window,Qt::Dialog);owned.show();owned.activateWindow();QApplication::processEvents();
     require(!window.isActiveWindow(),"trace focus-loss fixture did not activate owned window");
-    QKeyEvent ownedMarker(QEvent::KeyPress,Qt::Key_F12,Qt::NoModifier);QApplication::sendEvent(&owned,&ownedMarker);
+    QKeyEvent ownedKey(QEvent::KeyPress,Qt::Key_Down,Qt::NoModifier);QApplication::sendEvent(&owned,&ownedKey);
     trace.reset();
-    require(QDir(QFileInfo(path).absolutePath()).entryList(QDir::Files).size()==1,"trace reports accumulated files");
-    require(file.open(QIODevice::ReadOnly)&&file.readAll().count("USER-SAW-FLASH")==2,"pending marker lost on shutdown");
+    QFile file(path);require(file.open(QIODevice::ReadOnly)&&file.readAll().contains("trace-stop"),"automatic trace lost shutdown events");file.close();
+    // A restart preserves the preceding session in one bounded previous log.
+    require(file.open(QIODevice::ReadWrite)&&file.resize(UiPresentationTrace::MaxLogBytes),"rotation fixture failed");file.close();
+    trace=std::make_unique<UiPresentationTrace>(window,menu,video,data.path());trace.reset();
+    const QDir folder(QFileInfo(path).absolutePath());
+    require(folder.entryList(QDir::Files).size()==2&&QFileInfo(folder.filePath("menu-flicker.previous.log")).size()==UiPresentationTrace::MaxLogBytes&&
+            QFileInfo(path).size()<UiPresentationTrace::MaxLogBytes,"automatic log rotation is not bounded");
 }
 
 void testMenuTextScroll() {
@@ -1832,13 +1841,11 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     if(gpu)gpu->removeEventFilter(&surfaceEvents);
     require(surfaceEvents.changes==0&&aspectFocusChanges==0,"opening aspect pages changed video surfaces or focus");
     std::printf("Aspect submenu: 64 openings, maximum %.3f ms, no focus/surface changes\n",maxOpenNs/1e6);
-    QKeyEvent traceMarker(QEvent::KeyPress,Qt::Key_F12,Qt::NoModifier);QApplication::sendEvent(menu,&traceMarker);
     const auto presentationLog=QDir(dataPath).filePath("diagnostics/menu-flicker.log");
-    until([&]{return QFileInfo::exists(presentationLog);},"real-window trace snapshot timed out");
-    QFile presentationFile(presentationLog);require(presentationFile.open(QIODevice::ReadOnly),"real-window trace unreadable");
-    const auto presentation=presentationFile.readAll();
-    require(presentation.contains("USER-SAW-FLASH")&&presentation.contains("page-open"),"real-window trace missed navigation");
-    if(gpu)require(presentation.contains("compose-begin")&&presentation.contains("frame-swapped")&&presentation.contains("gl-context"),"trace did not observe actual GL composition");
+    QByteArray presentation;
+    until([&]{QFile f(presentationLog);if(f.open(QIODevice::ReadOnly))presentation=f.readAll();
+        return presentation.contains("page-open")&&(!gpu||(presentation.contains("compose-begin")&&presentation.contains("frame-swapped")&&presentation.contains("gl-context")));},
+        "automatic real-window trace missed navigation/GL composition");
 
     // Repeated keyboard scrolling, including key repeats against both shelf
     // ends, must keep native focus on the library, not the covered video.

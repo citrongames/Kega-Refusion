@@ -13,7 +13,7 @@
 #include <QPaintEvent>
 #include <QPlatformSurfaceEvent>
 #include <QResizeEvent>
-#include <QSaveFile>
+#include <QFile>
 #include <QScreen>
 #include <QSysInfo>
 #include <QTextStream>
@@ -40,8 +40,8 @@ UiPresentationTrace::UiPresentationTrace(QWidget& window,GamepadMenu& menu,QWidg
         add("heartbeat",&window_,quintptr(QApplication::focusWidget()),quintptr(QApplication::activeWindow()));
 #endif
     });
-    tail_.setSingleShot(true);tail_.setInterval(1000);
-    connect(&tail_,&QTimer::timeout,this,&UiPresentationTrace::flush);
+    flushTimer_.setInterval(2000);
+    connect(&flushTimer_,&QTimer::timeout,this,&UiPresentationTrace::flush);
     connect(qApp,&QApplication::focusChanged,this,[this](QWidget* old,QWidget* now){
         add("focus-changed",now,quintptr(old),target(old),target(now));
     });
@@ -56,13 +56,14 @@ UiPresentationTrace::UiPresentationTrace(QWidget& window,GamepadMenu& menu,QWidg
     attachGpu(video_.findChild<QOpenGLWidget*>());
     qApp->installEventFilter(this);qApp->installNativeEventFilter(this);
     add("trace-start",&window_);
+    flush();flushTimer_.start();
 }
 UiPresentationTrace::~UiPresentationTrace(){
     qApp->removeEventFilter(this);qApp->removeNativeEventFilter(this);
     heartbeat_.stop();
-    const bool pending=tail_.isActive();tail_.stop();
+    flushTimer_.stop();add("trace-stop",&window_);
     if(writer_)writer_->wait();
-    if(pending){flush();if(writer_)writer_->wait();}
+    flush();if(writer_)writer_->wait();
 }
 int UiPresentationTrace::target(QObject* object) const {
     if(object==&window_)return 1;
@@ -102,16 +103,11 @@ bool UiPresentationTrace::eventFilter(QObject* object,QEvent* event){
     const int tag=target(object);
     if(type==QEvent::KeyPress || type==QEvent::KeyRelease || type==QEvent::ShortcutOverride){
         auto* widget=qobject_cast<QWidget*>(object);
-        // Keep the marker usable if the suspected focus bug activated an owned
-        // auxiliary window while the couch menu remained visible.
+        // Observe navigation even if focus escaped into an owned auxiliary window.
         auto* owner=object;
         while(owner && owner!=&window_)owner=owner->parent();
         if(!menu_.isVisible() || !widget || !owner)return false;
         auto* key=static_cast<QKeyEvent*>(event);
-        if(key->key()==Qt::Key_F12 && key->modifiers()==Qt::NoModifier){
-            if(type==QEvent::KeyPress&&!key->isAutoRepeat())mark();
-            event->accept();return true;
-        }
         // Navigation only: never log text entered into passwords or forms.
         const int k=key->key();
         if(type!=QEvent::ShortcutOverride && (k==Qt::Key_Up||k==Qt::Key_Down||k==Qt::Key_Left||k==Qt::Key_Right||
@@ -163,26 +159,28 @@ bool UiPresentationTrace::nativeEventFilter(const QByteArray&,void* message,qint
 #endif
     return false;
 }
-void UiPresentationTrace::mark(){
-    add("USER-SAW-FLASH",&menu_);
-    if(!tail_.isActive())tail_.start(1000);
-}
 void UiPresentationTrace::flush(){
-    if(writer_&&!writer_->isFinished()){tail_.start(100);return;}
-    writer_.reset();add("snapshot",&window_,count_,total_);
-    std::vector<Event> events;events.reserve(count_);
-    for(int i=0;i<count_;++i)events.push_back(ring_[(next_-count_+i+Capacity)%Capacity]);
+    if(writer_){
+        if(!writer_->isFinished())return;
+        if(writeOk_->load())written_=queued_;
+        writer_.reset();
+    }
+    if(total_==written_)return;
+    const int batchCount=int(std::min<quint64>(total_-written_,count_));
+    const quint64 dropped=total_-written_-batchCount;
+    std::vector<Event> events;events.reserve(batchCount);
+    for(int i=0;i<batchCount;++i)events.push_back(ring_[(next_-batchCount+i+Capacity)%Capacity]);
     QString header;QTextStream meta(&header);
-    meta<<"Kega menu presentation trace v1\nStarted UTC: "<<started_<<"\nSaved UTC: "<<QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
+    meta<<"Kega menu presentation trace v2 automatic\nStarted UTC: "<<started_<<"\nSaved UTC: "<<QDateTime::currentDateTimeUtc().toString(Qt::ISODateWithMs)
         <<"\nApplication: "<<QCoreApplication::applicationVersion()<<" Qt: "<<qVersion()<<" OS: "<<QSysInfo::prettyProductName()
-        <<"\nRecords retained: "<<count_<<" total: "<<total_<<" capacity: "<<Capacity<<"\n";
+        <<"\nRecords retained: "<<count_<<" total: "<<total_<<" capacity: "<<Capacity<<" batch: "<<batchCount<<" overwritten-before-write: "<<dropped<<"\n";
     meta<<"Targets: 0 other, 1 main, 2 menu, 3 video, 4 GL, 5 library, 6 file picker\n"
         <<"Timing is microseconds since trace start. Native message numbers/handles are decimal.\n"
         <<"native: a=WM,b=HWND,c=wParam,d=lParam; native-position: x,y,width,height,flags.\n"
         <<"key: a=Qt key,b=modifiers,c=repeat; qt-paint: x,y,width,height.\n"
         <<"focus-changed: a=old object,b=old target,c=new target. heartbeat (Windows): focus,foreground,active HWND.\n"
         <<"compose-begin/frame-swapped describe Qt composition, not proof of physical monitor presentation.\n"
-        <<"No screenshots, ROM data or typed text are recorded. F12 marks an observed flash; snapshot follows 1 second later.\n";
+        <<"No screenshots, ROM data or typed text are recorded. Automatic incremental flush every 2 seconds and on exit. No marker key.\n";
     for(auto* w:{&window_,static_cast<QWidget*>(&menu_),&video_,static_cast<QWidget*>(gpu_.data())})if(w){
         const auto rect=w->geometry();meta<<"Widget "<<target(w)<<" object="<<quintptr(w)<<" hwnd="<<w->internalWinId()<<" visible="<<w->isVisible()
             <<" enabled="<<w->isEnabled()<<" updates="<<w->updatesEnabled()<<" geometry="<<rect.x()<<","<<rect.y()<<","<<rect.width()<<","<<rect.height()<<" dpr="<<w->devicePixelRatioF()<<"\n";
@@ -193,13 +191,25 @@ void UiPresentationTrace::flush(){
     for(auto* screen:QGuiApplication::screens())meta<<"Screen "<<screen->name()<<" "<<screen->geometry().x()<<","<<screen->geometry().y()<<" "<<screen->size().width()<<"x"<<screen->size().height()<<" refresh="<<screen->refreshRate()<<" dpr="<<screen->devicePixelRatio()<<"\n";
     if(gpu_&&gpu_->context()){const auto format=gpu_->context()->format();meta<<"GL valid="<<gpu_->isValid()<<" context="<<quintptr(gpu_->context())<<" version="<<format.majorVersion()<<"."<<format.minorVersion()<<" swapInterval="<<format.swapInterval()<<"\n";}
     meta<<"us\tkind\ttarget\tobject\ta\tb\tc\td\te\tdetail\n";meta.flush();
-    const QString path=outputPath_;
-    writer_.reset(QThread::create([path,header,events=std::move(events)]{
+    const QString path=outputPath_;const bool newSession=written_==0;
+    queued_=total_;writeOk_=std::make_shared<std::atomic_bool>(false);
+    writer_.reset(QThread::create([path,header,newSession,ok=writeOk_,events=std::move(events)]{
         if(!QDir().mkpath(QFileInfo(path).absolutePath())){qWarning()<<"Cannot create menu trace directory";return;}
-        QSaveFile file(path);if(!file.open(QIODevice::WriteOnly)){qWarning()<<"Cannot open menu trace:"<<file.errorString();return;}
-        QTextStream out(&file);out<<header;
+        QByteArray payload;QTextStream out(&payload,QIODevice::WriteOnly);out<<header;
         for(const auto& e:events)out<<e.us<<'\t'<<e.kind<<'\t'<<e.target<<'\t'<<e.object<<'\t'<<e.a<<'\t'<<e.b<<'\t'<<e.c<<'\t'<<e.d<<'\t'<<e.e<<'\t'<<e.detail<<'\n';
-        out.flush();if(!file.commit())qWarning()<<"Cannot save menu trace:"<<file.errorString();
+        out.flush();
+        if(payload.size()>MaxLogBytes){qWarning()<<"Menu trace batch exceeds bound";return;}
+        if(QFileInfo::exists(path)&&(newSession||QFileInfo(path).size()+payload.size()>MaxLogBytes)){
+            const QString previous=QFileInfo(path).dir().filePath("menu-flicker.previous.log");
+            if(QFileInfo::exists(previous)&&!QFile::remove(previous)){qWarning()<<"Cannot rotate previous menu trace";return;}
+            if(!QFile::rename(path,previous)){qWarning()<<"Cannot rotate menu trace";return;}
+        }
+        QFile file(path);if(!file.open(QIODevice::WriteOnly|QIODevice::Append)){qWarning()<<"Cannot open menu trace:"<<file.errorString();return;}
+        const qint64 originalSize=file.size();
+        if(file.write(payload)!=payload.size()||!file.flush()){
+            file.resize(originalSize);qWarning()<<"Cannot write menu trace:"<<file.errorString();return;
+        }
+        ok->store(true);
     }));
     writer_->start();
 }

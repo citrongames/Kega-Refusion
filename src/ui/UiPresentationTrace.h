@@ -5,6 +5,7 @@
 #include <QPointer>
 #include <QTimer>
 #include <array>
+#include <atomic>
 #include <memory>
 class QWidget;
 class QOpenGLWidget;
@@ -18,9 +19,9 @@ class UiPresentationTrace final : public QObject, public QAbstractNativeEventFil
 public:
     UiPresentationTrace(QWidget& window, GamepadMenu& menu, QWidget& video, const QString& dataPath);
     ~UiPresentationTrace() override;
-    void mark();
     QString outputPath() const { return outputPath_; }
     static constexpr int Capacity = 16384;
+    static constexpr qint64 MaxLogBytes = 8*1024*1024;
 protected:
     bool eventFilter(QObject*, QEvent*) override;
     bool nativeEventFilter(const QByteArray&, void*, qintptr*) override;
@@ -40,9 +41,10 @@ private:
     QPointer<QOpenGLContext> context_;
     QString outputPath_, started_;
     QElapsedTimer clock_;
-    QTimer heartbeat_, tail_;
+    QTimer heartbeat_, flushTimer_;
     std::array<Event,Capacity> ring_{};
-    quint64 total_=0;
+    quint64 total_=0, written_=0, queued_=0;
+    std::shared_ptr<std::atomic_bool> writeOk_;
     int next_=0,count_=0;
     std::unique_ptr<QThread> writer_;
     int target(QObject*) const;
