@@ -1291,7 +1291,10 @@ void testPresentationTrace() {
     }
     require(bytes.contains("key-down")&&bytes.contains("Records retained: 16384"),"automatic trace missed history or ring bound");
     require(!bytes.contains("trace-secret-text")&&bytes.size()<UiPresentationTrace::MaxLogBytes,"trace captured text or exceeded size bound");
-    QWidget owned(&window,Qt::Dialog);owned.show();owned.activateWindow();QApplication::processEvents();
+    QWidget owned(&window,Qt::Dialog);owned.show();owned.activateWindow();
+    // X11 activation arrives asynchronously, not necessarily in one dispatch.
+    clock.restart();
+    while(window.isActiveWindow()&&clock.elapsed()<1000){QApplication::processEvents();QThread::msleep(2);}
     require(!window.isActiveWindow(),"trace focus-loss fixture did not activate owned window");
     QKeyEvent ownedKey(QEvent::KeyPress,Qt::Key_Down,Qt::NoModifier);QApplication::sendEvent(&owned,&ownedKey);
     trace.reset();
@@ -1612,7 +1615,11 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     const auto settle=[](int ms=80){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(1);}};
     const auto until=[&](auto done,const char* message){QElapsedTimer t;t.start();while(!done()&&t.elapsed()<5000)settle(5);require(done(),message);};
     EmulationSession session(corePath,dataPath);
-    MainWindow window(session,dataPath,true);window.show();window.activateWindow();settle();
+    MainWindow window(session,dataPath,true);
+    // Exercise Windows' native video boundary with real GL on X11 as well.
+    if(qEnvironmentVariableIsSet("KEGA_TEST_NATIVE_VIDEO"))
+        window.findChild<GameView*>()->setAttribute(Qt::WA_NativeWindow);
+    window.show();window.activateWindow();settle();
     auto* menu=child<GamepadMenu>(window,"gamepadMenu");
     auto* toggle=child<QAction>(window,"gamepadModeAction");
     auto* theme=child<QAction>(window,"gamepadThemeAction");
@@ -1622,6 +1629,12 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     theme->trigger();require(menu->theme()==GamepadMenu::Theme::Automatic,"theme action did not cycle to automatic");
     auto* input=window.findChild<InputManager*>();
     auto* view=window.findChild<GameView*>();
+    require(menu->parentWidget()==view,"couch UI must share the game's presentation surface");
+    if(view->internalWinId()) {
+        require(!menu->internalWinId()&&menu->nativeParentWidget()==view,
+                "couch UI acquired a separate native presentation surface");
+        require(!menu->library()->internalWinId(),"library acquired a separate native surface");
+    }
     require(menu->isVisible() && toggle->isChecked() && !window.menuBar()->isVisible(),"startup gamepad mode missing");
     require(menu->library()&&menu->library()->isVisible(),"startup library absent");
     press(*menu,Qt::Key_Escape);settle();require(menu->isVisible()&&!menu->library()->isVisible(),"library Back did not return to menu");
@@ -1826,6 +1839,15 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     } surfaceEvents;
     window.installEventFilter(&surfaceEvents);view->installEventFilter(&surfaceEvents);
     auto* gpu=view->findChild<QWidget*>("gpuVideo");if(gpu)gpu->installEventFilter(&surfaceEvents);
+    if(gpu)require(view->children().indexOf(gpu)<view->children().indexOf(menu),
+                   "GPU child covers the couch UI");
+    // Check the actual combined widget image, not just visibility flags.
+    settle(180);
+    const auto combined=view->grab().toImage();
+    const auto overlay=menu->grab().toImage();
+    require(combined.size()==overlay.size(),"combined menu capture size differs");
+    for(int y=40;y<200;y+=25)for(int x=30;x<200;x+=25)
+        require(combined.pixel(x,y)==overlay.pixel(x,y),"composited menu differs from its painted panel");
     int aspectFocusChanges=0;
     auto aspectFocus=QObject::connect(qApp,&QApplication::focusChanged,&window,[&](QWidget*,QWidget*){++aspectFocusChanges;});
     const auto originalAspect=view->aspectMode();qint64 maxOpenNs=0;

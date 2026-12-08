@@ -1551,7 +1551,9 @@ void GameView::ensureGpu() {
     shaderView_ = new ShaderView(this);
     shaderView_->setGeometry(rect());
     shaderView_->show();
-    shaderView_->raise();
+    // The couch overlay shares this native surface; a lazily created GPU
+    // child must stay below it, including startup with the library open.
+    shaderView_->lower();
     gpuCreating_ = false;
     // A failed context may prevent initializeGL from being called altogether.
     QTimer::singleShot(0, this, [this] {

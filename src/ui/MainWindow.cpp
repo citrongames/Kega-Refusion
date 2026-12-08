@@ -246,8 +246,14 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     surfaceLayout->setContentsMargins(0,0,0,0);
     surfaceLayout->setSpacing(0);
     surfaceLayout->addWidget(view_,0,0);
-    gamepadMenu_ = new GamepadMenu(surface);
-    surfaceLayout->addWidget(gamepadMenu_,0,0);
+    // Keep the couch UI inside the video's native surface. Native siblings
+    // are flushed separately by Qt (raster menu vs. OpenGL game on Windows),
+    // so their presentation cannot form one atomic frame.
+    auto* overlayLayout = new QGridLayout(view_);
+    overlayLayout->setContentsMargins(0,0,0,0);
+    overlayLayout->setSpacing(0);
+    gamepadMenu_ = new GamepadMenu(view_);
+    overlayLayout->addWidget(gamepadMenu_,0,0);
     gamepadMenu_->hide();
     setCentralWidget(surface);
     connect(view_, &GameView::openGameRequested, this, [this] {
