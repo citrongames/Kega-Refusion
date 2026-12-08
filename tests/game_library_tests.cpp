@@ -174,7 +174,9 @@ int main(int argc,char** argv){
         if(count==6&&index>1){for(int i=2;i<index;++i)browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);}
         else if(count==4){for(int i=1;i<index;++i)browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);}
     };
-    library->selectPage(GamepadLibrary::Page::All);focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
+    library->selectPage(GamepadLibrary::Page::All);
+    if(const auto out=qEnvironmentVariable("KEGA_ALL_GAMES_SCREENSHOT");!out.isEmpty())require(menu.grab().save(out),"all-games screenshot failed");
+    focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
     library->navigate(MenuNavigation::Down);library->navigate(MenuNavigation::Confirm);
     require(!library->rows().isEmpty(),"system chooser produced empty known system");
     const auto selectedSystem=library->rows().first().system;for(const auto& row:library->rows())require(row.system==selectedSystem,"system chooser did not filter");

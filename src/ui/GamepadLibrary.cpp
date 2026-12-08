@@ -9,6 +9,7 @@
 #include <QLineEdit>
 #include <QDialogButtonBox>
 #include "OsdPalette.h"
+#include "SystemIcon.h"
 #include "i18n/Localization.h"
 #include "core/RomArchive.h"
 #include <QDir>
@@ -602,7 +603,19 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         }
         if(selection()<rows_.size()){font(17);label(QRect(margin,bottom-int(30*s),width()-2*margin,int(28*s)),QFileInfo(rows_[selection()].path).fileName(),muted);}
     }else {
-        const int h=int(54*s);for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows());++i){const auto& e=rows_[i];font(20,selection()==i);QString name=entryName(e);if(!filePicker_&&favorites_.contains(e.path))name="+ "+name;box(QRect(margin,y+(i-first_)*h,listWidth,h-5),i,name,gameFocus&&selection()==i,false,!gameFocus&&selection()==i);}
+        const int h=int(54*s);
+        for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows());++i){
+            const auto& e=rows_[i];
+            const QRect row(margin,y+(i-first_)*h,listWidth,h-5);
+            box(row,i,{},gameFocus&&selection()==i,false,!gameFocus&&selection()==i);
+            const qreal iconSize=34*s;
+            SystemIcon::draw(p,QRectF(row.x()+12*s,row.center().y()-iconSize/2,iconSize,iconSize),
+                             e.system,text,e.directory,e.parent);
+            font(20,selection()==i);
+            QString name=entryName(e);
+            if(!filePicker_&&favorites_.contains(e.path))name="+ "+name;
+            label(row.adjusted(int(58*s),0,-int(9*s),0),name,text);
+        }
         if(selection()<rows_.size()){
             const auto& e=rows_[selection()];const int x=2*margin+listWidth,w=width()-x-margin;
             if(filePicker_){font(22,true);label(QRect(x,y,w,int(120*s)),e.parent?loc("На уровень выше"):entryName(e),text,true);
