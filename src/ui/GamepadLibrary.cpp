@@ -507,7 +507,7 @@ void GamepadLibrary::resizeEvent(QResizeEvent*){cancelPress();ensureSelection();
 void GamepadLibrary::paintEvent(QPaintEvent*){
     QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);hits_.clear();
     const bool dark=menu_->darkTheme();QColor bg=dark?OsdPalette::panel():QColor(245,248,251);bg.setAlpha(255);
-    const QColor text=dark?OsdPalette::text():QColor(23,39,55),muted=dark?OsdPalette::secondaryText():QColor(84,105,126),accent=OsdPalette::accent();
+    const QColor text=dark?OsdPalette::text():QColor(23,39,55),muted=dark?OsdPalette::secondaryText():QColor(84,105,126),accent=dark?OsdPalette::accent():OsdPalette::lightAccent();
     const QColor highlight=dark?QColor(36,61,68):QColor(216,239,242),pressed=dark?QColor(52,100,110):QColor(174,222,230);
     p.fillRect(rect(),bg);const qreal s=scale();const int margin=int(28*s);
     auto font=[&](int size,bool bold=false){QFont f=this->font();f.setPixelSize(int(size*s));f.setBold(bold);p.setFont(f);};
@@ -535,7 +535,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         p.save();p.setClipRect(body);p.setPen(text);p.drawText(QRect(body.x(),body.y()-detailScroll_,body.width(),std::max(body.height(),textHeight)),Qt::TextWordWrap|Qt::AlignTop,description);p.restore();
         font(16);label(QRect(margin,height()-int(45*s),width()-2*margin,int(32*s)),loc("Вверх / вниз — прокрутка    %1 — назад").arg(menu_->backLabel()),muted);return;
     }
-    font(16,true);label(QRect(margin,int(17*s),width()-margin*2,int(30*s)),"KEGA REFUSION",dark?accent:accent.darker(230));
+    font(16,true);label(QRect(margin,int(17*s),width()-margin*2,int(30*s)),"KEGA REFUSION",accent);
     const QRect back(margin,int(60*s),int(132*s),int(47*s));hits_.push_back({back,300003});
     const bool backSelected=!keyboard_&&tabFocus_==3;
     if(backSelected||pressed_==300003)p.fillRect(back,pressed_==300003&&pointerInside_?pressed:highlight);
@@ -626,7 +626,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
             box(QRect(panel.x()+int(6*s),panel.y()+int((6+(i-first)*50)*s),panel.width()-int(12*s),int(46*s)),400000+i,title,actionSelection_==i);
         }
     }
-    font(16);label(QRect(margin,height()-int(75*s),width()-2*margin,int(30*s)),message_,dark?accent:accent.darker(230));
+    font(16);label(QRect(margin,height()-int(75*s),width()-2*margin,int(30*s)),message_,accent);
     font(16,true);label(QRect(margin,height()-int(39*s),width()-2*margin,int(30*s)),((filePicker_||menu_->sectionLabel().isEmpty())?loc("%1 — открыть    %2 — назад").arg(menu_->confirmLabel(),menu_->backLabel()):loc("%1 — открыть    %2 — назад    %3 — раздел").arg(menu_->confirmLabel(),menu_->backLabel(),menu_->sectionLabel())),text);
 }
 

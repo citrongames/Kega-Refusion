@@ -551,8 +551,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
     const QColor panel = dark ? OsdPalette::panel() : QColor(245,248,251,250);
     const QColor text = dark ? OsdPalette::text() : QColor(23,39,55);
     const QColor muted = dark ? OsdPalette::secondaryText() : QColor(84,105,126);
-    const QColor accent = OsdPalette::accent();
-    const QColor accentText = dark ? accent : accent.darker(230);
+    const QColor accent = dark ? OsdPalette::accent() : OsdPalette::lightAccent();
     p.fillRect(rect(), Qt::black);
     if (!background_.isNull()) {
         QRectF destination(rect());
@@ -577,7 +576,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
         p.fillRect(column,panel);
         if(depth>firstDepth())p.fillRect(QRect(column.left(),0,1,height()),OsdPalette::border());
         if(depth==firstDepth()){
-        fontSize(16,true); label(QRect(column.x()+margin,int(20*s),column.width()-2*margin,int(28*s)),QStringLiteral("KEGA REFUSION"),accentText);
+        fontSize(16,true); label(QRect(column.x()+margin,int(20*s),column.width()-2*margin,int(28*s)),QStringLiteral("KEGA REFUSION"),accent);
         fontSize(26,true); label(QRect(column.x()+margin,int(57*s),column.width()-2*margin,int(46*s)),
             title_.isEmpty()?Localization::text(QStringLiteral("Игра не загружена")):title_,text);
         }
@@ -587,12 +586,12 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             QString heading=page?page->property("gamepadHeading").toString():QString();
             if(heading.isEmpty())heading=page?page->title():Localization::text(QStringLiteral("Назад"));
             heading.remove(QLatin1Char('&'));
-            label(QRect(column.x()+margin,int(119*s),column.width()-2*margin,int(40*s)),heading,accentText);
+            label(QRect(column.x()+margin,int(119*s),column.width()-2*margin,int(40*s)),heading,accent);
         }else for(int i=0;i<2;++i) {
             QRect tab(column.x()+margin+i*(column.width()-2*margin)/2,int(119*s),(column.width()-2*margin)/2,int(40*s));
             if(i==hoveredTab_)p.fillRect(tab, QColor(accent.red(),accent.green(),accent.blue(),dark?28:45));
             if(i==pressedTab_ && pressedInside_)p.fillRect(tab,QColor(accent.red(),accent.green(),accent.blue(),100));
-            label(tab,Localization::text(i?QStringLiteral("Система"):QStringLiteral("Игра")),i==section_?accentText:muted);
+            label(tab,Localization::text(i?QStringLiteral("Система"):QStringLiteral("Игра")),i==section_?accent:muted);
             if(i==section_) p.fillRect(QRect(tab.x(),tab.bottom()-2,tab.width()-margin,3),accent);
         }
         if(depth>0&&depth<=pages_.size()&&pages_[depth-1].menu&&pages_[depth-1].menu->property("gamepadHasPreview").toBool()){
