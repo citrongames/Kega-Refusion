@@ -332,7 +332,7 @@ bool GamepadMenu::eventFilter(QObject* object,QEvent* event) {
     if(pageObject && (event->type()==QEvent::ActionAdded ||
        event->type()==QEvent::ActionRemoved || event->type()==QEvent::ActionChanged)) {
         // QAction is shared with the desktop menu. No polling or second state model.
-        clearMousePress();ensureSelection();if(isVisible())update();
+        ensureSelection();if(isVisible())update();
     }
     return QWidget::eventFilter(object,event);
 }
@@ -393,6 +393,14 @@ void GamepadMenu::ensureSelection() {
             if(selected<first)first=selected;
             if(selected>=first+count)first=selected-count+1;
         }
+    }
+    // Background text/icon changes do not cancel a press. Cancel only when its
+    // actual target becomes unavailable or moves, never activate a replacement.
+    if(pressedRow_>=0){
+        const auto rows=visibleEntries();
+        if(!pressedAction_ || !actionAvailable(pressedAction_) || pressedRow_>=rows.size() ||
+           rows[pressedRow_].action!=pressedAction_ ||
+           (pressSource_==PressSource::Mouse && entryRect(pages_.size(),pressedRow_)!=pressedBounds_))clearMousePress();
     }
     const int count=std::max(1,rowsRect().height()/rowHeight());
     if(viewportMenu_!=activePage()||viewportFirst_!=first_||viewportCount_!=count){

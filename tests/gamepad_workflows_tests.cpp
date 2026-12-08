@@ -107,6 +107,16 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         GamepadForm::exec(menu,dialog);
     }
     {
+        QMenu live;auto* action=live.addAction("Open…");auto* sibling=live.addAction("Background status");int activations=0;
+        QObject::connect(action,&QAction::triggered,&live,[&]{++activations;});
+        menu.openPage(&live);menu.setConfirmPressed(true);sibling->setText("Background ready");menu.setConfirmPressed(false);
+        check(activations==1,"background QAction update ate confirmation");
+        menu.setConfirmPressed(true);action->setEnabled(false);menu.setConfirmPressed(false);
+        check(activations==1,"disabled action activated after refresh");
+        action->setEnabled(true);menu.setConfirmPressed(true);auto* replacement=new QAction("Replacement",&live);live.insertAction(action,replacement);menu.setConfirmPressed(false);
+        check(activations==1,"list change activated a moved or replacement action");menu.dismissPage(&live);
+    }
+    {
         QMenu parent;auto* child=parent.addMenu("Nested...");
         check(GamepadMenu::hasSubmenu(child->menuAction())&&GamepadMenu::actionCaption(child->menuAction())=="Nested","submenu retained ellipsis");
         QAction callback("Player");callback.setProperty("gamepadOpensPage",true);

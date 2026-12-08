@@ -205,6 +205,19 @@ int main(int argc,char** argv){
     toolbar(library,0,4);waitUntil([&]{return !library->catalog()->browsing();});
     toolbar(library,1,3);require(library->page()==GamepadLibrary::Page::Folders,"Add folder completion lost origin");
     require(settings.value("library/folders").toStringList().contains(games),"folder was not added");
+    // Scanner publications must not eat a press between down and up.
+    // Exercise the same queued rebuild used for scan batches, independent of IO speed.
+    settle();focusToolbar(library);library->confirm(true,true);library->catalog()->changed();settle(250);library->catalog()->scanFinished(false,{});library->confirm(false,true);
+    require(library->page()==GamepadLibrary::Page::Files,"catalog refresh ate Add folder keyboard press");
+    waitUntil([&]{return !library->catalog()->browsing();});library->navigate(MenuNavigation::Back);
+    focusToolbar(library);library->navigate(MenuNavigation::Right);library->confirm(true);library->catalog()->changed();settle(250);library->confirm(false);
+    library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Folders,"catalog refresh ate Actions gamepad press");
+    library->grab();
+    QMouseEvent heldDown(QEvent::MouseButtonPress,QPointF(260,145),QPointF(260,145),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+    QMouseEvent heldUp(QEvent::MouseButtonRelease,QPointF(260,145),QPointF(260,145),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
+    QApplication::sendEvent(library,&heldDown);library->catalog()->changed();settle(250);QApplication::sendEvent(library,&heldUp);
+    library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Folders,"catalog refresh ate Actions mouse press");
+
     click(library,QPoint(50,249));waitUntil([&]{return !library->catalog()->browsing();});
     require(library->page()==GamepadLibrary::Page::Files,"saved root folder did not open");
     library->navigate(MenuNavigation::Back);require(library->page()==GamepadLibrary::Page::Folders,"saved root Back lost folder list");

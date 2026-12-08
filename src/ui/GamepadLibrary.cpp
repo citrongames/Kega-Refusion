@@ -27,7 +27,7 @@ GamepadLibrary::GamepadLibrary(GamepadMenu* parent,QSettings& settings,const QSt
     directory_=settings_.value("files/lastDirectory",QDir::homePath()).toString();
     rebuild_.setSingleShot(true);rebuild_.setInterval(200);
     connect(&rebuild_,&QTimer::timeout,this,&GamepadLibrary::updateRows);
-    connect(&catalog_,&GameLibrary::changed,this,[this]{if(isVisible()&&!rebuild_.isActive())rebuild_.start();});
+    connect(&catalog_,&GameLibrary::changed,this,[this]{if(isVisible()&&!rebuild_.isActive())rebuild_.start(200);});
     connect(&catalog_,&GameLibrary::scanFinished,this,[this](bool cancelled,const QString& error){
         if(!cancelled&&error.isEmpty()&&catalog_.deduplicated())settings_.setValue("library/dedupVersion",1);
         message_=error.isEmpty()?(cancelled?loc("Поиск остановлен"):loc("Библиотека обновлена")):Localization::text(error);if(isVisible()){updateRows();if(cancelled)catalog_.load();}
@@ -38,7 +38,7 @@ GamepadLibrary::GamepadLibrary(GamepadMenu* parent,QSettings& settings,const QSt
         if(!catalog_.browsing()) {
             if(!directory_.isEmpty())std::sort(files_.begin(),files_.end(),[](const auto& a,const auto& b){if(a.directory!=b.directory)return a.directory;return QString::localeAwareCompare(a.path,b.path)<0;});
             updateRows();
-        } else if(!rebuild_.isActive())rebuild_.start();
+        } else if(!rebuild_.isActive())rebuild_.start(200);
     });
     connect(&catalog_,&GameLibrary::validated,this,[this](const QStringList& missing){
         if(missing.isEmpty())return;
@@ -86,9 +86,12 @@ void GamepadLibrary::selectPage(Page page){
 }
 void GamepadLibrary::ensureSelection(){selection()=std::clamp(selection(),0,std::max(0,int(rows_.size())-1));const int count=visibleRows();first_=std::clamp(first_,0,std::max(0,int(rows_.size())-count));if(selection()<first_)first_=selection();if(selection()>=first_+count)first_=selection()-count+1;}
 void GamepadLibrary::updateRows(){
+    // Publish a stable list until the current press is released. Scanning keeps
+    // running; coalesce its results instead of cancelling clicks every 200 ms.
+    if(pressed_>=0){rowsPending_=true;update();return;}
+    rowsPending_=false;rebuild_.stop();
     // Do not clamp a restored row/scroll position against an incomplete listing.
     if(restoring_ && (page_==Page::Files||page_==Page::Archive) && catalog_.browsing()){update();return;}
-    cancelPress();
     const QString selected=selection()<rows_.size()?rows_[selection()].path+QString::number(rows_[selection()].member):QString();
     rows_.clear();
     if(page_==Page::Files||page_==Page::Archive){rows_=files_;if(page_==Page::Files&&folderChoice_)rows_.removeIf([](const auto& e){return !e.directory;});}
@@ -194,7 +197,11 @@ bool GamepadLibrary::hasSearchClear()const{return !query_.isEmpty()&&(filePicker
 int GamepadLibrary::focused()const{if(actionsOpen_)return 400000+actionSelection_;return keyboard_?200000+key_:tabFocus_>=0?300000+tabFocus_:toolbar_>=0?100000+toolbar_:selection();}
 void GamepadLibrary::focus(int id){if(id<0)return;if(actionsOpen_){if(id>=400000&&id<400000+popupCount()){actionSelection_=id-400000;update();}return;}restoring_.reset();if(keyboard_){if(id>=200000&&id<200000+keyboardKeys_.size())key_=id-200000;}else if(id>=300000&&id<300004){tabFocus_=id-300000;toolbar_=-1;}else if(id>=100000){tabFocus_=-1;toolbar_=id-100000;}else {tabFocus_=-1;toolbar_=-1;selection()=id;ensureSelection();requestPictures();}update();}
 int GamepadLibrary::hit(const QPoint& pos)const{for(auto it=hits_.crbegin();it!=hits_.crend();++it)if(it->rect.contains(pos)&&(!actionsOpen_||it->id>=400000))return it->id;return -1;}
-void GamepadLibrary::cancelPress(){if(pressed_>=0){pressed_=-1;pressSource_=0;pointerInside_=false;update();}}
+void GamepadLibrary::cancelPress(){
+    if(pressed_>=0){pressed_=-1;pressSource_=0;pointerInside_=false;update();}
+    // Release handlers activate the captured item before this queued rebuild.
+    if(rowsPending_&&!rebuild_.isActive())rebuild_.start(0);
+}
 void GamepadLibrary::confirm(bool pressed,bool keyboard){
     if(!isVisible()||!isEnabled())return;
     if(pressed){menu_->useNavigation();cancelPress();pressed_=focused();pressSource_=keyboard?2:3;pointerInside_=true;update();}

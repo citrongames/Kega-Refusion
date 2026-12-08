@@ -53,6 +53,7 @@ private:
     QString layoutName_;
     bool altGr_=false;
     QTimer rebuild_;
+    bool rowsPending_=false;
     QStringList recent_,favorites_,roots_;
     QString query_,filter_,directory_,message_;
     QVector<GameLibrary::Entry> rows_,files_;
