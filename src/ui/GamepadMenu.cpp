@@ -625,7 +625,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             const QString value=actionCaption(action);
             const bool submenu=hasSubmenu(action);
             const bool back=action==backAction_;
-            const bool available=active?actionAvailable(action):action->isEnabled();
+            const bool available=action->property("gamepadInformation").toBool() || (active?actionAvailable(action):action->isEnabled());
             const auto subtitle=action->property("gamepadSubtitle").toString();
             int inset=int((back?45:15)*s);
             if(!action->icon().isNull()){
@@ -677,8 +677,10 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
     fontSize(15); label(QRect(column.x()+margin,height()-int(99*s),column.width()-2*margin,int(25*s)),hint.simplified(),muted);
     const QString accept=confirmLabel();
     const QString back=backLabel();
+    const bool information=selectedAction() && selectedAction()->property("gamepadInformation").toBool();
     fontSize(17,true); label(QRect(column.x()+margin,height()-int(68*s),column.width()-2*margin,int(29*s)),
+        information?Localization::text(QStringLiteral("Вверх / вниз — прокрутка    %1 — назад")).arg(back):
         Localization::text(QStringLiteral("%1 — выбрать    %2 — назад")).arg(accept,back),text);
-    fontSize(14); label(QRect(column.x()+margin,height()-int(35*s),column.width()-2*margin,int(24*s)),
-        Localization::text(pages_.isEmpty()?QStringLiteral("Влево / вправо — изменить или сменить раздел"):QStringLiteral("Влево — назад, вправо — открыть или изменить")),muted);
+    if(!information){fontSize(14); label(QRect(column.x()+margin,height()-int(35*s),column.width()-2*margin,int(24*s)),
+        Localization::text(pages_.isEmpty()?QStringLiteral("Влево / вправо — изменить или сменить раздел"):QStringLiteral("Влево — назад, вправо — открыть или изменить")),muted);}
 }
