@@ -1,6 +1,7 @@
 #pragma once
 #include "../core/Cheats.h"
 #include <QDialog>
+#include <functional>
 class QLabel;
 class QPushButton;
 class QTableWidget;
@@ -10,6 +11,8 @@ class CheatsDialog final : public QDialog {
 public:
     CheatsDialog(const CheatList& entries, Cheats::Platform platform, const QString& gameName,
                  QWidget* parent = nullptr, const QString& directory = {});
+    using FilePicker=std::function<QString(QWidget*,const QString&,const QString&,const QString&)>;
+    FilePicker openFile,saveFile;
     CheatList cheats() const { return result_; }
 private:
     void addRow(const CheatEntry& entry);

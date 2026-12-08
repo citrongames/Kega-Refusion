@@ -14,7 +14,9 @@ public:
     enum class Page { Recent, All, Favorites, Files, Folders, Archive };
     explicit GamepadLibrary(GamepadMenu* parent, QSettings& settings, const QString& dataPath);
     void open();
-    void openFilePicker(const QString& title, const QString& directory, const QStringList& suffixes);
+    void openFilePicker(const QString& title, const QString& directory, const QStringList& suffixes, bool browseFiles=true);
+    void setPickerMode(int mode, const QString& value = {}, bool secret = false);
+    void setMediaRoot(const QString& path) { mediaRoot_=path; if(isVisible())configureMedia(); }
     void setRecent(const QStringList& paths);
     void navigate(MenuNavigation nav);
     void confirm(bool pressed, bool keyboard=false);
@@ -43,6 +45,7 @@ protected:
     void resizeEvent(QResizeEvent*) override;
 private:
     GamepadMenu* menu_;
+    QString mediaRoot_;
     QSettings& settings_;
     GameLibrary catalog_;
     GamepadKeyboardLayouts keyboardLayouts_;
@@ -62,7 +65,9 @@ private:
     struct Hit { QRect rect; int id; };
     QVector<Hit> hits_;
     bool filePicker_=false;
-    QString pickerTitle_;
+    QString pickerTitle_, outputName_;
+    int pickerMode_=0; // 0 open, 1 save, 2 directory, 3 text
+    bool secret_=false;
     QStringList pickerSuffixes_;
     bool folderChoice_=false, keyboard_=false, pathKeyboard_=false, uppercase_=false;
     QString edit_;
@@ -106,7 +111,8 @@ private:
     QVector<int> extraActions() const;
     QVector<QRect> toolbarRects() const;
     QRect actionsRect() const;
-    bool actionsOpen_=false;
+    bool actionsOpen_=false,details_=false;
+    int detailScroll_=0,detailMaxScroll_=0;
     int actionSelection_=0;
     QString entryName(const GameLibrary::Entry& entry) const;
     int focused() const;
@@ -114,5 +120,7 @@ private:
     int hit(const QPoint& pos) const;
     void activate(int id);
     void toggleFavorite();
+    void editMedia();
+    void configureMedia();
     void goBack();
 };

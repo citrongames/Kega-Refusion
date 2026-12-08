@@ -1,0 +1,88 @@
+#include "ui/GameLibrary.h"
+#include "ui/GamepadLibrary.h"
+#include "ui/GamepadMenu.h"
+#include "ui/GamepadForm.h"
+#include <QApplication>
+#include <QTemporaryDir>
+#include <QFile>
+#include <QDir>
+#include <QFileInfo>
+#include <QDateTime>
+#include <QFormLayout>
+#include <QCheckBox>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <QDialogButtonBox>
+#include <QPushButton>
+#include <QMenu>
+#include <QTimer>
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QThread>
+#include <QKeyEvent>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <cstdio>
+#include <stdexcept>
+static void check(bool value,const char* text){if(!value)throw std::runtime_error(text);}
+static void wait(const std::function<bool()>& done){QElapsedTimer t;t.start();while(!done()&&t.elapsed()<10000){QApplication::processEvents();QThread::msleep(1);}check(done(),"timeout");}
+static void write(const QString& path,const QByteArray& data){QFile f(path);check(f.open(QIODevice::WriteOnly)&&f.write(data)==data.size(),"write fixture");}
+int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);try{
+    if(argc==4&&QByteArray(argv[1])=="--preview-library"){
+        const QString root=QString::fromLocal8Bit(argv[2]),packs=QString::fromLocal8Bit(argv[3]);
+        QSettings settings(QDir(root).filePath("preview.ini"),QSettings::IniFormat);settings.setValue("library/artworkPacks",QStringList{packs});
+        QFile f(QDir(root).filePath("library.json"));check(f.open(QIODevice::ReadOnly),"preview catalog missing");QStringList recent;
+        for(const auto& item:QJsonDocument::fromJson(f.readAll()).object()["games"].toArray())recent<<item.toObject()["path"].toString();settings.setValue("recent/files",recent);
+        GamepadMenu menu;menu.configureLibrary(settings,root);menu.library()->setMediaRoot(root);menu.resize(1280,800);menu.setTheme(GamepadMenu::Theme::Dark);menu.show();menu.showLibrary();
+        wait([&]{return menu.library()->catalog()->idle();});QEventLoop delay;QTimer::singleShot(350,&delay,&QEventLoop::quit);delay.exec();wait([&]{return menu.library()->catalog()->idle();});
+        check(menu.grab().save(QDir(root).filePath("shelf.png")),"shelf capture");menu.library()->selectPage(GamepadLibrary::Page::All);wait([&]{return menu.library()->catalog()->idle();});
+        check(menu.grab().save(QDir(root).filePath("details.png")),"details capture");QElapsedTimer timer;timer.start();for(int i=0;i<60;++i){menu.library()->navigate(MenuNavigation::Down);menu.grab();}std::printf("Media library navigation + paint: %.3f ms/step\n",timer.nsecsElapsed()/60000000.0);menu.hide();return 0;
+    }
+    QTemporaryDir tmp;QDir dir(tmp.path());dir.mkpath("packs/Sega - Mega Drive - Genesis/Named_Boxarts");dir.mkpath("games");
+    const auto rom=dir.filePath("games/Fixture (Europe).md");write(rom,"original fixture");
+    QImage cover(160,220,QImage::Format_RGB32);cover.fill(Qt::red);cover.save(dir.filePath("packs/Sega - Mega Drive - Genesis/Named_Boxarts/Fixture (Europe).png"));
+    QImage snap(320,224,QImage::Format_RGB32);snap.fill(Qt::blue);snap.save(dir.filePath("games/snap.png"));
+    const auto xml=dir.filePath("games/gamelist.xml");write(xml,"<gameList><game><path>./Fixture (Europe).md</path><name>Test title</name><desc>Unicode: &#x65E5;&#x672C;</desc><image>./snap.png</image><releasedate>19930101T000000</releasedate><publisher>Fixture</publisher></game></gameList>");
+    GameLibrary catalog(dir.filePath("library.json"));catalog.configureMedia({dir.filePath("packs")},{xml},{dir.filePath("games")});wait([&]{return catalog.idle();});
+    check(catalog.media(rom).name=="Test title"&&catalog.media(rom).year=="1993","XML metadata");
+    catalog.requestImages({rom},false);wait([&]{return catalog.idle();});check(catalog.image(rom)&&catalog.image(rom)->pixelColor(0,0)==Qt::blue,"XML screenshot");
+    catalog.requestImages({rom},true);wait([&]{return catalog.idle();});check(catalog.image(rom)&&catalog.image(rom)->pixelColor(0,0)==Qt::red,"pack cover precedence");
+    const auto other=dir.filePath("games/Fixture (USA).md");write(other,"other");catalog.requestImages({other},true);wait([&]{return catalog.idle();});check(catalog.image(other)->isNull(),"region incorrectly matched");
+    auto metadata=catalog.media(rom);metadata.description="Manual description";metadata.cover=dir.filePath("games/snap.png");catalog.setMedia(rom,metadata);
+    GameLibrary again(dir.filePath("library.json"));again.configureMedia({dir.filePath("packs")},{xml},{dir.filePath("games")});wait([&]{return again.idle();});check(again.media(rom).description=="Manual description","override persistence");
+    again.requestImages({rom},true);wait([&]{return again.idle();});check(again.image(rom)->pixelColor(0,0)==Qt::blue,"manual cover precedence");
+    const auto state=dir.filePath("fixture.krs");write(state,"state bytes");QFileInfo info(state);catalog.savePreview(state,snap,4.0/3.0,info.lastModified().toMSecsSinceEpoch(),info.size());wait([&]{return catalog.idle();});
+    catalog.requestImages({state});wait([&]{return catalog.idle();});check(catalog.image(state)&&!catalog.image(state)->isNull(),"state thumbnail unavailable");
+    write(state,"replacement state bytes");again.requestImages({state});wait([&]{return again.idle();});check(again.image(state)&&again.image(state)->isNull(),"stale thumbnail shown");
+    QSettings settings(dir.filePath("settings.ini"),QSettings::IniFormat);GamepadMenu menu;menu.configureLibrary(settings,tmp.path());menu.resize(1280,720);menu.show();
+    menu.setDeviceHints("Xbox", "A", "B", "LB / RB");
+    check(menu.confirmLabel()=="A"&&menu.sectionLabel()=="LB / RB","Xbox hints");
+    QKeyEvent keyboardInput(QEvent::KeyPress,Qt::Key_Down,Qt::NoModifier);
+    menu.handleKey(&keyboardInput);
+    check(menu.confirmLabel()=="Enter"&&menu.backLabel()=="Esc"&&menu.sectionLabel()=="Tab","keyboard hints after controller");
+    menu.useGamepad();check(menu.confirmLabel()=="A","controller hints after keyboard");
+    menu.setDeviceHints("PlayStation","Cross","Circle","L1 / R1");
+    check(menu.sectionLabel()=="L1 / R1"&&menu.backLabel()=="Circle","PlayStation hints");
+    menu.setDeviceHints("Switch","B","A","L / R");
+    check(menu.sectionLabel()=="L / R"&&menu.confirmLabel()=="B","Switch hints");
+    menu.setDeviceHints({}, {}, {});check(menu.sectionLabel()=="Tab","disconnect restores keyboard hints");
+    QObject::connect(&menu,&GamepadMenu::activated,&menu,[](QAction* a){a->trigger();});
+    // Real scoped picker uses the same keyboard, preserves cancellation vs empty input.
+    QTimer::singleShot(50,&menu,[&]{QKeyEvent key(QEvent::KeyPress,Qt::Key_A,Qt::NoModifier,"a");menu.filePicker()->handleKey(&key);QKeyEvent enter(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier);menu.filePicker()->handleKey(&enter);});
+    check(menu.inputDialog("Name","",3)=="a","text picker input");
+    QTimer::singleShot(50,&menu,[&]{menu.navigate(MenuNavigation::Back);});check(menu.inputDialog("Cancel","initial",3).isNull(),"cancel changed text");
+    QTimer::singleShot(100,&menu,[&]{menu.navigate(MenuNavigation::Up);menu.navigate(MenuNavigation::Right);menu.navigate(MenuNavigation::Confirm);});
+    // The following tests trigger the picker signal, leaving traversal covered by game_library_tests.
+    QTimer::singleShot(200,&menu,[&]{emit menu.filePicker()->fileSelected(dir.filePath("output.krm"));});
+    check(menu.inputDialog("Save",dir.filePath("output.krm"),1,{"krm"})==dir.filePath("output.krm"),"output selection");
+    for(int iteration=0;iteration<30;++iteration){
+        QDialog dialog;dialog.setWindowTitle("Settings");QFormLayout form(&dialog);QCheckBox enabled("Enabled");enabled.setObjectName("enabled");QLineEdit text; text.setObjectName("name");QSpinBox number;number.setValue(5);QDialogButtonBox buttons(QDialogButtonBox::Ok|QDialogButtonBox::Cancel);
+        form.addRow(&enabled,new QSpinBox(&dialog));form.addRow("Name",&text);form.addRow("Number",&number);form.addRow(&buttons);
+        QObject::connect(&buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);QObject::connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
+        QTimer::singleShot(0,&menu,[&]{auto* root=menu.activePage();check(root,"form root missing");root->findChild<QAction*>("enabled")->trigger();check(enabled.isChecked(),"backing checkbox not changed");buttons.button(QDialogButtonBox::Ok)->click();});
+        check(GamepadForm::exec(menu,dialog)==QDialog::Accepted,"accept result lost on page close");check(!menu.activePage(),"form page retained");
+    }
+    menu.hide();wait([&]{return menu.filePicker()->catalog()->idle();});
+    std::puts("Gamepad workflow checks passed: media, exact matching, overrides, preview freshness, file/text picker, shared settings, 30 teardown cycles.");return 0;
+}catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

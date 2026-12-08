@@ -11,6 +11,9 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QImageReader>
+#include <QXmlStreamReader>
+#include <QBuffer>
+#include <QCryptographicHash>
 #include <QMutex>
 #include <QMutexLocker>
 #include <QWaitCondition>
@@ -29,6 +32,7 @@ struct GameLibrary::Job {
     QVector<Entry> pending;
     QVector<QPair<QString,QImage>> images;
     QString location,error;
+    QHash<QString,Media> media,overrides;
     QStringList missing;
     bool replace=false;
     bool push(Entry entry) {
@@ -89,7 +93,7 @@ void GameLibrary::stop(std::shared_ptr<Job>& job) {
     job->cancel=true;job->space.wakeAll();
     job.reset();
 }
-GameLibrary::~GameLibrary(){stop(scan_);stop(browser_);stop(validation_);stop(pictures_);for(auto& job:retired_)stop(job);workers_.waitForDone();}
+GameLibrary::~GameLibrary(){stop(metadata_);stop(previewWrites_);stop(scan_);stop(browser_);stop(validation_);stop(pictures_);for(auto& job:retired_)stop(job);workers_.waitForDone();}
 void GameLibrary::retire(std::shared_ptr<Job>& job){
     if(!job)return;
     job->cancel=true;job->space.wakeAll();
@@ -227,17 +231,46 @@ void GameLibrary::validate(const QStringList& paths) {
     job->work=[job=job.get(),paths]{for(const auto& p:paths){if(job->cancel)break;if(!QFileInfo(p).isFile())job->missing.push_back(p);}job->done=true;};
     launch(job);startPoll();
 }
-void GameLibrary::requestImages(const QStringList& paths) {
-    if(paths==imageRequest_)return;
+void GameLibrary::requestImages(const QStringList& paths,bool covers) {
+    if(paths==imageRequest_&&covers==coverRequest_)return;
+    if(covers!=coverRequest_)images_.clear();
+    coverRequest_=covers;
     imageRequest_=paths;retire(pictures_);
     QStringList todo;for(const auto& path:paths.mid(0,12))if(!images_.contains(path))todo.push_back(path);
     if(todo.isEmpty())return;
     pictures_=std::make_shared<Job>();auto job=pictures_;
-    job->work=[job=job.get(),todo]{for(const auto& path:todo) {
+    QHash<QString,Media> requestedMedia;for(const auto& path:todo)requestedMedia.insert(path,media(path));
+    const auto packs=packs_;
+    job->work=[job=job.get(),todo,requestedMedia,packs,covers]{
+    QHash<QString,QStringList> candidates;
+    for(const auto& path:todo){if(job->cancel)break;const auto data=requestedMedia.value(path);QStringList files;
+        files<<(covers?data.cover:data.snapshot);
+        const QString system=makeEntry(QFileInfo(path)).system;QStringList systems;
+        if(system=="Mega Drive"||system=="Firecore")systems<<"Sega - Mega Drive - Genesis";
+        else if(system=="32X")systems<<"Sega - 32X";
+        else if(system=="Sega CD")systems<<"Sega - Mega-CD - Sega CD";
+        else if(system=="Master System")systems<<"Sega - Master System - Mark III";
+        else if(system=="Game Gear")systems<<"Sega - Game Gear";
+        else if(system=="SG-1000")systems<<"Sega - SG-1000";
+        else if(system=="Sega Pico")systems<<"Sega - PICO";
+        QString stem=QFileInfo(path).completeBaseName();stem.replace(QRegularExpression("[&*/:`<>?\\\"|]"),"_");
+        QStringList kinds=covers?QStringList{"Named_Boxarts","Named_Snaps","Named_Titles"}:QStringList{"Named_Snaps","Named_Titles","Named_Boxarts"};
+        for(const auto& pack:packs)for(const auto& system:systems){
+            // A pack root or its single system folder is accepted, never cross-system fuzzy matching.
+            QString base=QFileInfo(pack).fileName()==system?pack:QDir(pack).filePath(system);
+            for(const auto& kind:kinds)for(const auto& ext:{".png",".jpg",".jpeg"})files<<QDir(base).filePath(kind+"/"+stem+ext);
+        }
+        files<<(covers?data.snapshot:data.cover);
+        if(path.endsWith(".krs",Qt::CaseInsensitive))files.prepend(path+".preview.png");
+        const QFileInfo f(path);for(const auto& ext:{".png",".jpg",".jpeg"})files<<QDir(f.absolutePath()).filePath(f.completeBaseName()+ext);
+        files.removeAll(QString());candidates.insert(path,files);
+    }
+    for(const auto& path:todo) {
         if(job->cancel)break;
         const QFileInfo f(path);QImage image;
-        for(const auto& suffix:{".png",".jpg",".jpeg"}) {
-            QImageReader reader(QDir(f.absolutePath()).filePath(f.completeBaseName()+suffix));
+        for(const auto& candidate:candidates.value(path)) {
+            QImageReader reader(candidate);
+            if(candidate==path+".preview.png" && (reader.text("stateModified").toLongLong()!=f.lastModified().toMSecsSinceEpoch()||reader.text("stateSize").toLongLong()!=f.size()))continue;
             const auto size=reader.size();if(!size.isValid()||size.width()>4096||size.height()>4096)continue;
             reader.setScaledSize(size.scaled(320,240,Qt::KeepAspectRatio));image=reader.read();if(!image.isNull())break;
         }
@@ -247,10 +280,12 @@ void GameLibrary::requestImages(const QStringList& paths) {
 void GameLibrary::remove(const QString& path) {
     const auto id=identity(path);missing_.insert(id);known_.remove(id);entries_.removeIf([&](const Entry& e){return identity(e.path)==id;});emit changed();
 }
-void GameLibrary::stopTransient(){cancelScan();retire(browser_);retire(validation_);retire(pictures_);imageRequest_.clear();}
+void GameLibrary::stopTransient(){if(metadata_){retire(metadata_);mediaConfigured_=false;}cancelScan();retire(browser_);retire(validation_);retire(pictures_);imageRequest_.clear();}
 void GameLibrary::drain() {
     retired_.removeIf([](const auto& job){return bool(job->done);});
-    launch(scan_);launch(browser_);launch(validation_);launch(pictures_);
+    launch(scan_);launch(browser_);launch(validation_);launch(pictures_);launch(metadata_);launch(previewWrites_);
+    if(metadata_&&metadata_->done){media_=std::move(metadata_->media);overrides_=std::move(metadata_->overrides);const auto error=metadata_->error;stop(metadata_);images_.clear();imageRequest_.clear();emit changed();if(!error.isEmpty())emit scanFinished(false,error);}
+    if(previewWrites_&&previewWrites_->done){stop(previewWrites_);images_.clear();imageRequest_.clear();startPreviewWrites();emit imagesChanged();}
     if(scan_) {
         QVector<Entry> batch;{QMutexLocker lock(&scan_->mutex);batch.swap(scan_->pending);scan_->space.wakeAll();}
         for(auto& e:batch) {
@@ -281,5 +316,86 @@ void GameLibrary::drain() {
         if(!images.isEmpty())emit imagesChanged();
         if(finished)stop(pictures_);
     }
-    if(!scan_&&!browser_&&!validation_&&!pictures_&&retired_.isEmpty())poll_.stop();
+    if(!scan_&&!browser_&&!validation_&&!pictures_&&!metadata_&&!previewWrites_&&retired_.isEmpty())poll_.stop();
+}
+
+namespace {
+QString resolvedMediaPath(const QString& path,const QDir& root){
+    if(path.isEmpty())return {};
+    if(path.startsWith("~/"))return QDir::home().absoluteFilePath(path.mid(2));
+    return QDir::cleanPath(root.absoluteFilePath(QDir::fromNativeSeparators(path)));
+}
+QJsonObject mediaJson(const GameLibrary::Media& m){return {{"name",m.name},{"description",m.description},{"cover",m.cover},{"snapshot",m.snapshot},{"year",m.year},{"publisher",m.publisher}};}
+GameLibrary::Media mediaFromJson(const QJsonObject& o){return {o["name"].toString().left(256),o["description"].toString().left(4096),o["cover"].toString().left(4096),o["snapshot"].toString().left(4096),o["year"].toString().left(16),o["publisher"].toString().left(256)};}
+}
+GameLibrary::Media GameLibrary::media(const QString& path)const{
+    const auto id=identity(path);auto result=media_.value(id);const auto it=overrides_.constFind(id);
+    if(it!=overrides_.cend()){
+        const auto& m=*it;if(!m.name.isNull())result.name=m.name;if(!m.description.isNull())result.description=m.description;
+        if(!m.cover.isNull())result.cover=m.cover;
+        if(!m.snapshot.isNull())result.snapshot=m.snapshot;
+        if(!m.year.isNull())result.year=m.year;
+        if(!m.publisher.isNull())result.publisher=m.publisher;
+    }return result;
+}
+void GameLibrary::configureMedia(const QStringList& packs,const QStringList& lists,const QStringList& roots){
+    if(mediaConfigured_&&packs_==packs&&lists_==lists&&romRoots_==roots)return;
+    packs_=packs.mid(0,32);lists_=lists.mid(0,32);romRoots_=roots.mid(0,32);mediaConfigured_=true;retire(metadata_);retire(pictures_);images_.clear();imageRequest_.clear();
+    metadata_=std::make_shared<Job>();auto job=metadata_;const QString overrides=cachePath_+".media";
+    job->work=[job=job.get(),lists=lists_,roots=romRoots_,packs=packs_,overrides]()mutable{
+        // A common media folder may carry an explicit-path gamelist beside the packs.
+        for(const auto& pack:packs){const auto list=QDir(pack).filePath("gamelist.xml");if(QFileInfo::exists(list)&&!lists.contains(list)&&lists.size()<32){while(roots.size()<lists.size())roots<<QFileInfo(lists[roots.size()]).absolutePath();lists<<list;roots<<pack;}}
+        QSet<QString> ambiguous;qint64 textBytes=0;
+        for(int source=0;source<lists.size()&&!job->cancel&&textBytes<=16*1024*1024;++source){
+            QFile file(lists[source]);if(!file.open(QIODevice::ReadOnly)||file.size()>32*1024*1024){job->error=QStringLiteral("Не удалось прочитать gamelist.xml.");continue;}
+            const QDir root(roots.value(source,QFileInfo(lists[source]).absolutePath()));
+            QXmlStreamReader xml(&file);xml.setEntityExpansionLimit(1024);
+            while(!xml.atEnd()&&!job->cancel&&job->media.size()<MaxEntries){xml.readNext();
+                if(xml.isDTD()){xml.raiseError(QStringLiteral("DTD is not supported"));break;}
+                if(!xml.isStartElement()||xml.name()!=QStringLiteral("game"))continue;
+                QHash<QString,QString> values;
+                while(xml.readNextStartElement()){
+                    const auto name=xml.name().toString();
+                    if(QStringList{"path","name","desc","image","thumbnail","releasedate","publisher"}.contains(name))values.insert(name,xml.readElementText().left(4096));else xml.skipCurrentElement();
+                    if(job->cancel)break;
+                }
+                const auto path=resolvedMediaPath(values.value("path"),root);if(path.isEmpty())continue;const auto id=identity(path);
+                if(job->media.contains(id)){ambiguous.insert(id);job->media.remove(id);continue;}if(ambiguous.contains(id))continue;
+                Media m;m.name=values.value("name").left(256);m.description=values.value("desc");
+                m.snapshot=resolvedMediaPath(values.value("image"),root);m.cover=resolvedMediaPath(values.value("thumbnail"),root);
+                m.year=values.value("releasedate").left(4);m.publisher=values.value("publisher").left(256);textBytes+=2*(id.size()+m.name.size()+m.description.size()+m.snapshot.size()+m.cover.size()+m.publisher.size());if(textBytes>16*1024*1024)break;job->media.insert(id,m);
+            }
+            if(xml.hasError()){job->error=QStringLiteral("Повреждён gamelist.xml: %1").arg(xml.errorString());job->media.clear();break;}
+        }
+        QDir dir(overrides);int count=0;
+        QDirIterator files(dir.absolutePath(),{"*.json"},QDir::Files);qint64 overrideBytes=0;
+        while(files.hasNext()){if(job->cancel||count++>=MaxEntries||overrideBytes>=16*1024*1024)break;
+            QFile file(files.next());if(!file.open(QIODevice::ReadOnly)||file.size()>32*1024)continue;overrideBytes+=file.size();
+            const auto o=QJsonDocument::fromJson(file.readAll()).object();const auto path=o["path"].toString();if(!path.isEmpty())job->overrides.insert(identity(path),mediaFromJson(o));
+        }
+        job->done=true;
+    };launch(job);startPoll();
+}
+void GameLibrary::setMedia(const QString& path,const Media& value){
+    // One small atomic override per game; artwork stays at its original path.
+    const auto id=identity(path);QDir dir(cachePath_+".media");if(!QDir().mkpath(dir.absolutePath()))return;
+    QSaveFile file(dir.filePath(QString::fromLatin1(QCryptographicHash::hash(id.toUtf8(),QCryptographicHash::Sha256).toHex())+".json"));
+    auto object=mediaJson(value);object.insert("path",id);const auto bytes=QJsonDocument(object).toJson(QJsonDocument::Compact);
+    if(bytes.size()>32*1024||!file.open(QIODevice::WriteOnly)||file.write(bytes)!=bytes.size()||!file.commit())return;
+    overrides_.insert(id,value);retire(pictures_);images_.clear();imageRequest_.clear();emit changed();
+}
+void GameLibrary::savePreview(const QString& path,const QImage& image,double aspect,qint64 modified,qint64 size){
+    if(path.isEmpty()||image.isNull())return;
+    if(pendingPreviews_.size()>=10&&!pendingPreviews_.contains(path))pendingPreviews_.erase(pendingPreviews_.begin());
+    pendingPreviews_.insert(path,{path,image,aspect,modified,size});startPreviewWrites();
+}
+void GameLibrary::startPreviewWrites(){
+    if(previewWrites_||pendingPreviews_.isEmpty())return;
+    const auto batch=std::move(pendingPreviews_);pendingPreviews_.clear();previewWrites_=std::make_shared<Job>();auto job=previewWrites_;
+    job->work=[job=job.get(),batch]{for(const auto& item:batch){if(job->cancel)break;
+        const QSize target=QSize(int(240*std::clamp(item.aspect,0.5,3.0)),240).boundedTo(QSize(640,240));
+        QImage thumb=item.image.scaled(target,Qt::IgnoreAspectRatio,Qt::SmoothTransformation);
+        thumb.setText("stateModified",QString::number(item.modified));thumb.setText("stateSize",QString::number(item.size));
+        QSaveFile file(item.path+".preview.png");if(file.open(QIODevice::WriteOnly)&&thumb.save(&file,"PNG"))file.commit();
+    }job->done=true;};launch(job);startPoll();
 }

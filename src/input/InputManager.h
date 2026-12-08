@@ -123,7 +123,7 @@ signals:
     void menuNavigated(MenuNavigation navigation);
     void menuConfirmChanged(bool pressed);
     void menuNavigationCancelled();
-    void menuDeviceChanged(const QString& name, const QString& confirm, const QString& back);
+    void menuDeviceChanged(const QString& name, const QString& confirm, const QString& back, const QString& sections = {});
     void devicesChanged();
     void adapterChanged(int adapter);
     void jcartChanged(bool enabled);

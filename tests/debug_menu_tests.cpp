@@ -1691,6 +1691,10 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     menu->navigate(MenuNavigation::Confirm);settle(250);require(!menu->isVisible(),"slot save did not return to game");
     press(*view,Qt::Key_Escape);settle();menu->openPage(savePage);settle(150);
     require(!slotZero->title().contains("Empty")&&!slotZero->title().contains("Occupied"),"saved slot has no file date");
+    const auto previewPath=slotZero->property("previewPath").toString();
+    until([&]{return QFileInfo::exists(previewPath+".preview.png");},"real-core slot thumbnail not saved");
+    menu->library()->catalog()->requestImages({previewPath});until([&]{return menu->library()->catalog()->idle();},"thumbnail read did not finish");
+    require(menu->library()->catalog()->image(previewPath)&&!menu->library()->catalog()->image(previewPath)->isNull(),"real-core thumbnail not readable");
     menu->navigate(MenuNavigation::Confirm);settle();menu->navigate(MenuNavigation::Down);
     require(menu->selectedAction()==slotZero->actions()[1]&&menu->selectedAction()->isEnabled(),"saved slot cannot be loaded");
     menu->navigate(MenuNavigation::Confirm);settle(250);require(session.hasGame()&&!menu->isVisible(),"slot restore failed");
@@ -1711,12 +1715,29 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     require(window.findChildren<GamepadMenu*>().size()==1,"menu widgets accumulated");
     toggle->trigger();settle();require(!menu->isVisible()&&window.menuBar()->isVisible(),"final desktop return failed");
     settings.sync();require(!settings.value("ui/startInGamepadMode").toBool(),"desktop mode was not remembered");
+    toggle->trigger();settle();
+    const bool checkUpdates=settings.value("updates/checkOnStartup",true).toBool();
+    QTimer::singleShot(30,&window,[&]{
+        auto* dialog=child<QDialog>(window,"emulatorSettingsDialog");require(!dialog->isVisible(),"settings opened a desktop window");
+        auto* root=menu->activePage();require(root&&root->actions().first()->menu(),"couch settings missing");
+        menu->openPage(root->actions().first()->menu());
+        auto* field=menu->activePage()->findChild<QAction*>("checkUpdatesOnStartup");require(field,"shared settings field missing");field->trigger();
+        QTimer::singleShot(200,dialog,[&,dialog]{
+            if(const auto shot=qEnvironmentVariable("KEGA_GAMEPAD_SETTINGS_SCREENSHOT");!shot.isEmpty())menu->grab().save(shot);
+            child<QDialogButtonBox>(*dialog,"settingsButtons")->button(QDialogButtonBox::Ok)->click();
+        });
+    });
+    child<QAction>(window,"gamepadSettings")->trigger();settings.sync();require(settings.value("updates/checkOnStartup").toBool()!=checkUpdates,"settings draft not applied");
+    toggle->trigger();settle();
     const QString moviePath=QDir(DataFolders::path(dataPath,"movies")).filePath("picker-test.krm");
     QDir().mkpath(QFileInfo(moviePath).absolutePath());
     int movieStatus=0;
     const auto movieConnection=QObject::connect(&session,&EmulationSession::movieStatusChanged,&window,[&](int mode,const QString&,quint64,quint64,double){movieStatus=mode;});
-    session.startMovieRecording(moviePath);until([&]{return movieStatus==1;},"movie recording did not start");settle(350);
-    toggle->trigger();settle();menu->openPage(controlsRoot);controlsRoot->actions().first()->trigger();menu->openPage(controlTypes);
+    toggle->trigger();settle();
+    QTimer::singleShot(100,&window,[&]{require(menu->filePicker()&&menu->filePicker()->isVisible(),"record output picker missing");emit menu->filePicker()->fileSelected(moviePath);});
+    child<QAction>(window,"movieRecord")->trigger();
+    until([&]{return movieStatus==1;},"movie recording did not start");require(!menu->isVisible(),"recording retained couch pause");settle(350);
+    press(*view,Qt::Key_Escape);settle();menu->openPage(controlsRoot);controlsRoot->actions().first()->trigger();menu->openPage(controlTypes);
     for(auto* a:controlTypes->actions())require(!a->isEnabled(),"recording allowed hardware mutation through couch menu");
     toggle->trigger();settle();
     session.stopMovie();until([&]{return movieStatus==0&&!session.movieFileOperationPending()&&QFileInfo::exists(moviePath);},"movie recording did not finish saving");

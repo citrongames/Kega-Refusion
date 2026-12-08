@@ -2,6 +2,8 @@
 #include "i18n/Localization.h"
 #include "MainWindow.h"
 #include "GamepadMenu.h"
+#include "GamepadForm.h"
+#include "GamepadDialogs.h"
 #include "GamepadControls.h"
 #include "GamepadLibrary.h"
 #include <QGridLayout>
@@ -599,6 +601,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     });
     connect(&session_, &EmulationSession::videoExportProgress, this,
             [this](quint64 done, quint64 total) {
+        if(gamepadExportPage_&&!videoStopping_){gamepadExportPage_->setProperty("gamepadHeading",Localization::text(QStringLiteral("Экспорт: %1 / %2 кадров")).arg(done).arg(total));if(gamepadMenuVisible_)gamepadMenu_->update();}
         if (!videoProgress_ || videoStopping_) return;
         if (!total) {
             videoProgress_->setRange(0, 0);
@@ -615,6 +618,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         const bool exporting = videoExporting_;
         const bool stopped = videoStopping_;
         videoActive_ = videoPending_ = videoExporting_ = videoStopping_ = false;
+        if(gamepadExportPage_){gamepadMenu_->dismissPage(gamepadExportPage_);gamepadExportPage_->deleteLater();gamepadExportPage_=nullptr;}
         view_->setVideoRecordingStatus(false);
         if (videoProgress_) {
             videoProgress_->close();
@@ -626,7 +630,9 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         updateInputEnabled();
         if (!error.isEmpty()) {
             qWarning("Video recording failed: %s", qPrintable(error));
-            if (!smokeTest_) {
+            if (!smokeTest_ && gamepadMenuVisible_) {
+                GamepadDialogs::warning(this, Localization::text(QStringLiteral("Видео")), error);
+            } else if (!smokeTest_) {
                 auto* dialog = new QMessageBox(QMessageBox::Warning,
                     Localization::text(QStringLiteral("Видео")), error, QMessageBox::Ok, this);
                 dialog->setTextFormat(Qt::PlainText);
@@ -745,7 +751,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         updateShaderActions();
         if(gamepadMenuVisible_&&gamepadMenu_->filePicker()&&gamepadMenu_->filePicker()->isVisible())
             gamepadMenu_->filePicker()->setMessage(error);
-        else if (!smokeTest_) QMessageBox::warning(this, Localization::text(QStringLiteral("Шейдер")), error);
+        else if (!smokeTest_) GamepadDialogs::warning(this, Localization::text(QStringLiteral("Шейдер")), error);
     });
     QString shader = settings_.value(QStringLiteral("view/shaderPreset")).toString();
     if (shader == QLatin1String(":/shaders/gdapt.glslp")) {
@@ -899,7 +905,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         updateMovieActions();
         updateInputEnabled();
         if(gamepadMenuVisible_ && gamepadMenu_->library()->isVisible())gamepadMenu_->library()->setMessage(text);
-        else if (!smokeTest_) QMessageBox::warning(this, QStringLiteral("Kega Refusion"), text);
+        else if (!smokeTest_) GamepadDialogs::warning(this, QStringLiteral("Kega Refusion"), text);
     });
 
     inputTimer_ = new QTimer(this);
@@ -952,6 +958,7 @@ MainWindow::~MainWindow() {
 
 void MainWindow::createGamepadMenu() {
     gamepadMenu_->configureLibrary(settings_,dataPath_);
+    gamepadMenu_->library()->setMediaRoot(DataFolders::path(dataPath_,QStringLiteral("library-media")));
     connect(gamepadMenu_->library(),&GamepadLibrary::openRequested,this,[this](const QString& path,int member,const QString& name,qint64 size) {
         if(loading_||moviePending_||videoExporting_)return;
         const RomArchive::Entry entry{name,member,size};
@@ -990,7 +997,7 @@ void MainWindow::createGamepadMenu() {
             setSlot(slot);showGamepadMenu(false);loadAction_->trigger();
         });
     }
-    gamepadSlotsMenu_->addAction(loadFileAction_);
+    gamepadSlotsMenu_->addAction(saveFileAction_);gamepadSlotsMenu_->addAction(loadFileAction_);
     auto* console=new QMenu(Localization::text(QStringLiteral("Консоль")),this);
     console->addAction(pauseAction_);console->addAction(resetAction_);console->addAction(hardResetAction_);
     console->addMenu(regionMenu_);console->addMenu(gameSpeedMenu_);
@@ -1002,7 +1009,8 @@ void MainWindow::createGamepadMenu() {
     actions->addMenu(discDriveMenu_);
     auto* inputMovies=actions->addMenu(Localization::text(QStringLiteral("Ввод")));
     inputMovies->setObjectName(QStringLiteral("gamepadMoviesMenu"));
-    for(auto* action:{moviePlayAction_,movieResumeAction_,movieTakeoverAction_,movieStopAction_})inputMovies->addAction(action);
+    for(auto* action:{movieRecordAction_,moviePlayAction_,movieResumeAction_,movieTakeoverAction_,movieRerecordAction_,movieStopAction_})inputMovies->addAction(action);
+    actions->addMenu(videoMenu_);actions->addAction(findChild<QAction*>(QStringLiteral("achievementsAction")));actions->addAction(cheatsAction_);
     gamepadMenu_->addEntry(actions->menuAction());
     add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();})->setProperty("gamepadEmptyDefault",true);
     auto* gamepadExitAction = add(QStringLiteral("Выход"), 0, [] {});
@@ -1057,21 +1065,29 @@ void MainWindow::createGamepadMenu() {
     connect(gamepadLowPassAction_,&QAction::triggered,this,&MainWindow::setAudioLowPass);
     gamepadMenu_->addEntry(image->menuAction(),1);gamepadMenu_->addEntry(sound->menuAction(),1);
     new GamepadControls(*input_,*gamepadMenu_,[this]{return movieMode_ != 0 || moviePending_ || session_.networkClient() || session_.networkLinkCable();});
-    add(QStringLiteral("Настройки… (настольное окно)"), 1, [this] { editSettings(); });
+    add(QStringLiteral("Настройки…"), 1, [this] { editSettings(); })->setObjectName(QStringLiteral("gamepadSettings"));
     connect(gamepadMenu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
         refreshGamepadMenu();
         if(page==gamepadShaderParameters_)populateGamepadShaderParameters();
         if(page==gamepadSlotsMenu_)requestGamepadSlots();
-        else if(page->property("gamepadSlot").isValid())setSlot(page->property("gamepadSlot").toInt());
+        else if(page->property("gamepadSlot").isValid()){
+            setSlot(page->property("gamepadSlot").toInt());
+            gamepadMenu_->library()->catalog()->requestImages({page->property("previewPath").toString()});
+        }
     });
     connect(&session_,&EmulationSession::stateSlotDetailsReady,this,
-            [this](quint64 request,unsigned occupied,const QVector<qint64>& modified){
+            [this](quint64 request,unsigned occupied,const QVector<qint64>& modified,const QStringList& paths){
         if(request!=gamepadSlotRequest_)return;
         gamepadSlotsPending_=false;
         if(gamepadSlotsDirty_){gamepadSlotsDirty_=false;requestGamepadSlots();return;}
         if(!gamepadMenuVisible_)return;
-        occupiedSlots_=occupied;gamepadSlotDates_=modified;refreshGamepadSlots();
+        occupiedSlots_=occupied;gamepadSlotDates_=modified;
+        for(int i=0;i<10;++i){gamepadSlotMenus_[i]->setProperty("previewPath",paths.value(i));gamepadSlotMenus_[i]->setProperty("gamepadHasPreview",true);}
+        if(auto* page=gamepadMenu_->activePage();page&&page->property("gamepadSlot").isValid())gamepadMenu_->library()->catalog()->requestImages({page->property("previewPath").toString()});
+        refreshGamepadSlots();
     });
+    connect(&session_,&EmulationSession::statePreviewSaved,gamepadMenu_->library()->catalog(),&GameLibrary::savePreview);
+    connect(gamepadMenu_->library()->catalog(),&GameLibrary::imagesChanged,gamepadMenu_,[this]{if(gamepadMenuVisible_)gamepadMenu_->update();});
     connect(saveAction_,&QAction::changed,this,&MainWindow::refreshGamepadSlots);
     connect(loadAction_,&QAction::changed,this,&MainWindow::refreshGamepadSlots);
     gamepadThemeAction_=new QAction(this);
@@ -1082,7 +1098,7 @@ void MainWindow::createGamepadMenu() {
     add(QStringLiteral("Настольный режим"), 1, [this] { setGamepadMode(false); });
     gamepadMenu_->addEntry(gamepadExitAction, 1);
     connect(gamepadMenu_, &GamepadMenu::activated, this, [this](QAction* action) {
-        if (!action || !action->isEnabled() || loading_ || moviePending_ || videoExporting_) return;
+        if (!action || !action->isEnabled() || loading_ || moviePending_ || (videoExporting_ && action!=videoStopAction_)) return;
         if (action == saveAction_ || action == loadAction_ || action == resetAction_ || action == hardResetAction_ ||
             action == frameAdvanceAction_ || action == frameBackAction_ || action == fastForwardAction_ || action == rewindAction_ || action == screenshotAction_)
             showGamepadMenu(false);
@@ -1105,10 +1121,10 @@ void MainWindow::createGamepadMenu() {
     connect(input_, &InputManager::systemMenuRequested, this, [this] {
         if (!gamepadMode_) setGamepadMode(true);
         else showGamepadMenu(!gamepadMenuVisible_);
-        if(gamepadMenuVisible_)gamepadMenu_->useNavigation();
+        if(gamepadMenuVisible_){if(gamepadExportPage_)gamepadMenu_->openPage(gamepadExportPage_);gamepadMenu_->useNavigation();}
     });
-    connect(input_, &InputManager::menuNavigated, gamepadMenu_, [this](MenuNavigation navigation){gamepadMenu_->navigate(navigation);});
-    connect(input_, &InputManager::menuConfirmChanged, gamepadMenu_, [this](bool pressed){gamepadMenu_->setConfirmPressed(pressed);});
+    connect(input_, &InputManager::menuNavigated, gamepadMenu_, [this](MenuNavigation navigation){gamepadMenu_->useGamepad();gamepadMenu_->navigate(navigation);});
+    connect(input_, &InputManager::menuConfirmChanged, gamepadMenu_, [this](bool pressed){if(pressed)gamepadMenu_->useGamepad();gamepadMenu_->setConfirmPressed(pressed);});
     connect(input_, &InputManager::menuNavigationCancelled, gamepadMenu_, &GamepadMenu::cancelPress);
     connect(input_, &InputManager::menuDeviceChanged, gamepadMenu_, &GamepadMenu::setDeviceHints);
     refreshGamepadMenu();
@@ -1199,14 +1215,15 @@ void MainWindow::showGamepadMenu(bool visible) {
         audio_->setMenuSoundsEnabled(gamepadMenu_->soundsEnabled());
         view_->releaseMouseCapture();
         refreshGamepadMenu();
-        gamepadMenu_->setEnabled(!loading_ && !moviePending_ && !videoExporting_);
+        gamepadMenu_->setEnabled(!loading_ && !moviePending_ && (!videoExporting_ || gamepadExportPage_));
         gamepadMenu_->resetSelection();
         const QRectF game = view_->gameRect();
         gamepadMenu_->setBackground(view_->captureGameImage(), game.height()>0?game.width()/game.height():4.0/3.0,
             view_->aspectMode()==GameView::AspectMode::Stretch);
         gamepadMenu_->setDeviceHints({}, {}, {});
         gamepadMenu_->show(); gamepadMenu_->raise(); gamepadMenu_->setFocus();
-        if(!session_.hasGame())gamepadMenu_->showLibrary();
+        if(gamepadExportPage_)gamepadMenu_->openPage(gamepadExportPage_);
+        else if(!session_.hasGame())gamepadMenu_->showLibrary();
     } else { gamepadMenu_->hide(); gamepadMenu_->clearBackground(); view_->setFocus(); }
     // Only the existing background-pause reason belongs to this menu.
     // Manual/debugger pauses remain intact, and online sessions continue.
@@ -1250,7 +1267,7 @@ void MainWindow::buildMenus() {
         moviePending_ = true;
         moviePendingMode_ = 1;
         updateMovieActions();
-        session_.startMovieRecording(path);
+        showGamepadMenu(false);session_.startMovieRecording(path);
     });
     movieResumeAction_ = movieMenu_->addAction(Localization::text(QStringLiteral("Продолжить запись…")));
     movieResumeAction_->setObjectName(QStringLiteral("movieResume"));
@@ -1291,7 +1308,7 @@ void MainWindow::buildMenus() {
         moviePending_ = true;
         moviePendingMode_ = 1;
         updateMovieActions();
-        session_.rerecordMovie(path);
+        showGamepadMenu(false);session_.rerecordMovie(path);
     });
     movieStopAction_ = movieMenu_->addAction(Localization::text(QStringLiteral("Остановить")));
     movieStopAction_->setObjectName(QStringLiteral("movieStop"));
@@ -1493,14 +1510,14 @@ void MainWindow::buildMenus() {
                 stem[i] = QLatin1Char('_');
         if (stem.trimmed().isEmpty()) stem = QStringLiteral("game");
         const QString directory = DataFolders::path(dataPath_, QStringLiteral("states"));
-        QString path = QFileDialog::getSaveFileName(this,
+        QString path = GamepadDialogs::getSaveFileName(this,
             Localization::text(QStringLiteral("Сохранить в файл")),
             QDir(directory).filePath(stem + QStringLiteral(".krs")),
             Localization::text(QStringLiteral("Сохранения Kega Refusion (*.krs);;Все файлы (*)")));
         view_->setFocus();
         if (path.isEmpty()) return;
         if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".krs");
-        session_.saveStateToFile(QFileInfo(path).absoluteFilePath());
+        showGamepadMenu(false);session_.saveStateToFile(QFileInfo(path).absoluteFilePath());
     });
     loadFileAction_ = emulationMenu->addAction(Localization::text(QStringLiteral("Загрузить из файла…")));
     loadFileAction_->setObjectName(QStringLiteral("loadStateFileAction"));
@@ -2359,7 +2376,7 @@ void MainWindow::chooseInputFile(QAction* action,const QString& title,const QStr
         });
         return;
     }
-    const QString path=QFileDialog::getOpenFileName(this,title,directory,nativeFilter);
+    const QString path=GamepadDialogs::getOpenFileName(this,title,directory,nativeFilter);
     view_->setFocus();
     if(!path.isEmpty()&&action->isEnabled())selected(path);
 }
@@ -2370,7 +2387,7 @@ bool MainWindow::applyShaderPreset(const QString& path, int blarggFilter) {
         updateShaderActions();
         if(gamepadMenuVisible_&&gamepadMenu_->filePicker()&&gamepadMenu_->filePicker()->isVisible())
             gamepadMenu_->filePicker()->setMessage(error);
-        else if (!smokeTest_) QMessageBox::warning(this, Localization::text(QStringLiteral("Шейдер")), error);
+        else if (!smokeTest_) GamepadDialogs::warning(this, Localization::text(QStringLiteral("Шейдер")), error);
         return false;
     }
     settings_.setValue(QStringLiteral("view/shaderPreset"), path);
@@ -2620,7 +2637,7 @@ void MainWindow::setLoadingUi(bool loading, const QString& fileName) {
 void MainWindow::openGameDialog() {
     if (loading_ || videoExporting_) return;
     releaseInput();
-    const QString path = QFileDialog::getOpenFileName(
+    const QString path = GamepadDialogs::getOpenFileName(
         this, Localization::text(QStringLiteral("Открыть игру")),
         settings_.value(QStringLiteral("files/lastDirectory"), QDir::homePath()).toString(),
         Localization::text(QStringLiteral("Игры Sega (*.md *.gen *.bin *.atf *.pco *.smd *.sms *.gg *.sg *.68k *.32x *.cue *.iso *.chd *.m3u *.mmi *.zip *.7z);;Диски Sega CD (*.cue *.iso *.chd *.m3u);;MegaLD (*.mmi);;Sega Pico (*.pco *.bin *.md);;AtGames Firecore (*.atf *.bin);;Архивы (*.zip *.7z);;Все файлы (*)")));
@@ -2638,7 +2655,7 @@ void MainWindow::openRom(const QString& path, bool allowPatches, const RomArchiv
             recentPaths_.removeAll(path);updateRecentMenu();gamepadMenu_->library()->catalog()->remove(path);return;
         }
         const QString text = Localization::text(QStringLiteral("Файл не найден: %1")).arg(path);
-        if (!smokeTest_) QMessageBox::warning(this, QStringLiteral("Kega Refusion"), text);
+        if (!smokeTest_) GamepadDialogs::warning(this, QStringLiteral("Kega Refusion"), text);
         return;
     }
     releaseInput();
@@ -2652,7 +2669,7 @@ void MainWindow::openRom(const QString& path, bool allowPatches, const RomArchiv
         const auto entries = RomArchive::list(path, &error);
         if (!error.isEmpty() || entries.isEmpty()) {
             if (!smokeTest_) setLoadingUi(false);
-            if (!smokeTest_) QMessageBox::warning(this, QStringLiteral("Kega Refusion"),
+            if (!smokeTest_) GamepadDialogs::warning(this, QStringLiteral("Kega Refusion"),
                 error.isEmpty() ? Localization::text(QStringLiteral("В архиве нет поддерживаемых игр.")) : error);
             // Let the session report the same failure to the smoke-test observer.
             if (smokeTest_) session_.loadGame(path, -1, allowPatches);
@@ -3277,9 +3294,9 @@ void MainWindow::editSettings(int initialPage) {
                 message = Localization::text(QStringLiteral("Импортированы: %1")).arg(imported.join(QStringLiteral(", ")));
             if (!error.isEmpty()) {
                 if (!message.isEmpty()) message += QStringLiteral("\n\n");
-                QMessageBox::warning(&dialog, title, message + error);
+                GamepadDialogs::warning(&dialog, title, message + error);
             } else {
-                QMessageBox::information(&dialog, title, message.isEmpty() ? emptyMessage : message);
+                GamepadDialogs::information(&dialog, title, message.isEmpty() ? emptyMessage : message);
             }
         };
 
@@ -3323,7 +3340,7 @@ void MainWindow::editSettings(int initialPage) {
             }
         };
         for(int i=0;i<3;++i)connect(cdChoices[i],qOverload<int>(&QComboBox::activated),&dialog,[this,&dialog,choice=cdChoices[i],region=i+1,refreshCdBios]{
-            QString error;if(!SegaCdBios::select(dataPath_,region,choice->currentData().toString(),error))QMessageBox::warning(&dialog,QStringLiteral("BIOS Sega CD"),error);
+            QString error;if(!SegaCdBios::select(dataPath_,region,choice->currentData().toString(),error))GamepadDialogs::warning(&dialog,QStringLiteral("BIOS Sega CD"),error);
             refreshCdBios();
         });
         auto* cdHint=new QLabel(Localization::text(QStringLiteral("Выбор применяется при следующей загрузке игры или включении питания.")),cdGroup);cdHint->setWordWrap(true);cdLayout->addWidget(cdHint);
@@ -3340,7 +3357,7 @@ void MainWindow::editSettings(int initialPage) {
         connect(checkCd, &QPushButton::clicked, &dialog, refreshCdBios);
         connect(importCd, &QPushButton::clicked, &dialog,
                 [this, &dialog, refreshCdBios, reportBiosImport] {
-            const QString source = QFileDialog::getExistingDirectory(
+            const QString source = GamepadDialogs::getExistingDirectory(
                 &dialog, Localization::text(QStringLiteral("Папка с BIOS Sega CD")), QDir::homePath());
             if (source.isEmpty()) return;
             QString error;
@@ -3378,7 +3395,7 @@ void MainWindow::editSettings(int initialPage) {
         ldLayout->addLayout(ldActions); bios->addRow(ldGroup);
         connect(checkLd,&QPushButton::clicked,&dialog,refreshLdBios);
         connect(importLd,&QPushButton::clicked,&dialog,[this,&dialog,refreshLdBios,reportBiosImport] {
-            const auto source=QFileDialog::getExistingDirectory(&dialog,Localization::text(QStringLiteral("Папка с BIOS MegaLD")),QDir::homePath());
+            const auto source=GamepadDialogs::getExistingDirectory(&dialog,Localization::text(QStringLiteral("Папка с BIOS MegaLD")),QDir::homePath());
             if (source.isEmpty()) return;
             QString error; const auto imported=SegaLdBios::importDirectory(source,dataPath_,error);
             refreshLdBios();
@@ -3427,7 +3444,7 @@ void MainWindow::editSettings(int initialPage) {
         connect(check32x, &QPushButton::clicked, &dialog, refresh32xBios);
         connect(import32x, &QPushButton::clicked, &dialog,
                 [this, &dialog, refresh32xBios, reportBiosImport] {
-            const QString source = QFileDialog::getExistingDirectory(
+            const QString source = GamepadDialogs::getExistingDirectory(
                 &dialog, Localization::text(QStringLiteral("Папка с BIOS 32X")), QDir::homePath());
             if (source.isEmpty()) return;
             QString error;
@@ -3482,6 +3499,7 @@ void MainWindow::editSettings(int initialPage) {
     foldersViewport->setObjectName(QStringLiteral("foldersPageViewport"));
     const QMap<QString, QString> folderLabels{
         {QStringLiteral("bios"), QStringLiteral("BIOS")},
+        {QStringLiteral("library-media"), Localization::text(QStringLiteral("Обложки и описания"))},
         {QStringLiteral("pico-pages"), Localization::text(QStringLiteral("Страницы Pico"))},
         {QStringLiteral("pico-zones"), Localization::text(QStringLiteral("Зоны Pico"))},
         {QStringLiteral("cheats"), Localization::text(QStringLiteral("Читы"))},
@@ -3560,7 +3578,7 @@ void MainWindow::editSettings(int initialPage) {
         connect(browse, &QPushButton::clicked, &dialog,
                 [this, &dialog, edit, defaultPath, label = folderLabels.value(category)] {
             const QString value = QDir::fromNativeSeparators(edit->text().trimmed());
-            const QString path = QFileDialog::getExistingDirectory(&dialog,
+            const QString path = GamepadDialogs::getExistingDirectory(&dialog,
                 Localization::text(QStringLiteral("Папка: %1")).arg(label),
                 value.isEmpty() ? defaultPath : QDir(dataPath_).absoluteFilePath(value));
             if (!path.isEmpty()) edit->setText(QDir::toNativeSeparators(path));
@@ -3644,6 +3662,7 @@ void MainWindow::editSettings(int initialPage) {
                 return;
             }
         }
+        if(changedFolders.contains("library-media"))gamepadMenu_->library()->setMediaRoot(DataFolders::path(dataPath_,QStringLiteral("library-media")));
         if(picoWindows_ && (changedFolders.contains("pico-pages") || changedFolders.contains("pico-zones")))picoWindows_->reloadPacks();
         if (controls) controls->apply(); // The validated drafts cannot change within this callback.
         dialog.accept();
@@ -3654,7 +3673,7 @@ void MainWindow::editSettings(int initialPage) {
     });
     layout->addWidget(buttons);
 
-    const int result = dialog.exec();
+    const int result = gamepadMenuVisible_ ? GamepadForm::exec(*gamepadMenu_,dialog,navigation,pages,{kControlsSettingsPage,kNetplaySettingsPage}) : dialog.exec();
     settingsPage_ = navigation->currentRow();
     if (controls) {
         const auto state = controls->viewState();
@@ -3829,7 +3848,7 @@ void MainWindow::showAchievements() {
     connect(achievementNetwork_, &AchievementNetwork::badgeCacheCleared,
             &dialog, [&dialog](bool) { dialog.clearBadgeImages(); });
     session_.requestAchievements();
-    dialog.exec();
+    if(gamepadMenuVisible_)GamepadForm::exec(*gamepadMenu_,dialog);else dialog.exec();
     view_->setFocus();
     updateInputEnabled();
 }
@@ -3839,7 +3858,9 @@ void MainWindow::editCheats() {
     releaseInput();
     CheatsDialog dialog(cheats_, cheatPlatform_, currentGameName_, this,
                         DataFolders::path(dataPath_, QStringLiteral("cheats")));
-    if (dialog.exec() == QDialog::Accepted && dialog.cheats() != cheats_)
+    dialog.openFile=[](QWidget* parent,const QString& title,const QString& directory,const QString& filter){return GamepadDialogs::getOpenFileName(parent,title,directory,filter);};
+    dialog.saveFile=[](QWidget* parent,const QString& title,const QString& directory,const QString& filter){return GamepadDialogs::getSaveFileName(parent,title,directory,filter);};
+    if ((gamepadMenuVisible_?GamepadForm::exec(*gamepadMenu_,dialog):dialog.exec()) == QDialog::Accepted && dialog.cheats() != cheats_)
         session_.setCheats(dialog.cheats());
     view_->setFocus();
     updateInputEnabled();
@@ -4005,7 +4026,7 @@ QString MainWindow::chooseMovieSavePath(bool branch) {
     releaseInput();
     const QDir movies(DataFolders::path(dataPath_, QStringLiteral("movies")));
     if (!QDir().mkpath(movies.absolutePath())) {
-        QMessageBox::warning(this, Localization::text(QStringLiteral("Запись")),
+        GamepadDialogs::warning(this, Localization::text(QStringLiteral("Запись")),
             Localization::text(QStringLiteral("Не удалось создать папку записей: %1")).arg(movies.absolutePath()));
         view_->setFocus();
         return {};
@@ -4018,7 +4039,7 @@ QString MainWindow::chooseMovieSavePath(bool branch) {
     const QString proposal = movies.filePath(stem + QLatin1Char('_') +
         QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss-zzz")) +
         (branch ? QStringLiteral("-branch") : QString()) + QStringLiteral(".krm"));
-    QString path = QFileDialog::getSaveFileName(this,
+    QString path = GamepadDialogs::getSaveFileName(this,
         branch ? Localization::text(QStringLiteral("Записывать с этого места в новый файл")) : Localization::text(QStringLiteral("Начать запись ввода")),
         proposal, Localization::text(QStringLiteral("Записи ввода (*.krm)")), nullptr,
         QFileDialog::DontConfirmOverwrite);
@@ -4029,7 +4050,7 @@ QString MainWindow::chooseMovieSavePath(bool branch) {
     path = file.absoluteFilePath();
     // A branch is always a new file; leave source movies and earlier recordings intact.
     if (file.exists()) {
-        QMessageBox::warning(this, Localization::text(QStringLiteral("Запись")),
+        GamepadDialogs::warning(this, Localization::text(QStringLiteral("Запись")),
             Localization::text(QStringLiteral("Файл уже существует. Выберите новое имя: %1")).arg(path));
         return {};
     }
@@ -4042,7 +4063,7 @@ QString MainWindow::chooseMovieSavePath(bool branch) {
 #endif
         if (QDir::cleanPath(path).compare(QDir::cleanPath(QFileInfo(moviePath_).absoluteFilePath()),
                                           sensitivity) == 0) {
-            QMessageBox::warning(this, Localization::text(QStringLiteral("Запись")),
+            GamepadDialogs::warning(this, Localization::text(QStringLiteral("Запись")),
                 Localization::text(QStringLiteral("Для продолжения записи выберите новый файл.")));
             return {};
         }
@@ -4054,7 +4075,7 @@ QString MainWindow::chooseVideoSavePath(bool exporting) {
     releaseInput();
     const QDir directory(DataFolders::path(dataPath_, QStringLiteral("videos")));
     if (!QDir().mkpath(directory.absolutePath())) {
-        QMessageBox::warning(this, Localization::text(QStringLiteral("Видео")),
+        GamepadDialogs::warning(this, Localization::text(QStringLiteral("Видео")),
             Localization::text(QStringLiteral("Не удалось создать папку видео: %1"))
                 .arg(QDir::toNativeSeparators(directory.absolutePath())));
         return {};
@@ -4067,7 +4088,7 @@ QString MainWindow::chooseVideoSavePath(bool exporting) {
     const QString proposal = directory.filePath(stem + QLatin1Char('_') +
         QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd_HH-mm-ss-zzz")) +
         QStringLiteral(".mov"));
-    QString path = QFileDialog::getSaveFileName(this,
+    QString path = GamepadDialogs::getSaveFileName(this,
         exporting ? Localization::text(QStringLiteral("Экспортировать запись ввода в видео"))
                   : Localization::text(QStringLiteral("Начать запись видео")),
         proposal, Localization::text(QStringLiteral("Видео MOV без потерь (*.mov)")), nullptr,
@@ -4077,7 +4098,7 @@ QString MainWindow::chooseVideoSavePath(bool exporting) {
     if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".mov");
     const QFileInfo file(path);
     if (file.exists()) {
-        QMessageBox::warning(this, Localization::text(QStringLiteral("Видео")),
+        GamepadDialogs::warning(this, Localization::text(QStringLiteral("Видео")),
             Localization::text(QStringLiteral("Файл уже существует. Выберите новое имя: %1"))
                 .arg(QDir::toNativeSeparators(file.absoluteFilePath())));
         return {};
@@ -4092,7 +4113,7 @@ void MainWindow::startVideoCapture() {
     videoPending_ = true;
     videoStopping_ = false;
     updateVideoActions();
-    session_.startVideoRecording(path);
+    showGamepadMenu(false);session_.startVideoRecording(path);
 }
 
 void MainWindow::exportInputVideo() {
@@ -4100,7 +4121,7 @@ void MainWindow::exportInputVideo() {
         moviePending_ || session_.hasUnsavedMovie() || session_.movieFileOperationPending() ||
         achievementsHardcore_ || session_.networkActive() || netplay_->active()) return;
     releaseInput();
-    const QString source = QFileDialog::getOpenFileName(this,
+    const QString source = GamepadDialogs::getOpenFileName(this,
         Localization::text(QStringLiteral("Экспортировать запись ввода в видео")),
         DataFolders::path(dataPath_, QStringLiteral("movies")),
         Localization::text(QStringLiteral("Записи ввода (*.krm);;Все файлы (*)")));
@@ -4110,6 +4131,7 @@ void MainWindow::exportInputVideo() {
     if (path.isEmpty() || !session_.hasGame() || loading_ || movieMode_ != 0 ||
         moviePending_ || session_.hasUnsavedMovie() || session_.movieFileOperationPending() ||
         achievementsHardcore_ || session_.networkActive() || netplay_->active()) return;
+    if(gamepadMenuVisible_){gamepadExportPage_=new QMenu(Localization::text(QStringLiteral("Экспорт видео")),this);gamepadExportPage_->addAction(videoStopAction_);}
     videoPending_ = true;
     videoExporting_ = true;
     videoStopping_ = false;
@@ -4117,6 +4139,7 @@ void MainWindow::exportInputVideo() {
     updateMovieActions();
     updateDebugDialogs();
     updateInputEnabled();
+    if(!gamepadExportPage_){
     videoProgress_ = new QProgressDialog(
         Localization::text(QStringLiteral("Подготовка экспорта…")),
         Localization::text(QStringLiteral("Отмена")), 0, 0, this);
@@ -4128,6 +4151,7 @@ void MainWindow::exportInputVideo() {
     videoProgress_->setAutoReset(false);
     connect(videoProgress_, &QProgressDialog::canceled, this, &MainWindow::stopVideoCapture);
     videoProgress_->show();
+    }else {gamepadMenu_->resetSelection();gamepadMenu_->openPage(gamepadExportPage_);}
     session_.exportMovieVideo(source, path);
 }
 
@@ -4302,7 +4326,7 @@ void MainWindow::updateInputEnabled() {
     if (gamepadMenuVisible_) {
         // A disabled desktop menu (e.g. during video export) also gates the
         // alternative presentation, even when individual QActions stay enabled.
-        gamepadMenu_->setEnabled(!loading_ && !moviePending_ && !videoExporting_);
+        gamepadMenu_->setEnabled(!loading_ && !moviePending_ && (!videoExporting_ || gamepadExportPage_));
     }
     if (closeGameAction_) closeGameAction_->setEnabled(session_.hasGame() && !loading_ && !videoExporting_);
     if (cheatsAction_) cheatsAction_->setEnabled(session_.hasGame() && cheatsSupported_ && !loading_ &&

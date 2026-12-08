@@ -28,12 +28,15 @@ public:
     void setBackground(const QImage& image, double aspect, bool stretch);
     void clearBackground();
     void setGameTitle(const QString& title);
-    void setDeviceHints(const QString& name, const QString& confirm, const QString& back);
+    void setDeviceHints(const QString& name, const QString& confirm, const QString& back, const QString& sections = {});
     void navigate(MenuNavigation navigation, bool pointer = false);
     void usePointer();
     bool pointerMoved(const QPoint& globalPosition);
-    QString confirmLabel() const { return confirm_.isEmpty()?QStringLiteral("Enter"):confirm_; }
-    QString backLabel() const { return back_.isEmpty()?QStringLiteral("Esc"):back_; }
+    QString confirmLabel() const { return keyboardHints_||confirm_.isEmpty()?QStringLiteral("Enter"):confirm_; }
+    QString backLabel() const { return keyboardHints_||back_.isEmpty()?QStringLiteral("Esc"):back_; }
+    QString sectionLabel() const { return keyboardHints_?QStringLiteral("Tab"):sections_; }
+    void useKeyboard();
+    void useGamepad();
     void useNavigation();
     void setConfirmPressed(bool pressed, bool keyboard = false);
     void cancelPress();
@@ -44,7 +47,10 @@ public:
     void configureLibrary(QSettings& settings, const QString& dataPath);
     void showLibrary();
     void chooseFile(const QString& title, const QString& directory, const QStringList& suffixes,
-                    std::function<bool(const QString&)> selected);
+                    std::function<bool(const QString&)> selected, bool browseFiles=true);
+    QString inputDialog(const QString& title, const QString& value, int mode,
+                        const QStringList& suffixes = {}, bool secret = false);
+    void dismissPage(QMenu* menu);
     GamepadLibrary* filePicker() const { return filePicker_; }
     GamepadLibrary* library() const { return library_; }
     QAction* selectedAction() const;
@@ -52,6 +58,7 @@ public:
     void openPage(QMenu* menu);
     void setActionHint(QAction* action, const QString& hint);
 signals:
+    void pickerCancelled();
     void soundRequested(MenuSound sound);
     void activated(QAction* action);
     void adjusted(QAction* action, int direction);
@@ -78,6 +85,7 @@ private:
     QSettings* settings_ = nullptr;
     QString dataPath_;
     std::function<bool(const QString&)> fileSelected_;
+    quint64 pickerGeneration_=0;
     GamepadLibrary* activeBrowser() const;
     void closeFilePicker();
     struct Entry { QPointer<QAction> action; int section; bool adjustable; };
@@ -104,7 +112,8 @@ private:
     QImage background_;
     double backgroundAspect_ = 4.0/3.0;
     bool backgroundStretch_ = false;
-    QString title_, device_, confirm_, back_;
+    QString title_, device_, confirm_, back_, sections_;
+    bool keyboardHints_=true;
     Theme theme_ = Theme::Automatic;
     QPoint hiddenPointerPosition_;
     int hoveredTab_ = -1;

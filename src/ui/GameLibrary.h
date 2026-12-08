@@ -28,7 +28,13 @@ public:
     void browseArchive(const QString& path);
     void validate(const QStringList& paths);
     void stopTransient();
-    void requestImages(const QStringList& paths);
+    struct Media { QString name,description,cover,snapshot,year,publisher; };
+    void configureMedia(const QStringList& packs, const QStringList& gameLists, const QStringList& romRoots);
+    Media media(const QString& path) const;
+    void setMedia(const QString& path,const Media& value);
+    void requestImages(const QStringList& paths, bool covers=false);
+    void savePreview(const QString& path,const QImage& image,double aspect,qint64 modified,qint64 size);
+
     const QImage* image(const QString& path) const { return images_.object(path); }
     const QVector<Entry>& entries() const { return entries_; }
     bool busy() const;
@@ -44,6 +50,13 @@ signals:
 private:
     struct Job;
     QString cachePath_;
+    QHash<QString,Media> media_,overrides_;
+    QStringList packs_,lists_,romRoots_;
+    bool mediaConfigured_=false;
+    std::shared_ptr<Job> metadata_,previewWrites_;
+    struct Preview { QString path;QImage image;double aspect; qint64 modified,size; };
+    QHash<QString,Preview> pendingPreviews_;
+    void startPreviewWrites();
     QVector<Entry> entries_, scanned_;
     QSet<QString> known_, missing_;
     bool loaded_=false;
@@ -55,6 +68,7 @@ private:
     void launch(const std::shared_ptr<Job>& job);
     QCache<QString,QImage> images_{24};
     QStringList imageRequest_;
+    bool coverRequest_=false;
     void drain();
     void startPoll();
     static void stop(std::shared_ptr<Job>& job);

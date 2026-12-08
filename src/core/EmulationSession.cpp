@@ -3207,6 +3207,9 @@ void EmulationSession::run() {
                     ? (named ? movie.saveFile(command.path,error) : movie.saveSlot(command.value,error))
                     : (named ? host.saveStateToFile(command.path,error) : host.saveState(command.value,error));
                 if (saved) {
+                    const auto previewPath=named?command.path:(movie.active()?movie.slotPaths():host.stateSlotPaths()).value(command.value);
+                    const QFileInfo previewFile(previewPath);
+                    emit statePreviewSaved(previewPath,host.frame(),host.aspectRatio(),previewFile.lastModified().toMSecsSinceEpoch(),previewFile.size());
                     if (!named) slotStatus();
                     emit actionCompleted(named ? Localization::text(QStringLiteral("Сохранено в файл: %1")).arg(QFileInfo(command.path).fileName())
                                                : Localization::text(QStringLiteral("Сохранено: слот %1")).arg(command.value));
@@ -3280,16 +3283,16 @@ void EmulationSession::run() {
             case Type::Slots:
                 if(command.requestId){
                     // Metadata only, on explicit UI request. Never read state payloads or guess another game's path.
-                    QVector<qint64> modified(10,0);unsigned occupied=networkMode==2?networkSlots:0;
+                    QVector<qint64> modified(10,0);QStringList paths;unsigned occupied=networkMode==2?networkSlots:0;
                     if(networkMode!=2){
-                        const auto paths=movie.active()?movie.slotPaths():host.stateSlotPaths();
+                        paths=movie.active()?movie.slotPaths():host.stateSlotPaths();
                         for(int slot=0;slot<std::min(10,int(paths.size()));++slot){
                             const QFileInfo file(paths[slot]);if(file.isFile()){
                                 occupied|=1u<<slot;modified[slot]=file.lastModified().toMSecsSinceEpoch();
                             }
                         }
                     }
-                    emit stateSlotDetailsReady(command.requestId,occupied,modified);
+                    emit stateSlotDetailsReady(command.requestId,occupied,modified,paths);
                 }else slotStatus(command.value);
                 break;
             }

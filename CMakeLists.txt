@@ -81,6 +81,8 @@ target_link_libraries(core_host PUBLIC Qt6::Core Qt6::Gui rom_archive localizati
 add_library(video_renderer STATIC
     src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h
     src/ui/GamepadControls.cpp src/ui/GamepadControls.h
+    src/ui/GamepadForm.cpp src/ui/GamepadForm.h
+    src/ui/GamepadDialogs.cpp src/ui/GamepadDialogs.h
     src/ui/GameLibrary.cpp src/ui/GameLibrary.h src/ui/GamepadLibrary.cpp src/ui/GamepadLibrary.h
     src/ui/GamepadKeyboardLayouts.cpp src/ui/GamepadKeyboardLayouts.h
     src/ui/GameView.cpp src/ui/GameView.h src/ui/ShaderPreset.cpp src/ui/ShaderPipeline.cpp src/ui/ShaderPipeline.h
@@ -256,6 +258,10 @@ if(BUILD_TESTING)
     if(WIN32)
         target_link_libraries(video_ui_tests PRIVATE iphlpapi ws2_32)
     endif()
+    add_executable(gamepad_workflows_tests tests/gamepad_workflows_tests.cpp)
+    target_link_libraries(gamepad_workflows_tests PRIVATE video_renderer)
+    add_test(NAME gamepad_workflows_tests COMMAND gamepad_workflows_tests)
+    set_tests_properties(gamepad_workflows_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(game_library_tests tests/game_library_tests.cpp)
     target_link_libraries(game_library_tests PRIVATE video_renderer)
     add_test(NAME game_library_tests COMMAND game_library_tests "${CMAKE_SOURCE_DIR}")

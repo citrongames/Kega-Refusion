@@ -227,7 +227,8 @@ signals:
     void cheatSearchResults(quint64 requestId, const QByteArray& result);
     void cheatsChanged(const CheatList& cheats, int platform, bool supported, const QString& detail);
     void stateSlotsChanged(int selected, unsigned occupied);
-    void stateSlotDetailsReady(quint64 requestId, unsigned occupied, const QVector<qint64>& modified);
+    void stateSlotDetailsReady(quint64 requestId, unsigned occupied, const QVector<qint64>& modified, const QStringList& paths);
+    void statePreviewSaved(const QString& path,const QImage& frame,double aspect,qint64 modified,qint64 size);
     void notification(const QString& text);
     void actionCompleted(const QString& text);
     void actionNotice(const QString& text);

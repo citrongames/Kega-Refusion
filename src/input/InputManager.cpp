@@ -822,20 +822,20 @@ struct InputManager::Impl {
     }
     void claimMenuOwner(Device* device) {
         menuOwner = device->instanceId;
-        QString confirm = QStringLiteral("1"), back = QStringLiteral("2");
+        QString confirm = QStringLiteral("1"), back = QStringLiteral("2"), sections;
         if (device->controller) {
-            confirm = QStringLiteral("A"); back = QStringLiteral("B");
+            confirm = QStringLiteral("A"); back = QStringLiteral("B"); sections = QStringLiteral("LB / RB");
 #if SDL_VERSION_ATLEAST(2, 0, 12)
             const auto type = SDL_GameControllerGetType(device->controller);
             if (type == SDL_CONTROLLER_TYPE_PS3 || type == SDL_CONTROLLER_TYPE_PS4
 #if SDL_VERSION_ATLEAST(2, 0, 14)
                 || type == SDL_CONTROLLER_TYPE_PS5
 #endif
-            ) { confirm = Localization::text(QStringLiteral("Крест")); back = Localization::text(QStringLiteral("Круг")); }
-            else if (type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO) { confirm = QStringLiteral("B"); back = QStringLiteral("A"); }
+            ) { confirm = Localization::text(QStringLiteral("Крест")); back = Localization::text(QStringLiteral("Круг")); sections = QStringLiteral("L1 / R1"); }
+            else if (type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO) { confirm = QStringLiteral("B"); back = QStringLiteral("A"); sections = QStringLiteral("L / R"); }
 #endif
         }
-        emit owner->menuDeviceChanged(device->name, confirm, back);
+        emit owner->menuDeviceChanged(device->name, confirm, back, sections);
     }
     void pollSystemMenu() {
         // Reuse the Commands / Menu bindings. Automatic means SDL Guide;

@@ -165,7 +165,7 @@ void CheatsDialog::setFeedback(const QString& text, bool error) {
     feedback_->setStyleSheet(error ? QStringLiteral("color: #c84a3a;") : QString());
 }
 void CheatsDialog::importCht() {
-    const QString path = QFileDialog::getOpenFileName(this,
+    const QString path = (openFile ? openFile : FilePicker([](QWidget* p,const QString& t,const QString& d,const QString& f){return QFileDialog::getOpenFileName(p,t,d,f); }))(this,
         Localization::text(QStringLiteral("Загрузить RetroArch CHT")),
         directory_, Localization::text(QStringLiteral("Файлы RetroArch CHT (*.cht);;Все файлы (*)")));
     if (path.isEmpty()) return;
