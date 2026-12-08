@@ -1231,16 +1231,9 @@ void MainWindow::showGamepadMenu(bool visible) {
             view_->aspectMode()==GameView::AspectMode::Stretch);
         gamepadMenu_->setDeviceHints({}, {}, {});
         gamepadMenu_->show(); gamepadMenu_->raise(); gamepadMenu_->setFocus();
-        // Keep the native video window and GL composition visible on Windows.
-        // Hiding that surface can also blank the overlaid fullscreen menu.
-        // Only suspend redundant video paints; the sibling menu stays enabled.
-        view_->setUpdatesEnabled(false);
         if(gamepadExportPage_)gamepadMenu_->openPage(gamepadExportPage_);
         else if(!session_.hasGame())gamepadMenu_->showLibrary();
-    } else {
-        view_->setUpdatesEnabled(true);
-        gamepadMenu_->hide(); gamepadMenu_->clearBackground(); view_->setFocus();
-    }
+    } else { gamepadMenu_->hide(); gamepadMenu_->clearBackground(); view_->setFocus(); }
     // Only the existing background-pause reason belongs to this menu.
     // Manual/debugger pauses remain intact, and online sessions continue.
     session_.setBackgroundPaused(!videoExporting_ && !netplay_->active() &&
