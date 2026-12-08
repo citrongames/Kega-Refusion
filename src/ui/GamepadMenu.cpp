@@ -36,6 +36,7 @@ GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
     });
 #endif
     setAttribute(Qt::WA_StyledBackground, false);
+    setAttribute(Qt::WA_OpaquePaintEvent); // paintEvent covers the entire widget.
 }
 void GamepadMenu::playSound(MenuSound sound) {
     if(!soundsEnabled_ || !isVisible() || !isEnabled())return;

@@ -35,6 +35,8 @@
 #include <QKeyEvent>
 #include <QKeySequence>
 #include <QMouseEvent>
+#include <QOpenGLWidget>
+#include <QOpenGLContext>
 #include <QLabel>
 #include <QListWidget>
 #include <QLineEdit>
@@ -1501,6 +1503,56 @@ void testCouchHardwareAndKeyboard(){
     require(restored.adapter(ConsoleProfile::MasterSystem)==ControllerAdapter::MasterTapBoth,"adapter not persisted");
 }
 
+// Run on a real Qt/OpenGL platform, not the offscreen raster fallback.
+void testGamepadPresentation(const QString& dataPath) {
+    QSettings settings(QDir(dataPath).filePath("settings.ini"),QSettings::IniFormat);
+    settings.setValue("achievements/enabled",false);settings.setValue("view/blarggFilter",0);
+    settings.setValue("ui/startInGamepadMode",false);settings.sync();
+    const auto settle=[](int ms=80){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(1);}};
+    EmulationSession session(QString(),dataPath);MainWindow window(session,dataPath,true);
+    auto* view=window.findChild<GameView*>();auto* menu=child<GamepadMenu>(window,"gamepadMenu");
+    auto* toggle=child<QAction>(window,"gamepadModeAction");
+    // Also exercise a native child surface on Linux, matching the Windows layout.
+    if(qEnvironmentVariableIsSet("KEGA_TEST_NATIVE_VIDEO"))view->setAttribute(Qt::WA_NativeWindow);
+    window.resize(960,640);window.show();settle();
+    QImage pattern(320,224,QImage::Format_RGB32);
+    for(int y=0;y<pattern.height();++y)for(int x=0;x<pattern.width();++x)pattern.setPixel(x,y,qRgb(x%2?220:20,60,x%2?20:220));
+    view->setFrame(pattern,4.0/3.0);QString error;
+    require(view->setShaderPreset(":/shaders/refusion-dither.glslp",&error),qPrintable(error));settle();
+    auto* gpu=child<QOpenGLWidget>(*view,"gpuVideo");require(gpu->isValid(),"presentation test needs working OpenGL");
+    auto* context=gpu->context();int swaps=0;
+    QObject::connect(gpu,&QOpenGLWidget::frameSwapped,&window,[&]{++swaps;});
+    window.setFullscreenMode(true);settle();
+    const auto original=view->captureGameImage();require(!original.isNull(),"native shader screenshot unavailable");
+    toggle->trigger();menu->navigate(MenuNavigation::Back);settle();
+    const int before=swaps;
+    for(int i=0;i<40;++i){
+        // Network sessions may still feed frames; OSD timers can tick while paused.
+        view->setFrame(pattern,4.0/3.0);view->showOsd("Presentation probe",20);
+        menu->navigate(i%2?MenuNavigation::Up:MenuNavigation::Down);
+        if(i%10==0)menu->showLibrary();
+        if(i%10==1)menu->navigate(MenuNavigation::Back);
+        settle(12);
+    }
+    settle();
+    std::printf("Covered video swaps: %d; native child: %d; menu visible: %d\n",swaps-before,view->testAttribute(Qt::WA_NativeWindow),menu->isVisible());std::fflush(stdout);
+    require(swaps==before,"covered game renderer continued presenting under fullscreen menu");
+    require(!view->isVisible()&&menu->isVisible(),"menu did not isolate video presentation");
+    require(view->captureGameImage()==original,"hidden shader capture lost filter or source frame");
+    require(view->setShaderPreset({},&error),qPrintable(error));
+    require(view->captureGameImage()==pattern,"hidden video could not disable shader");
+    require(view->setShaderPreset(":/shaders/refusion-dither.glslp",&error),qPrintable(error));
+    require(view->captureGameImage()==original,"changing shader from menu lost filtered capture");
+    window.resize(1100,700);settle();require(view->size()==menu->size(),"covered video lost its layout size");
+    for(int i=0;i<5;++i){window.setFullscreenMode(false);settle(20);window.setFullscreenMode(true);settle(20);}
+    require(gpu->context()==context&&gpu->isValid(),"fullscreen recreated shader context");
+    for(int i=0;i<10;++i){toggle->trigger();settle(20);require(view->isVisible()&&!menu->isVisible(),"game presentation did not resume");toggle->trigger();settle(20);}
+    require(gpu->context()==context&&view->findChildren<QOpenGLWidget*>().size()==1,"menu transitions recreated GPU resources");
+    toggle->trigger();settle();const int resumed=swaps;view->setFrame(pattern,4.0/3.0);settle();
+    require(swaps>resumed&&view->captureGameImage()==original,"video did not resume with original filter");
+    window.setFullscreenMode(false);window.close();
+}
+
 void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     QSettings settings(QDir(dataPath).filePath("settings.ini"), QSettings::IniFormat);
     settings.setValue("achievements/enabled", false);settings.setValue("view/blarggFilter",0);
@@ -1775,6 +1827,9 @@ int main(int argc, char** argv) {
         require(Localization::currentLanguage() == QLatin1String("en"),
                 "English catalog did not load");
 
+        if (app.arguments().contains(QStringLiteral("--gamepad-presentation"))) {
+            testGamepadPresentation(data.path());std::puts("Full-screen gamepad presentation passed");return 0;
+        }
         if (app.arguments().contains(QStringLiteral("--gamepad-ui"))) {
             require(argc==4,"gamepad UI test requires core path");
             testMenuAppearance();

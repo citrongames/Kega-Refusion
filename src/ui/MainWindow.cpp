@@ -232,6 +232,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     resize(920, 620);
     setAcceptDrops(true);
     view_ = new GameView(this);
+    // Keep game geometry current while the opaque couch UI owns presentation.
+    auto videoPolicy = view_->sizePolicy();
+    videoPolicy.setRetainSizeWhenHidden(true);
+    view_->setSizePolicy(videoPolicy);
     const bool hideIdleCursor = settings_.value(QStringLiteral("view/hideIdleCursor"), true).toBool();
     const int cursorIdleSeconds = qBound(1, settings_.value(QStringLiteral("view/cursorIdleSeconds"), 1).toInt(), 60);
     view_->setCursorIdleTimeout(hideIdleCursor ? cursorIdleSeconds : 0);
@@ -1231,9 +1235,16 @@ void MainWindow::showGamepadMenu(bool visible) {
             view_->aspectMode()==GameView::AspectMode::Stretch);
         gamepadMenu_->setDeviceHints({}, {}, {});
         gamepadMenu_->show(); gamepadMenu_->raise(); gamepadMenu_->setFocus();
+        // The menu paints its own captured/blurred backdrop. Do not keep a
+        // second GL surface presenting behind it (a native HWND on Windows).
+        // Hide only the view: emulation, capture and the GL context stay alive.
+        view_->hide();
         if(gamepadExportPage_)gamepadMenu_->openPage(gamepadExportPage_);
         else if(!session_.hasGame())gamepadMenu_->showLibrary();
-    } else { gamepadMenu_->hide(); gamepadMenu_->clearBackground(); view_->setFocus(); }
+    } else {
+        view_->show();
+        gamepadMenu_->hide(); gamepadMenu_->clearBackground(); view_->setFocus();
+    }
     // Only the existing background-pause reason belongs to this menu.
     // Manual/debugger pauses remain intact, and online sessions continue.
     session_.setBackgroundPaused(!videoExporting_ && !netplay_->active() &&

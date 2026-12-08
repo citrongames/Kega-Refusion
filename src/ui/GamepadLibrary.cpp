@@ -24,6 +24,7 @@ namespace { QString loc(const char* s){return Localization::text(QString::fromUt
 GamepadLibrary::GamepadLibrary(GamepadMenu* parent,QSettings& settings,const QString& dataPath)
     :QWidget(parent),menu_(parent),mediaRoot_(QDir(QCoreApplication::applicationDirPath()).filePath("library-media")),settings_(settings),catalog_(QDir(dataPath).filePath("library.json"),this) {
     setObjectName("gamepadLibrary");setMouseTracking(true);setFocusPolicy(Qt::StrongFocus);
+    setAttribute(Qt::WA_OpaquePaintEvent); // paintEvent covers the entire widget.
     recent_=settings_.value("recent/files").toStringList();favorites_=settings_.value("library/favorites").toStringList();roots_=settings_.value("library/folders").toStringList();
     directory_=settings_.value("files/lastDirectory",QDir::homePath()).toString();
     rebuild_.setSingleShot(true);rebuild_.setInterval(200);
