@@ -176,6 +176,7 @@ private:
     void toggleFullscreenMenu();
     void createGamepadMenu();
     void setGamepadMode(bool enabled);
+    void restoreInputFocus();
     void showGamepadMenu(bool visible);
     void refreshGamepadMenu();
     void setGamepadTheme(int theme);

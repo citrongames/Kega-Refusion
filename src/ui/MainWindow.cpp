@@ -842,7 +842,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         updateRecentMenu();
         if (gamepadMode_) showGamepadMenu(false);
         refreshGamepadMenu();
-        view_->setFocus();
+        restoreInputFocus();
         updateInputEnabled();
         updateMovieActions();
         updateGameSpeedActions();
@@ -869,7 +869,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         for (auto* action : {pauseAction_,resetAction_,hardResetAction_,fastForwardAction_,
                              rewindAction_,saveAction_,loadAction_,saveFileAction_,loadFileAction_}) action->setEnabled(false);
         if (gamepadMode_) showGamepadMenu(true);
-        else view_->setFocus();
+        else restoreInputFocus();
         refreshGamepadMenu();
         if (gamepadMode_) { gamepadMenu_->resetSelection();gamepadMenu_->showLibrary(); }
         updateInputEnabled();
@@ -1214,6 +1214,13 @@ void MainWindow::setGamepadMode(bool enabled) {
     menuBar()->setVisible(!enabled && !isFullScreen());
     showGamepadMenu(enabled);
 }
+void MainWindow::restoreInputFocus() {
+    // Shared desktop actions also run inside the couch UI. Do not focus the
+    // covered native video window when returning from a form or file picker.
+    if (gamepadMenuVisible_) gamepadMenu_->restoreFocus();
+    else view_->setFocus();
+}
+
 void MainWindow::showGamepadMenu(bool visible) {
     visible = visible && gamepadMode_;
     if (gamepadMenuVisible_ == visible) return;
@@ -1233,7 +1240,7 @@ void MainWindow::showGamepadMenu(bool visible) {
         gamepadMenu_->show(); gamepadMenu_->raise(); gamepadMenu_->setFocus();
         if(gamepadExportPage_)gamepadMenu_->openPage(gamepadExportPage_);
         else if(!session_.hasGame())gamepadMenu_->showLibrary();
-    } else { gamepadMenu_->hide(); gamepadMenu_->clearBackground(); view_->setFocus(); }
+    } else { gamepadMenu_->hide(); gamepadMenu_->clearBackground(); restoreInputFocus(); }
     // Only the existing background-pause reason belongs to this menu.
     // Manual/debugger pauses remain intact, and online sessions continue.
     session_.setBackgroundPaused(!videoExporting_ && !netplay_->active() &&
@@ -1307,7 +1314,7 @@ void MainWindow::buildMenus() {
         moviePendingMode_ = 0;
         updateMovieActions();
         session_.takeOverMovie();
-        view_->setFocus();
+        restoreInputFocus();
     });
     movieRerecordAction_ = movieMenu_->addAction(Localization::text(QStringLiteral("Записывать с этого места…")));
     movieRerecordAction_->setObjectName(QStringLiteral("movieRerecord"));
@@ -1327,7 +1334,7 @@ void MainWindow::buildMenus() {
         moviePendingMode_ = 0;
         updateMovieActions();
         session_.stopMovie();
-        view_->setFocus();
+        restoreInputFocus();
     });
     movieMenu_->addSeparator();
     tasAction_=movieMenu_->addAction(Localization::text(QStringLiteral("Редактор ввода (TAS)…")));
@@ -1338,7 +1345,7 @@ void MainWindow::buildMenus() {
             tasDialog_->setDefaultDirectory(DataFolders::path(dataPath_,QStringLiteral("movies")));
             connect(tasDialog_,&TasEditorDialog::command,this,[this](const TasCommand& command){
                 if(!session_.tasCommand(command))view_->showOsd(Localization::text(QStringLiteral("Очередь команд TAS заполнена.")),1500,QStringLiteral("tas"));
-                else if(command.kind==TasCommand::Record && command.value){activateWindow();view_->setFocus();updateInputEnabled();}
+                else if(command.kind==TasCommand::Record && command.value){activateWindow();restoreInputFocus();updateInputEnabled();}
             });
         }
         tasDialog_->show();tasDialog_->raise();tasDialog_->activateWindow();
@@ -1376,7 +1383,7 @@ void MainWindow::buildMenus() {
         releaseInput();
         session_.setDiscEjected(ejected);
         ejectDiscAction_->setChecked(discEjected_);
-        view_->setFocus();
+        restoreInputFocus();
     });
     discMenu_ = discDriveMenu_->addMenu(Localization::text(QStringLiteral("Диски плейлиста")));
     discMenu_->setObjectName(QStringLiteral("discSelectionMenu"));
@@ -1523,7 +1530,7 @@ void MainWindow::buildMenus() {
             Localization::text(QStringLiteral("Сохранить в файл")),
             QDir(directory).filePath(stem + QStringLiteral(".krs")),
             Localization::text(QStringLiteral("Сохранения Kega Refusion (*.krs);;Все файлы (*)")));
-        view_->setFocus();
+        restoreInputFocus();
         if (path.isEmpty()) return;
         if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".krs");
         showGamepadMenu(false);session_.saveStateToFile(QFileInfo(path).absoluteFilePath());
@@ -2386,7 +2393,7 @@ void MainWindow::chooseInputFile(QAction* action,const QString& title,const QStr
         return;
     }
     const QString path=GamepadDialogs::getOpenFileName(this,title,directory,nativeFilter);
-    view_->setFocus();
+    restoreInputFocus();
     if(!path.isEmpty()&&action->isEnabled())selected(path);
 }
 
@@ -2494,7 +2501,7 @@ void MainWindow::editShaderParameters() {
     buttons->button(QDialogButtonBox::Close)->setText(Localization::text(QStringLiteral("Закрыть")));
     connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
     layout->addWidget(buttons);
-    dialog.exec(); view_->setFocus();
+    dialog.exec(); restoreInputFocus();
 }
 
 void MainWindow::updateDiscMenu() {
@@ -2525,7 +2532,7 @@ void MainWindow::updateDiscMenu() {
             session_.selectDisc(index);
             if (discIndex_ >= 0 && discIndex_ < discGroup_->actions().size())
                 discGroup_->actions()[discIndex_]->setChecked(true);
-            view_->setFocus();
+            restoreInputFocus();
         });
     }
 }
@@ -2651,7 +2658,7 @@ void MainWindow::openGameDialog() {
         settings_.value(QStringLiteral("files/lastDirectory"), QDir::homePath()).toString(),
         Localization::text(QStringLiteral("Игры Sega (*.md *.gen *.bin *.atf *.pco *.smd *.sms *.gg *.sg *.68k *.32x *.cue *.iso *.chd *.m3u *.mmi *.zip *.7z);;Диски Sega CD (*.cue *.iso *.chd *.m3u);;MegaLD (*.mmi);;Sega Pico (*.pco *.bin *.md);;AtGames Firecore (*.atf *.bin);;Архивы (*.zip *.7z);;Все файлы (*)")));
     if (!path.isEmpty()) openRom(path);
-    else view_->setFocus();
+    else restoreInputFocus();
 }
 
 void MainWindow::openRom(const QString& path, bool allowPatches, const RomArchive::Entry* selectedMember) {
@@ -2682,7 +2689,7 @@ void MainWindow::openRom(const QString& path, bool allowPatches, const RomArchiv
                 error.isEmpty() ? Localization::text(QStringLiteral("В архиве нет поддерживаемых игр.")) : error);
             // Let the session report the same failure to the smoke-test observer.
             if (smokeTest_) session_.loadGame(path, -1, allowPatches);
-            else { view_->setFocus(); updateInputEnabled(); }
+            else { restoreInputFocus(); updateInputEnabled(); }
             return;
         }
         if (entries.size() == 1) archiveEntry = entries.first();
@@ -2721,7 +2728,7 @@ void MainWindow::openRom(const QString& path, bool allowPatches, const RomArchiv
             list->setFocus();
             if (dialog.exec() != QDialog::Accepted || !list->currentItem()) {
                 setLoadingUi(false);
-                view_->setFocus();
+                restoreInputFocus();
                 updateInputEnabled();
                 return;
             }
@@ -3832,7 +3839,7 @@ void MainWindow::editSettings(int initialPage) {
             settings_.setValue(QStringLiteral("audio/outputDeviceId"), selectedOutputId);
         }
     }
-    view_->setFocus();
+    restoreInputFocus();
     updateMovieActions();
     updateInputEnabled();
 }
@@ -3860,7 +3867,7 @@ void MainWindow::showAchievements() {
             &dialog, [&dialog](bool) { dialog.clearBadgeImages(); });
     session_.requestAchievements();
     if(gamepadMenuVisible_)GamepadForm::exec(*gamepadMenu_,dialog);else dialog.exec();
-    view_->setFocus();
+    restoreInputFocus();
     updateInputEnabled();
 }
 
@@ -3873,7 +3880,7 @@ void MainWindow::editCheats() {
     dialog.saveFile=[](QWidget* parent,const QString& title,const QString& directory,const QString& filter){return GamepadDialogs::getSaveFileName(parent,title,directory,filter);};
     if ((gamepadMenuVisible_?GamepadForm::exec(*gamepadMenu_,dialog):dialog.exec()) == QDialog::Accepted && dialog.cheats() != cheats_)
         session_.setCheats(dialog.cheats());
-    view_->setFocus();
+    restoreInputFocus();
     updateInputEnabled();
 }
 
@@ -4039,7 +4046,7 @@ QString MainWindow::chooseMovieSavePath(bool branch) {
     if (!QDir().mkpath(movies.absolutePath())) {
         GamepadDialogs::warning(this, Localization::text(QStringLiteral("Запись")),
             Localization::text(QStringLiteral("Не удалось создать папку записей: %1")).arg(movies.absolutePath()));
-        view_->setFocus();
+        restoreInputFocus();
         return {};
     }
     QString stem = currentGameName_.left(80);
@@ -4054,7 +4061,7 @@ QString MainWindow::chooseMovieSavePath(bool branch) {
         branch ? Localization::text(QStringLiteral("Записывать с этого места в новый файл")) : Localization::text(QStringLiteral("Начать запись ввода")),
         proposal, Localization::text(QStringLiteral("Записи ввода (*.krm)")), nullptr,
         QFileDialog::DontConfirmOverwrite);
-    view_->setFocus();
+    restoreInputFocus();
     if (path.isEmpty()) return {};
     if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".krm");
     const QFileInfo file(path);
@@ -4104,7 +4111,7 @@ QString MainWindow::chooseVideoSavePath(bool exporting) {
                   : Localization::text(QStringLiteral("Начать запись видео")),
         proposal, Localization::text(QStringLiteral("Видео MOV без потерь (*.mov)")), nullptr,
         QFileDialog::DontConfirmOverwrite);
-    view_->setFocus();
+    restoreInputFocus();
     if (path.isEmpty()) return {};
     if (QFileInfo(path).suffix().isEmpty()) path += QStringLiteral(".mov");
     const QFileInfo file(path);
@@ -4136,7 +4143,7 @@ void MainWindow::exportInputVideo() {
         Localization::text(QStringLiteral("Экспортировать запись ввода в видео")),
         DataFolders::path(dataPath_, QStringLiteral("movies")),
         Localization::text(QStringLiteral("Записи ввода (*.krm);;Все файлы (*)")));
-    view_->setFocus();
+    restoreInputFocus();
     if (source.isEmpty()) return;
     const QString path = chooseVideoSavePath(true);
     if (path.isEmpty() || !session_.hasGame() || loading_ || movieMode_ != 0 ||
@@ -4453,8 +4460,7 @@ void MainWindow::setFullscreenMode(bool enabled) {
         const QSignalBlocker blocker(fullscreenAction_);
         fullscreenAction_->setChecked(isFullScreen());
     }
-    if (gamepadMenuVisible_) gamepadMenu_->setFocus();
-    else view_->setFocus();
+    restoreInputFocus();
 }
 
 bool MainWindow::isMainMenuVisible() const {
@@ -4538,7 +4544,7 @@ bool MainWindow::nativeEvent(const QByteArray& type, void* message, qintptr* res
 void MainWindow::toggleFullscreenMenu() {
     if (!isFullScreen()) return;
     menuBar()->setVisible(!isMainMenuVisible());
-    view_->setFocus();
+    restoreInputFocus();
 }
 
 void MainWindow::showOsdDemo() {

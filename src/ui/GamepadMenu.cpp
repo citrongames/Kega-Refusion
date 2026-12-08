@@ -200,6 +200,11 @@ void GamepadMenu::addEntry(QAction* action, int section, bool adjustable) {
     connect(action, &QObject::destroyed, this, [this] { if (isVisible()) { ensureSelection(); update(); } });
 }
 void GamepadMenu::setGameTitle(const QString& title) { if (title_ != title) { title_ = title; if (isVisible()) update(); } }
+void GamepadMenu::restoreFocus() {
+    if (auto* browser = activeBrowser()) browser->setFocus();
+    else setFocus();
+}
+
 void GamepadMenu::useKeyboard() {
     if (keyboardHints_) return;
     keyboardHints_ = true;

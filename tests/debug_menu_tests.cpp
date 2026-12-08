@@ -1704,6 +1704,31 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_SLOTS_SCREENSHOT");!output.isEmpty()) require(window.grab().save(output),"slots screenshot failed");
     menu->navigate(MenuNavigation::Back);
     window.setFullscreenMode(true);settle();require(menu->isVisible()&&menu->hasFocus()&&!window.menuBar()->isVisible(),"fullscreen lost gamepad focus");
+    // Repeated keyboard scrolling, including key repeats against both shelf
+    // ends, must keep native focus on the library, not the covered video.
+    QStringList recentFixtures;
+    for(int i=0;i<12;++i){
+        const auto fixture=QDir(dataPath).filePath(QString("focus-shelf-%1.md").arg(i));
+        QFile f(fixture);require(f.open(QIODevice::WriteOnly)&&f.write(rom)==rom.size(),"shelf fixture write failed");
+        recentFixtures.push_back(fixture);
+    }
+    menu->showLibrary();auto* shelf=menu->library();
+    shelf->setRecent(recentFixtures);shelf->selectPage(GamepadLibrary::Page::Recent);settle();
+    require(shelf->rows().size()==12&&shelf->hasFocus(),"focus shelf fixture incomplete");
+    int focusChanges=0;
+    const auto focusConnection=QObject::connect(qApp,&QApplication::focusChanged,&window,[&](QWidget*,QWidget*){++focusChanges;});
+    for(int sweep=0;sweep<8;++sweep)for(int step=0;step<24;++step){
+        const int key=(sweep%2)?Qt::Key_Left:Qt::Key_Right;
+        QKeyEvent down(QEvent::KeyPress,key,Qt::NoModifier,{},step>0);
+        QApplication::sendEvent(QApplication::focusWidget(),&down);
+        QKeyEvent up(QEvent::KeyRelease,key,Qt::NoModifier);
+        QApplication::sendEvent(QApplication::focusWidget(),&up);settle(2);
+        require(shelf->hasFocus()&&window.isActiveWindow()&&!view->hasFocus()&&
+                !window.menuBar()->isVisible()&&!QApplication::activePopupWidget(),"shelf keyboard scroll escaped couch focus");
+    }
+    QObject::disconnect(focusConnection);require(focusChanges==0,"shelf scrolling changed Qt focus");
+    window.setFullscreenMode(false);settle();require(shelf->hasFocus(),"fullscreen transition lost active library focus");
+    press(*shelf,Qt::Key_Escape);settle();require(menu->hasFocus(),"library Back lost menu focus");
     window.setFullscreenMode(false);settle();require(menu->isVisible()&&!window.menuBar()->isVisible(),"windowed transition restored desktop menu in couch mode");
     for(const QSize size:{QSize(640,480),QSize(1280,720),QSize(1280,800),QSize(1920,1080),QSize(3840,2160)}) {
         window.resize(size);settle(20);require(menu->size()==view->size(),"overlay bounds differ from game view");
@@ -1731,6 +1756,7 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
         });
     });
     child<QAction>(window,"gamepadSettings")->trigger();settings.sync();require(settings.value("updates/checkOnStartup").toBool()!=checkUpdates,"settings draft not applied");
+    require(menu->hasFocus(),"closing couch settings moved focus to covered game video");
     toggle->trigger();settle();
     const QString moviePath=QDir(DataFolders::path(dataPath,"movies")).filePath("picker-test.krm");
     QDir().mkpath(QFileInfo(moviePath).absolutePath());

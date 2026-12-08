@@ -16,6 +16,7 @@ class GamepadLibrary;
 class GamepadMenu final : public QWidget {
     Q_OBJECT
 public:
+    void restoreFocus();
     enum class Theme { Automatic, Light, Dark };
     void setSoundsEnabled(bool enabled) { soundsEnabled_=enabled; }
     bool soundsEnabled() const { return soundsEnabled_; }
