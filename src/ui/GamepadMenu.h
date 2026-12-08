@@ -51,6 +51,7 @@ public:
     QString inputDialog(const QString& title, const QString& value, int mode,
                         const QStringList& suffixes = {}, bool secret = false);
     void dismissPage(QMenu* menu);
+    void refreshPage();
     GamepadLibrary* filePicker() const { return filePicker_; }
     GamepadLibrary* library() const { return library_; }
     QAction* selectedAction() const;
@@ -138,7 +139,7 @@ private:
     QRect rowsRect(int depth = -1) const;
     int bottomEntry(int depth) const;
     QRect entryRect(int depth, int row) const;
-    int rowHeight() const;
+    int rowHeight(int depth=-1) const;
     QVector<Entry> visibleEntries(int depth = -1) const;
     void ensureSelection();
     void selectSection(int section);

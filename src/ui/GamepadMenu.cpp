@@ -117,6 +117,7 @@ int GamepadMenu::tabAt(const QPoint& point) const {
     return point.x()>=panelRect(0).width()/2?1:0;
 }
 int GamepadMenu::columnWidth() const {
+    if (activePage() && activePage()->property("gamepadRichList").toBool()) return width();
     const int natural=std::min(width(),int(540*scale()));
     return pages_.isEmpty()?natural:std::min(natural,std::max(1,width()/2));
 }
@@ -136,9 +137,9 @@ int GamepadMenu::rowAt(const QPoint& point,int depth) const {
     const auto area=rowsRect(depth);
     if(!area.contains(point))return -1;
     const int offset=point.y()-area.top();
-    if(offset%rowHeight()>=rowHeight()-int(5*scale()))return -1;
-    const int row=firstAt(depth)+offset/rowHeight();
-    const int count=std::max(1,area.height()/rowHeight());
+    if(offset%rowHeight(depth)>=rowHeight(depth)-int(5*scale()))return -1;
+    const int row=firstAt(depth)+offset/rowHeight(depth);
+    const int count=std::max(1,area.height()/rowHeight(depth));
     return row<visibleEntries(depth).size() && row!=bottom && row<firstAt(depth)+count?row:-1;
 }
 void GamepadMenu::mouseMoveEvent(QMouseEvent* event) {
@@ -258,7 +259,11 @@ void GamepadMenu::startSlide(QVector<QRect> from,int first) {
     }
     slide_.start();
 }
-int GamepadMenu::rowHeight() const { return int(52*scale()); }
+int GamepadMenu::rowHeight(int depth) const {
+    if(depth<0)depth=pages_.size();
+    const auto* page=depth>pages_.size()?departingMenu_.data():depth>0?pages_[depth-1].menu.data():nullptr;
+    return int((page&&page->property("gamepadRichList").toBool()?76:52)*scale());
+}
 int GamepadMenu::bottomEntry(int depth) const {
     if(depth<0)depth=pages_.size();
     if(depth!=0)return -1;
@@ -270,13 +275,13 @@ QRect GamepadMenu::rowsRect(int depth) const {
     if(depth<0)depth=pages_.size();
     const bool preview=depth>0&&depth<=pages_.size()&&pages_[depth-1].menu&&pages_[depth-1].menu->property("gamepadHasPreview").toBool();
     auto area=panelRect(depth).adjusted(m,int((preview?322:172)*scale()),-m,-int(114*scale()));
-    if(bottomEntry(depth)>=0)area.setBottom(area.bottom()-rowHeight()-int(14*scale()));
+    if(bottomEntry(depth)>=0)area.setBottom(area.bottom()-rowHeight(depth)-int(14*scale()));
     return area;
 }
 QRect GamepadMenu::entryRect(int depth,int row) const {
     const auto area=rowsRect(depth);
-    const int y=row==bottomEntry(depth)?height()-int(114*scale())-rowHeight():area.y()+(row-firstAt(depth))*rowHeight();
-    return QRect(area.x(),y,area.width(),rowHeight()-int(5*scale()));
+    const int y=row==bottomEntry(depth)?height()-int(114*scale())-rowHeight(depth):area.y()+(row-firstAt(depth))*rowHeight(depth);
+    return QRect(area.x(),y,area.width(),rowHeight(depth)-int(5*scale()));
 }
 QVector<GamepadMenu::Entry> GamepadMenu::visibleEntries(int depth) const {
     if(depth<0)depth=pages_.size();
@@ -320,7 +325,9 @@ bool GamepadMenu::backPage() {
     departingTarget_.moveLeft(std::max(departingTarget_.x(),old.x()+old.width()));
     ensureSelection();startSlide(positions,first);update();return true;
 }
+void GamepadMenu::refreshPage(){clearMousePress();ensureSelection();if(isVisible())update();}
 bool GamepadMenu::eventFilter(QObject* object,QEvent* event) {
+    if(object->property("gamepadRebuilding").toBool())return QWidget::eventFilter(object,event);
     const bool pageObject=std::any_of(pages_.cbegin(),pages_.cend(),[object](const Page& page){return page.menu==object;});
     if(pageObject && (event->type()==QEvent::ActionAdded ||
        event->type()==QEvent::ActionRemoved || event->type()==QEvent::ActionChanged)) {
@@ -344,7 +351,7 @@ void GamepadMenu::activateAction(QAction* action) {
     if(!actionAvailable(action))return;
     if(action==backAction_){playSound(MenuSound::Back);backPage();return;}
     playSound(MenuSound::Confirm);
-    if(action->menu())openPage(action->menu());else emit activated(action);
+    if(action->menu()&&!action->property("gamepadToggleOnConfirm").toBool())openPage(action->menu());else emit activated(action);
 }
 void GamepadMenu::ensureSelection() {
     for(int depth=0;depth<=pages_.size();++depth){
@@ -352,7 +359,7 @@ void GamepadMenu::ensureSelection() {
         int& selected=depth<pages_.size()?pages_[depth].parentSelection:selected_;
         int& first=depth<pages_.size()?pages_[depth].parentFirst:first_;
         selected=std::clamp(selected,0,std::max(0,int(rows.size())-1));
-        const int count=std::max(1,rowsRect(depth).height()/rowHeight());
+        const int count=std::max(1,rowsRect(depth).height()/rowHeight(depth));
         const int bottom=bottomEntry(depth),ordinary=rows.size()-(bottom>=0?1:0);
         first=std::clamp(first,0,std::max(0,ordinary-count));
         if(selected!=bottom){
@@ -401,7 +408,7 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     auto entry = rows[selected_];
     if (navigation == MenuNavigation::Left || navigation == MenuNavigation::Right) {
         if (entry.adjustable && actionAvailable(entry.action)) {playSound(MenuSound::Move);emit adjusted(entry.action, navigation == MenuNavigation::Left ? -1 : 1);}
-        else if(navigation==MenuNavigation::Right && entry.action->menu())activateAction(entry.action);
+        else if(navigation==MenuNavigation::Right && entry.action->menu())openPage(entry.action->menu());
         else if(pages_.isEmpty())selectSection(1-section_);
         else if(navigation==MenuNavigation::Left){playSound(MenuSound::Back);backPage();}
         else if(entry.action->menu())activateAction(entry.action);
@@ -558,7 +565,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             if(!body.isEmpty()){fontSize(18);p.setPen(text);p.drawText(QRect(column.x()+margin,int(235*s),column.width()-2*margin,height()-int(350*s)),Qt::TextWordWrap|Qt::AlignTop,body);}
         }
         const auto rows=visibleEntries(depth); const auto area=rowsRect(depth);
-        const int first=firstAt(depth),selected=selectionAt(depth); const int count=std::max(1,area.height()/rowHeight());
+        const int first=firstAt(depth),selected=selectionAt(depth); const int count=std::max(1,area.height()/rowHeight(depth));
         const int bottom=bottomEntry(depth),ordinary=rows.size()-(bottom>=0?1:0);
         const int end=std::min(ordinary,first+count);
         for(int index=first;index<end+(bottom>=0?1:0);++index) {
@@ -577,7 +584,16 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             QString value=action->text().section(QLatin1Char('\t'),0,0); value.remove(QLatin1Char('&'));
             const bool back=action==backAction_;
             const bool available=active?actionAvailable(action):action->isEnabled();
-            label(row.adjusted(int((back?45:15)*s),0,-int(48*s),0),value, available?text:muted);
+            const auto subtitle=action->property("gamepadSubtitle").toString();
+            int inset=int((back?45:15)*s);
+            if(!action->icon().isNull()){
+                const int size=int(52*s);action->icon().paint(&p,QRect(row.x()+inset,row.center().y()-size/2,size,size));inset+=size+int(14*s);
+            }
+            QRect caption=row.adjusted(inset,0,-int(48*s),0);
+            if(!subtitle.isEmpty()){
+                caption.setHeight(int(35*s));label(caption,value,available?text:muted);
+                fontSize(16);label(row.adjusted(inset,int(35*s),-int(48*s),0),subtitle,muted);
+            }else label(caption,value,available?text:muted);
             if(back){
                 p.setPen(QPen(text,2*s));const QPointF c(row.left()+24*s,row.center().y());
                 p.drawLine(c+QPointF(7*s,0),c+QPointF(-6*s,0));
@@ -612,7 +628,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             hint=reason.isEmpty()?Localization::text(QStringLiteral("Недоступно сейчас")):reason;
         }
     }
-    fontSize(15); label(QRect(column.x()+margin,height()-int(99*s),column.width()-2*margin,int(25*s)),hint,muted);
+    fontSize(15); label(QRect(column.x()+margin,height()-int(99*s),column.width()-2*margin,int(25*s)),hint.simplified(),muted);
     const QString accept=confirmLabel();
     const QString back=backLabel();
     fontSize(17,true); label(QRect(column.x()+margin,height()-int(68*s),column.width()-2*margin,int(29*s)),

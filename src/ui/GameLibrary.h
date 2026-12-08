@@ -28,7 +28,7 @@ public:
     void browseArchive(const QString& path);
     void validate(const QStringList& paths);
     void stopTransient();
-    struct Media { QString name,description,cover,snapshot,year,publisher; };
+    struct Media { QString name,description,cover,snapshot,year,publisher,developer,genre,region,players; };
     void configureMedia(const QStringList& packs, const QStringList& gameLists, const QStringList& romRoots);
     Media media(const QString& path) const;
     void setMedia(const QString& path,const Media& value);

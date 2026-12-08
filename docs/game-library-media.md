@@ -34,7 +34,7 @@ descriptions**, without moving or copying their contents.
 
 Use **Add gamelist.xml** in the same screen and select the ROM root used by that
 list. Supported fields: `path`, `name`, `desc`, `image`, `thumbnail`, `releasedate`,
-`publisher`. Relative paths are resolved against that selected root; Unicode and
+`publisher`, `developer`, `genre`, `region`, `players`. Relative paths are resolved against that selected root; Unicode and
 absolute paths are supported. A `gamelist.xml` directly in the common media folder
 is also discovered automatically (relative paths then use that folder).
 
@@ -56,7 +56,8 @@ The XML reader rejects DTDs and limits files, entries and total retained metadat
 Network scraping is not performed by the emulator.
 
 Use **Library → Actions → Game details** to read the full description; Up/Down
-scroll the text.
+scroll the text. Available year, developer, publisher, genre, region and player count
+are shown above it. Missing fields are omitted; descriptions retain their source language.
 
 ## Manual changes
 

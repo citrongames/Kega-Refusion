@@ -504,7 +504,14 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         const QRect frame(margin,int(190*s),int(width()*.38),int(280*s));
         if(const auto* image=catalog_.image(entry.path);image&&!image->isNull()){const auto size=image->size().scaled(frame.size(),Qt::KeepAspectRatio);p.drawImage(QRect(frame.center()-QPoint(size.width()/2,size.height()/2),size),*image);}
         font(18);const QRect body(frame.right()+int(30*s),frame.top(),width()-frame.right()-margin-int(30*s),height()-frame.top()-int(70*s));
-        const QString description=entry.system+" · "+metadata.year+" "+metadata.publisher+"\n\n"+(metadata.description.isEmpty()?loc("Описание отсутствует"):metadata.description);
+        QStringList facts{entry.system};
+        if(!metadata.year.isEmpty())facts<<loc("Год: %1").arg(metadata.year);
+        if(!metadata.developer.isEmpty())facts<<loc("Разработчик: %1").arg(metadata.developer);
+        if(!metadata.publisher.isEmpty())facts<<loc("Издатель: %1").arg(metadata.publisher);
+        if(!metadata.genre.isEmpty())facts<<loc("Жанр: %1").arg(metadata.genre);
+        if(!metadata.region.isEmpty())facts<<loc("Регион: %1").arg(metadata.region);
+        if(!metadata.players.isEmpty())facts<<loc("Игроков: %1").arg(metadata.players);
+        const QString description=facts.join('\n')+"\n\n"+(metadata.description.isEmpty()?loc("Описание отсутствует"):metadata.description);
         const int textHeight=p.fontMetrics().boundingRect(QRect(0,0,body.width(),100000),Qt::TextWordWrap,description).height();
         detailMaxScroll_=std::max(0,textHeight-body.height());detailScroll_=std::clamp(detailScroll_,0,detailMaxScroll_);
         p.save();p.setClipRect(body);p.setPen(text);p.drawText(QRect(body.x(),body.y()-detailScroll_,body.width(),std::max(body.height(),textHeight)),Qt::TextWordWrap|Qt::AlignTop,description);p.restore();

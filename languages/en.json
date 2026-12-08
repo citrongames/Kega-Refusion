@@ -644,7 +644,7 @@
     "Вывод звука остановлен; повторная попытка…": "Audio output stopped; retrying…",
     "Выйти": "Log out",
     "Выйти из сеанса": "Leave session",
-    "Выключен": "Off",
+    "Выключен": "Disabled",
     "Выход": "Exit",
     "Выход из RetroAchievements выполнен": "RetroAchievements logged out",
     "Выход из RetroAchievements…": "Logging out of RetroAchievements…",
@@ -2013,6 +2013,18 @@
     "Об игре": "Game details",
     "Описание отсутствует": "No description available",
     "Вверх / вниз — прокрутка    %1 — назад": "Up / down — scroll    %1 — back",
-    "%1 — открыть    %2 — назад    %3 — раздел": "%1 — open    %2 — back    %3 — section"
+    "%1 — открыть    %2 — назад    %3 — раздел": "%1 — open    %2 — back    %3 — section",
+    "Открыто: хардкор": "Unlocked: hardcore",
+    "Открыто: софткор": "Unlocked: softcore",
+    "Не открыто": "Locked",
+    "%1 очков": "%1 points",
+    "Включён": "Enabled",
+    "Подтверждение — включить/выключить; вправо — изменить": "Confirm to toggle; right to edit",
+    "Разработчик: %1": "Developer: %1",
+    "Издатель: %1": "Publisher: %1",
+    "Жанр: %1": "Genre: %1",
+    "Регион: %1": "Region: %1",
+    "Игроков: %1": "Players: %1",
+    "Год: %1": "Year: %1"
   }
 }

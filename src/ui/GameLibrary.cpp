@@ -325,8 +325,8 @@ QString resolvedMediaPath(const QString& path,const QDir& root){
     if(path.startsWith("~/"))return QDir::home().absoluteFilePath(path.mid(2));
     return QDir::cleanPath(root.absoluteFilePath(QDir::fromNativeSeparators(path)));
 }
-QJsonObject mediaJson(const GameLibrary::Media& m){return {{"name",m.name},{"description",m.description},{"cover",m.cover},{"snapshot",m.snapshot},{"year",m.year},{"publisher",m.publisher}};}
-GameLibrary::Media mediaFromJson(const QJsonObject& o){return {o["name"].toString().left(256),o["description"].toString().left(4096),o["cover"].toString().left(4096),o["snapshot"].toString().left(4096),o["year"].toString().left(16),o["publisher"].toString().left(256)};}
+QJsonObject mediaJson(const GameLibrary::Media& m){return {{"name",m.name},{"description",m.description},{"cover",m.cover},{"snapshot",m.snapshot},{"year",m.year},{"publisher",m.publisher},{"developer",m.developer},{"genre",m.genre},{"region",m.region},{"players",m.players}};}
+GameLibrary::Media mediaFromJson(const QJsonObject& o){return {o["name"].toString().left(256),o["description"].toString().left(4096),o["cover"].toString().left(4096),o["snapshot"].toString().left(4096),o["year"].toString().left(16),o["publisher"].toString().left(256),o["developer"].toString().left(256),o["genre"].toString().left(256),o["region"].toString().left(64),o["players"].toString().left(32)};}
 }
 GameLibrary::Media GameLibrary::media(const QString& path)const{
     const auto id=identity(path);auto result=media_.value(id);const auto it=overrides_.constFind(id);
@@ -336,6 +336,10 @@ GameLibrary::Media GameLibrary::media(const QString& path)const{
         if(!m.snapshot.isNull())result.snapshot=m.snapshot;
         if(!m.year.isNull())result.year=m.year;
         if(!m.publisher.isNull())result.publisher=m.publisher;
+        if(!m.developer.isNull())result.developer=m.developer;
+        if(!m.genre.isNull())result.genre=m.genre;
+        if(!m.region.isNull())result.region=m.region;
+        if(!m.players.isNull())result.players=m.players;
     }return result;
 }
 void GameLibrary::configureMedia(const QStringList& packs,const QStringList& lists,const QStringList& roots){
@@ -356,14 +360,14 @@ void GameLibrary::configureMedia(const QStringList& packs,const QStringList& lis
                 QHash<QString,QString> values;
                 while(xml.readNextStartElement()){
                     const auto name=xml.name().toString();
-                    if(QStringList{"path","name","desc","image","thumbnail","releasedate","publisher"}.contains(name))values.insert(name,xml.readElementText().left(4096));else xml.skipCurrentElement();
+                    if(QStringList{"path","name","desc","image","thumbnail","releasedate","publisher","developer","genre","region","players"}.contains(name))values.insert(name,xml.readElementText().left(4096));else xml.skipCurrentElement();
                     if(job->cancel)break;
                 }
                 const auto path=resolvedMediaPath(values.value("path"),root);if(path.isEmpty())continue;const auto id=identity(path);
                 if(job->media.contains(id)){ambiguous.insert(id);job->media.remove(id);continue;}if(ambiguous.contains(id))continue;
                 Media m;m.name=values.value("name").left(256);m.description=values.value("desc");
                 m.snapshot=resolvedMediaPath(values.value("image"),root);m.cover=resolvedMediaPath(values.value("thumbnail"),root);
-                m.year=values.value("releasedate").left(4);m.publisher=values.value("publisher").left(256);textBytes+=2*(id.size()+m.name.size()+m.description.size()+m.snapshot.size()+m.cover.size()+m.publisher.size());if(textBytes>16*1024*1024)break;job->media.insert(id,m);
+                m.year=values.value("releasedate").left(4);m.publisher=values.value("publisher").left(256);m.developer=values.value("developer").left(256);m.genre=values.value("genre").left(256);m.region=values.value("region").left(64);m.players=values.value("players").left(32);textBytes+=2*(id.size()+m.name.size()+m.description.size()+m.snapshot.size()+m.cover.size()+m.publisher.size()+m.developer.size()+m.genre.size()+m.region.size()+m.players.size());if(textBytes>16*1024*1024)break;job->media.insert(id,m);
             }
             if(xml.hasError()){job->error=QStringLiteral("Повреждён gamelist.xml: %1").arg(xml.errorString());job->media.clear();break;}
         }

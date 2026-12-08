@@ -46,6 +46,7 @@ CheatsDialog::CheatsDialog(const CheatList& entries, Cheats::Platform platform, 
     auto* formats = new QLabel(Cheats::supportText(platform),this);
     formats->setWordWrap(true); layout->addWidget(formats);
     table_ = new QTableWidget(0,3,this);
+    table_->setObjectName(QStringLiteral("cheatsTable"));
     table_->setHorizontalHeaderLabels({Localization::text(QStringLiteral("Вкл.")),Localization::text(QStringLiteral("Код")),Localization::text(QStringLiteral("Описание"))});
     table_->verticalHeader()->hide(); table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
@@ -263,22 +264,24 @@ void CheatsDialog::exportCht() {
     }
     stem = stem.trimmed().left(80);
     if (stem.isEmpty()) stem = QStringLiteral("cheats");
-    QFileDialog dialog(this, Localization::text(QStringLiteral("Сохранить RetroArch CHT")),
-                       QDir(directory_.isEmpty() ? QDir::homePath() : directory_)
-                           .filePath(stem + QStringLiteral(".cht")),
-                       Localization::text(QStringLiteral("Файлы RetroArch CHT (*.cht);;Все файлы (*)")));
-    dialog.setAcceptMode(QFileDialog::AcceptSave);
-    dialog.setDefaultSuffix(QStringLiteral("cht"));
-    if (dialog.exec() != QDialog::Accepted) return;
-    const QStringList selected = dialog.selectedFiles();
-    if (selected.isEmpty()) return;
+    const QString title=Localization::text(QStringLiteral("Сохранить RetroArch CHT"));
+    const QString proposed=QDir(directory_.isEmpty()?QDir::homePath():directory_).filePath(stem+QStringLiteral(".cht"));
+    const QString filter=Localization::text(QStringLiteral("Файлы RetroArch CHT (*.cht);;Все файлы (*)"));
+    QString selected;
+    if(saveFile)selected=saveFile(this,title,proposed,filter);
+    else {
+        QFileDialog dialog(this,title,proposed,filter);dialog.setAcceptMode(QFileDialog::AcceptSave);dialog.setDefaultSuffix(QStringLiteral("cht"));
+        if(dialog.exec()!=QDialog::Accepted)return;
+        selected=dialog.selectedFiles().value(0);
+    }
+    if(selected.isEmpty())return;
 
     QString error;
-    if (!Cheats::exportCht(selected.front(), platform_, entries, error)) {
+    if (!Cheats::exportCht(selected, platform_, entries, error)) {
         setFeedback(error, true);
         return;
     }
-    setFeedback(Localization::text(QStringLiteral("CHT сохранён: %1")).arg(selected.front()));
+    setFeedback(Localization::text(QStringLiteral("CHT сохранён: %1")).arg(selected));
 }
 void CheatsDialog::save() {
     CheatList entries;

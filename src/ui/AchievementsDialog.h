@@ -20,6 +20,9 @@ public:
     void setBadge(const QString& url, const QImage& image);
     void clearBadgeImages();
 
+public slots:
+    void requestBadgeRows(int first, int count);
+
 signals:
     void badgeRequested(const QString& url);
 

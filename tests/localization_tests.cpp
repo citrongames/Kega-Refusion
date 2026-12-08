@@ -42,5 +42,15 @@ int main(int argc, char** argv) {
     assert(Localization::text(QStringLiteral("Пауза")) == QLatin1String("Custom pause"));
     assert(Localization::text(QStringLiteral("Достижения выключены")) ==
            QLatin1String("Achievements disabled"));
+    if(argc>1){
+        const QString source=QString::fromLocal8Bit(argv[1]);
+        QFile en(QDir(source).filePath("languages/en.json")),ru(QDir(source).filePath("languages/ru.json"));
+        assert(en.open(QIODevice::ReadOnly)&&ru.open(QIODevice::ReadOnly));
+        const auto english=QJsonDocument::fromJson(en.readAll()).object()["translations"].toObject();
+        const auto russian=QJsonDocument::fromJson(ru.readAll()).object()["translations"].toObject();
+        for(auto it=english.begin();it!=english.end();++it)assert(russian.contains(it.key()));
+        settings.setValue("ui/language","ru");settings.sync();Localization::initialize(source,dataPath);
+        for(const auto& key:{QStringLiteral("Обложки и описания"),QStringLiteral("Запись ввода и видео"),QStringLiteral("Список"),QStringLiteral("Открыто: хардкор")})assert(Localization::text(key)==key);
+    }
     return 0;
 }

@@ -1724,7 +1724,9 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
         auto* field=menu->activePage()->findChild<QAction*>("checkUpdatesOnStartup");require(field,"shared settings field missing");field->trigger();
         QTimer::singleShot(200,dialog,[&,dialog]{
             if(const auto shot=qEnvironmentVariable("KEGA_GAMEPAD_SETTINGS_SCREENSHOT");!shot.isEmpty())menu->grab().save(shot);
-            child<QDialogButtonBox>(*dialog,"settingsButtons")->button(QDialogButtonBox::Ok)->click();
+            menu->navigate(MenuNavigation::Back);
+            for(auto* a:menu->activePage()->actions())require(a->text()!=Localization::text(QStringLiteral("ОК"))&&a->text()!=Localization::text(QStringLiteral("Отмена")),"settings still require OK/Cancel");
+            menu->navigate(MenuNavigation::Back);
         });
     });
     child<QAction>(window,"gamepadSettings")->trigger();settings.sync();require(settings.value("updates/checkOnStartup").toBool()!=checkUpdates,"settings draft not applied");

@@ -2,6 +2,9 @@
 #include "ui/GamepadLibrary.h"
 #include "ui/GamepadMenu.h"
 #include "ui/GamepadForm.h"
+#include "ui/AchievementsDialog.h"
+#include <QTableWidget>
+#include <QVBoxLayout>
 #include <QApplication>
 #include <QTemporaryDir>
 #include <QFile>
@@ -43,9 +46,10 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
     const auto rom=dir.filePath("games/Fixture (Europe).md");write(rom,"original fixture");
     QImage cover(160,220,QImage::Format_RGB32);cover.fill(Qt::red);cover.save(dir.filePath("packs/Sega - Mega Drive - Genesis/Named_Boxarts/Fixture (Europe).png"));
     QImage snap(320,224,QImage::Format_RGB32);snap.fill(Qt::blue);snap.save(dir.filePath("games/snap.png"));
-    const auto xml=dir.filePath("games/gamelist.xml");write(xml,"<gameList><game><path>./Fixture (Europe).md</path><name>Test title</name><desc>Unicode: &#x65E5;&#x672C;</desc><image>./snap.png</image><releasedate>19930101T000000</releasedate><publisher>Fixture</publisher></game></gameList>");
+    const auto xml=dir.filePath("games/gamelist.xml");write(xml,"<gameList><game><path>./Fixture (Europe).md</path><name>Test title</name><desc>Unicode: &#x65E5;&#x672C;</desc><image>./snap.png</image><releasedate>19930101T000000</releasedate><publisher>Fixture</publisher><developer>Studio</developer><genre>Action</genre><region>Europe</region><players>2</players></game></gameList>");
     GameLibrary catalog(dir.filePath("library.json"));catalog.configureMedia({dir.filePath("packs")},{xml},{dir.filePath("games")});wait([&]{return catalog.idle();});
     check(catalog.media(rom).name=="Test title"&&catalog.media(rom).year=="1993","XML metadata");
+    check(catalog.media(rom).developer=="Studio"&&catalog.media(rom).players=="2","extended XML metadata");
     catalog.requestImages({rom},false);wait([&]{return catalog.idle();});check(catalog.image(rom)&&catalog.image(rom)->pixelColor(0,0)==Qt::blue,"XML screenshot");
     catalog.requestImages({rom},true);wait([&]{return catalog.idle();});check(catalog.image(rom)&&catalog.image(rom)->pixelColor(0,0)==Qt::red,"pack cover precedence");
     const auto other=dir.filePath("games/Fixture (USA).md");write(other,"other");catalog.requestImages({other},true);wait([&]{return catalog.idle();});check(catalog.image(other)->isNull(),"region incorrectly matched");
@@ -82,6 +86,33 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         QObject::connect(&buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);QObject::connect(&buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
         QTimer::singleShot(0,&menu,[&]{auto* root=menu.activePage();check(root,"form root missing");root->findChild<QAction*>("enabled")->trigger();check(enabled.isChecked(),"backing checkbox not changed");buttons.button(QDialogButtonBox::Ok)->click();});
         check(GamepadForm::exec(menu,dialog)==QDialog::Accepted,"accept result lost on page close");check(!menu.activePage(),"form page retained");
+    }
+    {
+        QDialog dialog;QVBoxLayout layout(&dialog);QTableWidget table(1,3);table.setObjectName("cheatsTable");layout.addWidget(&table);
+        auto* enabled=new QTableWidgetItem;enabled->setFlags(Qt::ItemIsEnabled|Qt::ItemIsUserCheckable);enabled->setCheckState(Qt::Unchecked);table.setItem(0,0,enabled);
+        table.setItem(0,1,new QTableWidgetItem("FF0000:0009"));table.setItem(0,2,new QTableWidgetItem("Nine lives"));
+        QTimer::singleShot(0,&menu,[&]{
+            auto* root=menu.activePage();check(root&&root->property("gamepadRichList").toBool(),"cheats not a direct list");
+            auto* row=root->actions().first();check(row->text()=="Nine lives"&&!row->isChecked(),"cheat name/state missing");
+            menu.navigate(MenuNavigation::Confirm);check(menu.activePage()==root&&enabled->checkState()==Qt::Checked,"confirm did not toggle directly");
+            menu.navigate(MenuNavigation::Right);check(menu.activePage()!=root,"right did not open cheat editing");
+            dialog.reject();
+        });
+        GamepadForm::exec(menu,dialog);
+    }
+    {
+        AchievementsDialog dialog;AchievementsState state;state.gameId=1;
+        AchievementEntry entry;entry.id=7;entry.title="First steps";entry.description="Reach the first checkpoint";entry.points=5;entry.badgeUrl="fixture://badge";entry.softcoreUnlocked=true;state.entries.push_back(entry);dialog.setState(state);
+        int requested=0;QObject::connect(&dialog,&AchievementsDialog::badgeRequested,&menu,[&](const QString& url){++requested;dialog.setBadge(url,snap);});
+        QTimer::singleShot(220,&menu,[&]{
+            auto* root=menu.activePage();auto* row=root->actions().first();
+            check(row->text()==entry.title&&!row->icon().isNull(),"achievement title/badge missing");
+            check(row->property("gamepadSubtitle").toString().contains("5"),"achievement status summary missing");
+            check(requested==1,"badges not requested once for hidden backing table");
+            if(const auto dir=qEnvironmentVariable("KEGA_WORKFLOW_SCREENSHOTS");!dir.isEmpty()){QDir().mkpath(dir);check(menu.grab().save(QDir(dir).filePath("achievements.png")),"achievement screenshot");}
+            dialog.reject();
+        });
+        GamepadForm::exec(menu,dialog);
     }
     menu.hide();wait([&]{return menu.filePicker()->catalog()->idle();});
     std::puts("Gamepad workflow checks passed: media, exact matching, overrides, preview freshness, file/text picker, shared settings, 30 teardown cycles.");return 0;

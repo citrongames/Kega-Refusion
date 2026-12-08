@@ -278,7 +278,13 @@ void AchievementsDialog::requestVisibleBadges() {
     const int first = qMax(0, table_->rowAt(0));
     int last = table_->rowAt(table_->viewport()->height() - 1);
     if (last < 0) last = proxy_->rowCount() - 1;
-    for (int row = first; row <= qMin(last, proxy_->rowCount() - 1); ++row) {
+    requestBadgeRows(first,last-first+1);
+}
+
+void AchievementsDialog::requestBadgeRows(int first,int count) {
+    if(badgeRequestsPaused_)return;
+    const int end=std::min(proxy_->rowCount(),std::max(0,first)+std::clamp(count,0,40));
+    for (int row=std::max(0,first); row<end; ++row) {
         const int sourceRow = proxy_->mapToSource(proxy_->index(row, 0)).row();
         const QString url = model_->badgeUrl(sourceRow);
         if (!url.isEmpty() && !model_->hasBadge(url) &&
