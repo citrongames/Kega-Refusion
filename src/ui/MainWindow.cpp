@@ -3311,6 +3311,7 @@ void MainWindow::editSettings(int initialPage) {
         for (int region = 1; region <= 3; ++region) {
             auto* status = new QLabel(cdGroup);
             status->setObjectName(QStringLiteral("biosCdStatus%1").arg(region - 1));
+            status->setProperty("gamepadHelp",true);
             cdStatusLabels[region - 1] = status;
             auto* choices=cdChoices[region-1]=new QComboBox(cdGroup);
             choices->setObjectName(QStringLiteral("biosCdChoice%1").arg(region-1));
@@ -3370,7 +3371,7 @@ void MainWindow::editSettings(int initialPage) {
         auto* ldLayout = new QVBoxLayout(ldGroup);
         auto* ldHint = new QLabel(Localization::text(QStringLiteral(
             "Для MegaLD нужен BIOS Sega LaserActive PAC-S своего региона: PAC-S1 Japan v1.02 или PAC-S10 USA v1.04. BIOS Sega CD и NEC PAC-N не подходят.")), ldGroup);
-        ldHint->setWordWrap(true); ldLayout->addWidget(ldHint);
+        ldHint->setProperty("gamepadHelp",true);ldHint->setWordWrap(true); ldLayout->addWidget(ldHint);
         auto* ldForm = new QFormLayout;
         std::array<QLabel*,2> ldStatusLabels{};
         const QStringList ldLabels{Localization::text(QStringLiteral("Япония")),Localization::text(QStringLiteral("США"))};
@@ -3406,7 +3407,7 @@ void MainWindow::editSettings(int initialPage) {
         auto* x32Layout = new QVBoxLayout(x32Group);
         auto* x32Hint = new QLabel(Localization::text(QStringLiteral("32X использует оригинальный BIOS для каждой установленной части (68000, Master SH2, Slave SH2), "
             "а для отсутствующих частей — встроенный. Для CD32X также требуется BIOS Sega CD соответствующего региона.")), x32Group);
-        x32Hint->setWordWrap(true);
+        x32Hint->setProperty("gamepadHelp",true);x32Hint->setWordWrap(true);
         x32Layout->addWidget(x32Hint);
         auto* x32Form = new QFormLayout;
         x32Layout->addLayout(x32Form);
@@ -3458,6 +3459,7 @@ void MainWindow::editSettings(int initialPage) {
             "«Отмена» не удалит импортированные файлы. Новые BIOS используются при следующем запуске игры.")),
             &dialog);
         biosHelp->setWordWrap(true);
+        biosHelp->setProperty("gamepadHelp",true);
         bios->addRow(biosHelp);
         auto* biosPage = pages->widget(pages->count() - 1);
         pages->removeWidget(biosPage);

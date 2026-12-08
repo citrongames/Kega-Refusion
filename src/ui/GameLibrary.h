@@ -38,6 +38,7 @@ public:
     const QImage* image(const QString& path) const { return images_.object(path); }
     const QVector<Entry>& entries() const { return entries_; }
     bool busy() const;
+    bool deduplicated() const { return deduplicated_; }
     bool browsing() const;
     bool idle() const { return !poll_.isActive() && workers_.activeThreadCount()==0; }
     void remove(const QString& path);
@@ -59,7 +60,7 @@ private:
     void startPreviewWrites();
     QVector<Entry> entries_, scanned_;
     QSet<QString> known_, missing_;
-    bool loaded_=false;
+    bool loaded_=false, deduplicated_=false;
     std::shared_ptr<Job> scan_, browser_, validation_, pictures_;
     QTimer poll_;
     QThreadPool workers_;

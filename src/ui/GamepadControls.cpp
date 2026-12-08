@@ -24,7 +24,7 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
     captureTimer_.setSingleShot(true);captureTimer_.setInterval(10000);
     connect(&captureTimer_,&QTimer::timeout,this,[this]{stopCapture();waiting_->setText(loc("Назначение отменено или время ожидания истекло."));accept_->setEnabled(false);retry_->setEnabled(true);});
     for(int player=0;player<int(MaxControllerPlayers);++player){
-        auto* a=root_->addAction(QString());players_.push_back(a);
+        auto* a=root_->addAction(QString());players_.push_back(a);a->setProperty("gamepadOpensPage",true);
         connect(a,&QAction::triggered,this,[this,player]{player_=player;menu_.openPage(playerMenu_);});
     }
     adapter_=root_->addMenu(adapters_);
@@ -135,8 +135,8 @@ void GamepadControls::populateDevices(){
 void GamepadControls::populateBindings(QMenu* page,bool commands){
     page->clear();const auto m=input_.mapping(profile_,player_);
     const auto targets=commands?BindingEditor::commands:InputManager::gameTargets(profile_,m.sixButton,input_.controllerType(player_));
-    auto* all=page->addAction(loc("Назначить всё"));all->setVisible(sourceKind_!=Source::Mouse);connect(all,&QAction::triggered,this,[this,targets]{sequence_=targets;if(sequence_.isEmpty())return;target_=sequence_.first();menu_.openPage(capture_);startCapture();});
-    for(int target:targets){auto* a=page->addAction(targetName(target)+QStringLiteral(": ")+bindingName(target));a->setProperty("bindingTarget",target);
+    auto* all=page->addAction(loc("Назначить всё"));all->setProperty("gamepadOpensPage",true);all->setVisible(sourceKind_!=Source::Mouse);connect(all,&QAction::triggered,this,[this,targets]{sequence_=targets;if(sequence_.isEmpty())return;target_=sequence_.first();menu_.openPage(capture_);startCapture();});
+    for(int target:targets){auto* a=page->addAction(targetName(target)+QStringLiteral(": ")+bindingName(target));a->setProperty("bindingTarget",target);a->setProperty("gamepadOpensPage",true);
         connect(a,&QAction::triggered,this,[this,target]{target_=target;menu_.openPage(options_);});}
 }
 void GamepadControls::refreshOptions(){

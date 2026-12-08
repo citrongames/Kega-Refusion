@@ -347,11 +347,26 @@ bool GamepadMenu::actionAvailable(QAction* action) const {
     for(const auto& page:pages_)if(!page.menu || !page.menu->isEnabled())return false;
     return true;
 }
+void GamepadMenu::openActionPage(QAction* action) {
+    if(!action||!action->menu())return;
+    if(action->property("gamepadModelIndex").isValid()){
+        action->menu()->setProperty("gamepadModelIndex",action->property("gamepadModelIndex"));
+        action->menu()->setTitle(action->text());
+    }
+    openPage(action->menu());
+}
+QList<QAction*> GamepadMenu::visiblePageActions(QMenu* menu) const {
+    QList<QAction*> result;
+    if(activePage()!=menu)return result;
+    const auto rows=visibleEntries();const int count=std::max(1,rowsRect().height()/rowHeight());
+    for(int i=first_;i<std::min(int(rows.size()),first_+count);++i)if(rows[i].action)result<<rows[i].action;
+    return result;
+}
 void GamepadMenu::activateAction(QAction* action) {
     if(!actionAvailable(action))return;
     if(action==backAction_){playSound(MenuSound::Back);backPage();return;}
     playSound(MenuSound::Confirm);
-    if(action->menu()&&!action->property("gamepadToggleOnConfirm").toBool())openPage(action->menu());else emit activated(action);
+    if(action->menu()&&!action->property("gamepadToggleOnConfirm").toBool())openActionPage(action);else emit activated(action);
 }
 void GamepadMenu::ensureSelection() {
     for(int depth=0;depth<=pages_.size();++depth){
@@ -408,7 +423,7 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     auto entry = rows[selected_];
     if (navigation == MenuNavigation::Left || navigation == MenuNavigation::Right) {
         if (entry.adjustable && actionAvailable(entry.action)) {playSound(MenuSound::Move);emit adjusted(entry.action, navigation == MenuNavigation::Left ? -1 : 1);}
-        else if(navigation==MenuNavigation::Right && entry.action->menu())openPage(entry.action->menu());
+        else if(navigation==MenuNavigation::Right && entry.action->menu())openActionPage(entry.action);
         else if(pages_.isEmpty())selectSection(1-section_);
         else if(navigation==MenuNavigation::Left){playSound(MenuSound::Back);backPage();}
         else if(entry.action->menu())activateAction(entry.action);
@@ -460,6 +475,11 @@ void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
         const bool valid=pressedRow_==selected_ && action && action==selectedAction();
         clearMousePress();
         if(valid && isVisible() && isEnabled() && action->isEnabled())activateAction(action);
+    }
+    const int count=std::max(1,rowsRect().height()/rowHeight());
+    if(viewportMenu_!=activePage()||viewportFirst_!=first_||viewportCount_!=count){
+        viewportMenu_=activePage();viewportFirst_=first_;viewportCount_=count;
+        if(viewportMenu_)emit pageViewportChanged(viewportMenu_);
     }
 }
 void GamepadMenu::hideEvent(QHideEvent*) { emit pickerCancelled();closeFilePicker();clearPages();clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;unsetCursor();if(library_)library_->hide(); }
@@ -582,6 +602,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             }
             fontSize(21,current && active);
             QString value=action->text().section(QLatin1Char('\t'),0,0); value.remove(QLatin1Char('&'));
+            if((action->menu()||action->property("gamepadOpensPage").toBool())&&!action->property("gamepadModelIndex").isValid()&&!value.endsWith(QChar(0x2026))&&!value.endsWith("..."))value+=QChar(0x2026);
             const bool back=action==backAction_;
             const bool available=active?actionAvailable(action):action->isEnabled();
             const auto subtitle=action->property("gamepadSubtitle").toString();
@@ -619,7 +640,8 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
         p.restore();
     }
     const QRect column=panelRect();
-    QString hint=keyboardHints_?QString():device_;
+    QString hint=activePage()?activePage()->property("gamepadHint").toString():QString();
+    if(hint.isEmpty()&&!keyboardHints_)hint=device_;
     if(auto* action=selectedAction()){
         const auto detail=action->property("gamepadHint").toString();
         if(!detail.isEmpty())hint=detail;

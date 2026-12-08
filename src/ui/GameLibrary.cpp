@@ -133,6 +133,36 @@ void GameLibrary::scan(const QStringList& roots) {
     const auto cache=cachePath_;
     job->work=[job=job.get(),roots,cache]{
         QVector<Entry> all; QSet<QString> seen,visited,tracks;
+        struct Candidate { QString path; QByteArray hash; };
+        QHash<QString,QVector<Candidate>> copies;
+        auto digest=[job](const QString& path){
+            QFile file(path);if(!file.open(QIODevice::ReadOnly))return QByteArray();
+            QCryptographicHash hash(QCryptographicHash::Sha256);
+            while(!file.atEnd()){
+                if(job->cancel)return QByteArray();
+                const auto bytes=file.read(64*1024);
+                if(bytes.isEmpty()&&file.error()!=QFile::NoError)return QByteArray();
+                hash.addData(bytes);
+            }
+            return hash.result();
+        };
+        auto duplicate=[&](const QFileInfo& file,const Entry& entry){
+            // Small edge samples shortlist copies (including renamed files); only
+            // matching candidates are fully hashed, on this worker. Disc manifests
+            // alone cannot establish equal content, and multi-GB images are not read.
+            if(entry.size<=0||entry.size>128*1024*1024||entry.system=="Sega CD"||entry.system=="MegaLD")return false;
+            QFile probe(file.absoluteFilePath());if(!probe.open(QIODevice::ReadOnly))return false;
+            QByteArray sample=probe.read(4096);
+            if(entry.size>4096){if(!probe.seek(std::max<qint64>(4096,entry.size-4096)))return false;sample+=probe.read(4096);}
+            if(probe.error()!=QFile::NoError)return false;
+            const QString key=entry.system+'\n'+QString::number(entry.size)+'\n'+QString::fromLatin1(QCryptographicHash::hash(sample,QCryptographicHash::Sha256).toHex());
+            auto& candidates=copies[key];QByteArray value;
+            if(!candidates.isEmpty()){
+                value=digest(entry.path);if(value.isEmpty())return false;
+                for(auto& candidate:candidates){if(candidate.hash.isEmpty())candidate.hash=digest(candidate.path);if(!candidate.hash.isEmpty()&&candidate.hash==value)return true;}
+            }
+            candidates.push_back({entry.path,value});return false;
+        };
         QStringList directories=roots;
         while(!directories.isEmpty()&&!job->cancel) {
             const QString dir=directories.takeLast();QFileInfo info(dir);
@@ -156,8 +186,11 @@ void GameLibrary::scan(const QStringList& roots) {
             }
             for(const auto& f:files) {
                 if(job->cancel)break;
-                const auto key=identity(f.absoluteFilePath());if(seen.contains(key)||tracks.contains(key))continue;
-                seen.insert(key);auto e=makeEntry(f);all.push_back(e);if(!job->push(e))break;
+                const auto pathKey=identity(f.absoluteFilePath());const auto canonical=f.canonicalFilePath();
+                const auto key=identity(canonical.isEmpty()?f.absoluteFilePath():canonical);
+                if(seen.contains(key)||tracks.contains(pathKey))continue;
+                seen.insert(key);auto e=makeEntry(f);if(duplicate(f,e))continue;
+                all.push_back(e);if(!job->push(e))break;
                 if(all.size()>=MaxEntries){job->error=QStringLiteral("Достигнут предел библиотеки (50000).");job->cancel=true;break;}
             }
         }
@@ -297,7 +330,7 @@ void GameLibrary::drain() {
         if(scan_->done) {
             bool empty;{QMutexLocker lock(&scan_->mutex);empty=scan_->pending.isEmpty();}if(empty){
                 const bool cancelled=scan_->cancel;const QString error=scan_->error;
-                if(scan_->replace&&!cancelled){entries_=std::move(scanned_);known_.clear();for(const auto& e:entries_)known_.insert(identity(e.path));}
+                if(scan_->replace&&!cancelled){deduplicated_=true;entries_=std::move(scanned_);known_.clear();for(const auto& e:entries_)known_.insert(identity(e.path));}
                 scanned_.clear();stop(scan_);emit changed();emit scanFinished(cancelled,error);
             }
         }

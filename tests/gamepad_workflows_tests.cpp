@@ -88,11 +88,16 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         check(GamepadForm::exec(menu,dialog)==QDialog::Accepted,"accept result lost on page close");check(!menu.activePage(),"form page retained");
     }
     {
-        QDialog dialog;QVBoxLayout layout(&dialog);QTableWidget table(1,3);table.setObjectName("cheatsTable");layout.addWidget(&table);
+        QDialog dialog;QVBoxLayout layout(&dialog);QTableWidget table(4096,3);table.setObjectName("cheatsTable");layout.addWidget(&table);
         auto* enabled=new QTableWidgetItem;enabled->setFlags(Qt::ItemIsEnabled|Qt::ItemIsUserCheckable);enabled->setCheckState(Qt::Unchecked);table.setItem(0,0,enabled);
         table.setItem(0,1,new QTableWidgetItem("FF0000:0009"));table.setItem(0,2,new QTableWidgetItem("Nine lives"));
+        for(int i=1;i<4096;++i){auto* on=new QTableWidgetItem;on->setFlags(Qt::ItemIsEnabled|Qt::ItemIsUserCheckable);on->setCheckState(Qt::Unchecked);table.setItem(i,0,on);table.setItem(i,1,new QTableWidgetItem("FF0000:0009"));table.setItem(i,2,new QTableWidgetItem(QString("Cheat %1").arg(i)));}
+        QElapsedTimer opened;opened.start();
         QTimer::singleShot(0,&menu,[&]{
             auto* root=menu.activePage();check(root&&root->property("gamepadRichList").toBool(),"cheats not a direct list");
+            check(root->actions().size()==4096&&root->findChildren<QMenu*>().size()==1,"list allocated per-row editors or lost entries");
+            std::printf("4096 cheat rows ready: %lld ms; shared editor count: %lld\n",opened.elapsed(),root->findChildren<QMenu*>().size());
+            QElapsedTimer paint;paint.start();for(int i=0;i<30;++i){menu.navigate(MenuNavigation::Down);menu.grab();}std::printf("4096-row navigation + paint: %.3f ms/step\n",paint.nsecsElapsed()/30000000.0);for(int i=0;i<30;++i)menu.navigate(MenuNavigation::Up);
             auto* row=root->actions().first();check(row->text()=="Nine lives"&&!row->isChecked(),"cheat name/state missing");
             menu.navigate(MenuNavigation::Confirm);check(menu.activePage()==root&&enabled->checkState()==Qt::Checked,"confirm did not toggle directly");
             menu.navigate(MenuNavigation::Right);check(menu.activePage()!=root,"right did not open cheat editing");
@@ -102,15 +107,18 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
     }
     {
         AchievementsDialog dialog;AchievementsState state;state.gameId=1;
-        AchievementEntry entry;entry.id=7;entry.title="First steps";entry.description="Reach the first checkpoint";entry.points=5;entry.badgeUrl="fixture://badge";entry.softcoreUnlocked=true;state.entries.push_back(entry);dialog.setState(state);
+        AchievementEntry entry;entry.id=7;entry.title="First steps";entry.description="Reach the first checkpoint";entry.points=5;entry.badgeUrl="fixture://badge";entry.softcoreUnlocked=true;for(int i=0;i<120;++i){auto e=entry;e.id+=i;e.title+=QString::number(i);e.points+=i;e.badgeUrl+=QString::number(i);state.entries.push_back(e);}dialog.setState(state);
         int requested=0;QObject::connect(&dialog,&AchievementsDialog::badgeRequested,&menu,[&](const QString& url){++requested;dialog.setBadge(url,snap);});
         QTimer::singleShot(220,&menu,[&]{
-            auto* root=menu.activePage();auto* row=root->actions().first();
-            check(row->text()==entry.title&&!row->icon().isNull(),"achievement title/badge missing");
+            auto* root=menu.activePage();auto* row=root->actions().value(1);
+            check(row->text()==entry.title+"0"&&!row->icon().isNull(),"achievement title/badge missing");
             check(row->property("gamepadSubtitle").toString().contains("5"),"achievement status summary missing");
-            check(requested==1,"badges not requested once for hidden backing table");
+            check(requested>0&&requested<12,"badge loading exceeded visible rows");
+            int count=0;for(auto* a:root->actions()){if(a->property("gamepadModelIndex").isValid())++count;check(a->text()!=QStringLiteral("Следующие")&&a->text()!=QStringLiteral("Предыдущие"),"pagination still present");}check(count==120,"continuous list lost rows");
             if(const auto dir=qEnvironmentVariable("KEGA_WORKFLOW_SCREENSHOTS");!dir.isEmpty()){QDir().mkpath(dir);check(menu.grab().save(QDir(dir).filePath("achievements.png")),"achievement screenshot");}
-            dialog.reject();
+            auto* sorting=root->actions().first()->menu();check(sorting,"achievement sorting unavailable");menu.openPage(sorting);
+            for(auto* a:sorting->actions())if(a->property("gamepadSortColumn").toInt()==2&&a->property("gamepadSortOrder").toInt()==int(Qt::DescendingOrder)){a->trigger();break;}
+            QTimer::singleShot(30,&menu,[&]{check(menu.activePage()->actions().value(1)->text()==entry.title+"119","achievement sort differs from desktop model");dialog.reject();});
         });
         GamepadForm::exec(menu,dialog);
     }

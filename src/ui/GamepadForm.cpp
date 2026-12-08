@@ -10,6 +10,7 @@
 #include <QEventLoop>
 #include <QFormLayout>
 #include <QGroupBox>
+#include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QListWidget>
@@ -45,10 +46,14 @@ public:
         }
         if(auto* table=qobject_cast<QTableView*>(widget)){tablePage(menu,table);return;}
         if(auto* label=qobject_cast<QLabel*>(widget)){
+            if(label->property("gamepadHelp").toBool()){
+                QPointer<QAction> target=menu->actions().value(menu->actions().size()-1);
+                updates.push_back([target,menu,label]{const auto hint=label->toolTip().isEmpty()?label->text():label->toolTip();if(target)target->setProperty("gamepadHint",hint);else menu->setProperty("gamepadHint",hint);});return;
+            }
             // Static explanatory prose belongs to the field hint, not another selectable row.
-            if(((compactSettings&&name.isEmpty())||root.property("gamepadRichList").toBool())&&!label->text().isEmpty()&&!label->isHidden()&&
-               !label->objectName().contains("Status",Qt::CaseInsensitive)){
-                if(!menu->actions().isEmpty())menu->actions().last()->setProperty("gamepadHint",label->text());
+            if((label->property("gamepadHelp").toBool()||(compactSettings&&name.isEmpty())||root.property("gamepadRichList").toBool())&&!label->text().isEmpty()&&!label->isHidden()&&
+               (label->property("gamepadHelp").toBool()||!label->objectName().contains("Status",Qt::CaseInsensitive))){
+                if(!menu->actions().isEmpty())menu->actions().last()->setProperty("gamepadHint",label->text());else menu->setProperty("gamepadHint",label->text());
                 return;
             }
             auto* action=menu->addAction(QString());action->setEnabled(false);action->setProperty("gamepadInformation",true);
@@ -71,7 +76,7 @@ public:
             });return;
         }
         if(auto* line=qobject_cast<QLineEdit*>(widget)) {
-            auto* action=menu->addAction(name);action->setObjectName(widget->objectName());
+            auto* action=menu->addAction(name);action->setObjectName(widget->objectName());action->setProperty("gamepadOpensPage",true);
             updates.push_back([action,line,name]{action->setText(name+" "+(line->echoMode()==QLineEdit::Normal?line->text():QString(line->text().size(),QChar(0x2022))));action->setEnabled(line->isEnabled()&&!line->isReadOnly());});
             connect(action,&QAction::triggered,this,[this,line,name]{auto text=ui.inputDialog(name,line->text(),3,{},line->echoMode()!=QLineEdit::Normal);if(!text.isNull())line->setText(text);refresh();});return;
         }
@@ -109,12 +114,12 @@ public:
         const bool cheats=table->objectName()==QStringLiteral("cheatsTable");
         list->setProperty("gamepadRichList",true);
         struct Row { QPointer<QAction> action; QPersistentModelIndex index; };
-        struct Page { int first=0; bool pending=false; QVector<QPointer<QMenu>> menus; QVector<QPointer<QAction>> actions; QVector<Row> rows; };
+        struct Page { bool pending=false, badgesPending=false; QVector<QPointer<QMenu>> menus; QVector<QPointer<QAction>> actions; QVector<Row> rows; };
         auto state=std::make_shared<Page>();
-        auto update=[this,table,state,achievements,cheats]{
+        auto update=[this,table,state,achievements,cheats](int first=0,int last=2147483647){
             auto* model=table->model();
             for(const auto& row:state->rows){if(!row.action||!row.index.isValid())continue;
-                const int n=row.index.row();auto* a=row.action.data();
+                const int n=row.index.row();if(n<first||n>last)continue;auto* a=row.action.data();
                 auto data=[&](int col,int role=Qt::DisplayRole){return model->index(n,col).data(role);};
                 if(achievements){
                     const QString title=data(1).toString().section('\n',0,0);
@@ -135,28 +140,28 @@ public:
             }
             ui.update();
         };
-        auto populate=std::make_shared<std::function<void()>>();
-        *populate=[this,list,table,state,update,achievements,cheats]{
-            list->setProperty("gamepadRebuilding",true);
-            for(auto& m:state->menus)if(m)delete m.data();
-            for(auto& a:state->actions)if(a)delete a.data();
-            state->menus.clear();state->actions.clear();state->rows.clear();
-            auto* model=table->model();state->first=std::max(0,std::min(state->first,(std::max(1,model->rowCount())-1)/40*40));
-            QAction* before=list->actions().value(0);
-            auto insert=[&](QAction* a){list->insertAction(before,a);state->actions.push_back(a);};
-            auto more=[&](const QString& name,int step){auto* a=new QAction(name,list);insert(a);connect(a,&QAction::triggered,this,[this,list,state,step]{state->first+=step;emit ui.pageOpened(list);});};
-            if(state->first)more(loc("Предыдущие"),-40);
-            for(int row=state->first;row<std::min(state->first+40,model->rowCount());++row){
-                auto* detail=new QMenu(list);state->menus.push_back(detail);
-                auto* a=detail->menuAction();list->insertAction(before,a);
-                QPersistentModelIndex anchor(model->index(row,0));state->rows.push_back({a,anchor});
-                if(cheats){a->setCheckable(true);a->setProperty("gamepadToggleOnConfirm",true);
-                    connect(a,&QAction::triggered,this,[this,table,anchor,update](bool checked){
-                        if(anchor.isValid()){table->selectRow(anchor.row());table->model()->setData(anchor,checked?Qt::Checked:Qt::Unchecked,Qt::CheckStateRole);}
-                        update();refresh();
-                    });
+        if(achievements){
+            auto* sorting=list->addMenu(loc("Сортировка"));sorting->menuAction()->setProperty("gamepadListHeader",true);
+            list->insertAction(list->actions().first(),sorting->menuAction());
+            connect(&ui,&GamepadMenu::pageOpened,sorting,[this,table,sorting](QMenu* page){
+                if(page!=sorting)return;
+                sorting->clear();
+                auto* original=sorting->addAction(loc("Исходный порядок"));
+                connect(original,&QAction::triggered,this,[this,table,sorting]{table->sortByColumn(-1,Qt::AscendingOrder);ui.dismissPage(sorting);});
+                for(int col=1;col<table->model()->columnCount();++col){
+                    const auto label=table->model()->headerData(col,Qt::Horizontal).toString();
+                    for(auto order:{Qt::AscendingOrder,Qt::DescendingOrder}){
+                        auto* a=sorting->addAction(label+" · "+(order==Qt::AscendingOrder?loc("По возрастанию"):loc("По убыванию")));
+                        a->setProperty("gamepadSortColumn",col);a->setProperty("gamepadSortOrder",int(order));
+                        a->setCheckable(true);a->setChecked(table->horizontalHeader()->sortIndicatorSection()==col&&table->horizontalHeader()->sortIndicatorOrder()==order);
+                        connect(a,&QAction::triggered,this,[this,table,sorting,col,order]{table->sortByColumn(col,order);ui.dismissPage(sorting);});
+                    }
                 }
-                connect(&ui,&GamepadMenu::pageOpened,detail,[this,detail,table,anchor](QMenu* page){
+            });
+        }
+        auto* detail=new QMenu(list);
+                connect(&ui,&GamepadMenu::pageOpened,detail,[this,detail,table](QMenu* page){
+                    const auto anchor=detail->property("gamepadModelIndex").value<QPersistentModelIndex>();
                     if(page!=detail||!anchor.isValid())return;
                     qDeleteAll(detail->findChildren<QMenu*>(QString(),Qt::FindDirectChildrenOnly));detail->clear();
                     auto* model=table->model();table->selectRow(anchor.row());
@@ -175,11 +180,29 @@ public:
                         }
                     }
                 });
+        auto populate=std::make_shared<std::function<void()>>();
+        *populate=[this,list,table,state,update,achievements,cheats,detail]{
+            list->setProperty("gamepadRebuilding",true);
+            for(auto& m:state->menus)if(m)delete m.data();
+            for(auto& a:state->actions)if(a)delete a.data();
+            state->menus.clear();state->actions.clear();state->rows.clear();
+            auto* model=table->model();
+            QAction* before=nullptr;for(auto* a:list->actions())if(!a->property("gamepadListHeader").toBool()){before=a;break;}
+            auto insert=[&](QAction* a){list->insertAction(before,a);state->actions.push_back(a);};
+            for(int row=0;row<model->rowCount();++row){
+                auto* a=new QAction(list);a->setMenu(detail);insert(a);
+                QPersistentModelIndex anchor(model->index(row,0));a->setProperty("gamepadModelIndex",QVariant::fromValue(anchor));state->rows.push_back({a,anchor});
+                if(cheats){a->setCheckable(true);a->setProperty("gamepadToggleOnConfirm",true);
+                    connect(a,&QAction::triggered,this,[this,table,anchor,update](bool checked){
+                        if(anchor.isValid()){table->selectRow(anchor.row());table->model()->setData(anchor,checked?Qt::Checked:Qt::Unchecked,Qt::CheckStateRole);}
+                        update();refresh();
+                    });
+                }
+
             }
-            if(state->first+40<model->rowCount())more(loc("Следующие"),40);
             if(!model->rowCount()){auto* a=new QAction(loc("Список пуст"),list);a->setEnabled(false);insert(a);}
-            list->setProperty("gamepadRebuilding",false);ui.refreshPage();update();
-            if(achievements)QMetaObject::invokeMethod(&dialog,"requestBadgeRows",Qt::DirectConnection,Q_ARG(int,state->first),Q_ARG(int,40));
+            update();list->setProperty("gamepadRebuilding",false);ui.refreshPage();
+            emit ui.pageViewportChanged(list);
         };
         connect(&ui,&GamepadMenu::pageOpened,list,[list,populate](QMenu* page){if(page==list)(*populate)();});
         auto* model=table->model();
@@ -187,11 +210,21 @@ public:
             if(ui.activePage()==list&&!state->pending){state->pending=true;QTimer::singleShot(0,list,[this,list,state,populate]{state->pending=false;if(ui.activePage()==list)(*populate)();});}
             refresh();
         };
-        connect(model,&QAbstractItemModel::dataChanged,list,update);
+        connect(model,&QAbstractItemModel::dataChanged,list,[update](const QModelIndex& first,const QModelIndex& last){update(first.row(),last.row());});
         connect(model,&QAbstractItemModel::modelReset,list,refreshList);
         connect(model,&QAbstractItemModel::rowsInserted,list,refreshList);
         connect(model,&QAbstractItemModel::rowsRemoved,list,refreshList);
         connect(model,&QAbstractItemModel::layoutChanged,list,refreshList);
+        connect(&ui,&GamepadMenu::pageClosed,list,[list,populate](QMenu* page){if(page&&page->parent()==list)(*populate)();});
+        if(achievements)connect(&ui,&GamepadMenu::pageViewportChanged,list,[this,list,table,state](QMenu* page){
+            if(page!=list||state->badgesPending)return;
+            state->badgesPending=true;
+            QTimer::singleShot(0,list,[this,list,table,state]{
+                state->badgesPending=false;int first=table->model()->rowCount(),last=-1;
+                for(auto* a:ui.visiblePageActions(list)){const auto index=a->property("gamepadModelIndex").value<QPersistentModelIndex>();if(index.isValid()){first=std::min(first,index.row());last=std::max(last,index.row());}}
+                if(last>=first)QMetaObject::invokeMethod(&dialog,"requestBadgeRows",Qt::DirectConnection,Q_ARG(int,first),Q_ARG(int,last-first+1));
+            });
+        });
     }
 };
 }

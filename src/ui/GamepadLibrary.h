@@ -109,9 +109,12 @@ private:
     QStringList toolbarLabels() const;
     QVector<int> toolbarActions() const;
     QVector<int> extraActions() const;
+    int popupCount() const { return systemsOpen_?systemChoices_.size():extraActions().size(); }
+    int popupRows() const;
     QVector<QRect> toolbarRects() const;
     QRect actionsRect() const;
-    bool actionsOpen_=false,details_=false;
+    bool actionsOpen_=false,details_=false,systemsOpen_=false;
+    QStringList systemChoices_;
     int detailScroll_=0,detailMaxScroll_=0;
     int actionSelection_=0;
     QString entryName(const GameLibrary::Entry& entry) const;

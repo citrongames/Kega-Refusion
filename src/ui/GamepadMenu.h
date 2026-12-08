@@ -52,6 +52,7 @@ public:
                         const QStringList& suffixes = {}, bool secret = false);
     void dismissPage(QMenu* menu);
     void refreshPage();
+    QList<QAction*> visiblePageActions(QMenu* menu) const;
     GamepadLibrary* filePicker() const { return filePicker_; }
     GamepadLibrary* library() const { return library_; }
     QAction* selectedAction() const;
@@ -66,6 +67,7 @@ signals:
     void backRequested();
     void pageOpened(QMenu* menu);
     void pageClosed(QMenu* menu);
+    void pageViewportChanged(QMenu* menu);
 protected:
     bool eventFilter(QObject*, QEvent*) override;
     void paintEvent(QPaintEvent*) override;
@@ -140,6 +142,9 @@ private:
     int bottomEntry(int depth) const;
     QRect entryRect(int depth, int row) const;
     int rowHeight(int depth=-1) const;
+    void openActionPage(QAction* action);
+    QPointer<QMenu> viewportMenu_;
+    int viewportFirst_=-1, viewportCount_=-1;
     QVector<Entry> visibleEntries(int depth = -1) const;
     void ensureSelection();
     void selectSection(int section);

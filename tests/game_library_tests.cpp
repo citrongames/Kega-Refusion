@@ -69,6 +69,14 @@ int main(int argc,char** argv){
     QElapsedTimer clock;clock.start();catalog.scan({games,games+"/日本"});waitUntil([&]{return finished;});
     require(error.isEmpty()&&catalog.entries().size()==3,"catalog duplicate/CUE-track/extension/symlink filtering failed");
     std::printf("Scan 3 entries: %lld ms; index bytes: %lld\n",clock.elapsed(),QFileInfo(root.filePath("data/library.json")).size());
+    {
+        root.mkpath("copies/a");root.mkpath("copies/b");root.mkpath("copies/c");
+        write(root.filePath("copies/a/Same.md"),"same ROM bytes");
+        write(root.filePath("copies/b/Renamed.md"),"same ROM bytes");
+        write(root.filePath("copies/c/Same.md"),"diff ROM bytes");
+        GameLibrary copies(root.filePath("copies.json"));copies.scan({root.filePath("copies"),root.filePath("copies/a")});
+        waitUntil([&]{return copies.idle();});require(copies.entries().size()==2,"copies not hidden or different content wrongly merged");
+    }
     GameLibrary restored(root.filePath("data/library.json"));restored.load();waitUntil([&]{return !restored.busy();});require(restored.entries().size()==3,"catalog cache restore failed");
     QStringList missing;bool validated=false;QObject::connect(&catalog,&GameLibrary::validated,[&](const QStringList& paths){missing=paths;validated=true;});
     catalog.validate({a,root.filePath("gone.md")});waitUntil([&]{return validated;});require(missing==QStringList{root.filePath("gone.md")},"missing-path validation wrong");
@@ -160,13 +168,23 @@ int main(int argc,char** argv){
         if(index==count-1){click(browser,QPoint(50,80));return;}
         focusToolbar(browser);
         if(index==0){browser->navigate(MenuNavigation::Confirm);return;}
-        browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Confirm);
-        if(count==6||count==4){for(int i=1;i<index;++i)browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);}
+        browser->navigate(MenuNavigation::Right);
+        if(count==6&&index>1)browser->navigate(MenuNavigation::Right);
+        browser->navigate(MenuNavigation::Confirm);
+        if(count==6&&index>1){for(int i=2;i<index;++i)browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);}
+        else if(count==4){for(int i=1;i<index;++i)browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);}
     };
+    library->selectPage(GamepadLibrary::Page::All);focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
+    library->navigate(MenuNavigation::Down);library->navigate(MenuNavigation::Confirm);
+    require(!library->rows().isEmpty(),"system chooser produced empty known system");
+    const auto selectedSystem=library->rows().first().system;for(const auto& row:library->rows())require(row.system==selectedSystem,"system chooser did not filter");
+    focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
+    library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Confirm);
+    require(library->rows().size()>1,"All systems did not reset filter");library->selectPage(GamepadLibrary::Page::Recent);
     // Actions is a transient popup: Back closes it without leaving the library,
     // and dismissing it over a game must not activate that underlying game.
     int backRequests=0;QObject::connect(library,&GamepadLibrary::backRequested,[&]{++backRequests;});
-    focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
+    focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
     if(const auto out=qEnvironmentVariable("KEGA_ACTIONS_SCREENSHOT");!out.isEmpty())require(menu.grab().save(out),"actions screenshot failed");
     library->navigate(MenuNavigation::Back);require(backRequests==0&&library->page()==GamepadLibrary::Page::Recent,"popup Back escaped library");
     library->navigate(MenuNavigation::Confirm);const int beforeDismiss=opened;click(library,QPoint(80,260));
@@ -292,7 +310,7 @@ int main(int argc,char** argv){
     require(picker->rows().isEmpty()&&menu.findChildren<GamepadLibrary*>().size()==2,"picker retained rows or accumulated widgets");
     require(!picker->catalog()->image(source),"file picker requested game pictures");
     // Larger inventory: event-loop heartbeats continue and rows are bounded.
-    root.mkpath("many");for(int i=0;i<1200;++i)write(root.filePath(QString("many/Game %1.sms").arg(i)));
+    root.mkpath("many");for(int i=0;i<1200;++i)write(root.filePath(QString("many/Game %1.sms").arg(i)),QByteArray("original fixture ")+QByteArray::number(i));
     int heartbeats=0;QTimer pulse;QObject::connect(&pulse,&QTimer::timeout,[&]{++heartbeats;});pulse.start(1);finished=false;clock.restart();catalog.scan({root.filePath("many")});waitUntil([&]{return finished;});
     require(catalog.entries().size()==1200&&heartbeats>10,"scanner starved GUI event loop");std::printf("Scan 1200 entries: %lld ms, GUI heartbeats: %d\n",clock.elapsed(),heartbeats);pulse.stop();
     finished=false;catalog.scan({root.filePath("many")});catalog.cancelScan();waitUntil([&]{return finished;});require(catalog.entries().size()==1200,"cancel erased prior catalog");
