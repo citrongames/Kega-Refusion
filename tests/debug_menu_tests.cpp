@@ -1191,7 +1191,7 @@ void testMenuAppearance() {
     menu.setConfirmPressed(false);require(activations==beforePad+1&&activated==&third,"gamepad release did not activate selected row");
     menu.setConfirmPressed(true);menu.cancelPress();menu.setConfirmPressed(false);require(activations==beforePad+1,"cancelled confirmation still executed");
     menu.setTheme(GamepadMenu::Theme::Light);require(!menu.darkTheme(),"forced light theme ignored");
-    auto light=menu.grab().toImage();require(light.pixelColor(26,157)==OsdPalette::accent(),"light theme changed border hue");
+    auto light=menu.grab().toImage();require(light.pixelColor(26,157)==OsdPalette::lightAccent(),"light theme lost its contrasting accent");
     require(light.pixelColor(10,300).lightness()>dark.pixelColor(10,300).lightness()+100,"light/dark panel did not change");
     menu.setTheme(GamepadMenu::Theme::Automatic);
     bool expected=menu.palette().color(QPalette::Window).lightness()<128;

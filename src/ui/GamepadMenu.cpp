@@ -286,13 +286,15 @@ QRect GamepadMenu::entryRect(int depth,int row) const {
 QVector<GamepadMenu::Entry> GamepadMenu::visibleEntries(int depth) const {
     if(depth<0)depth=pages_.size();
     QVector<Entry> rows;
+    auto visible=[](QAction* action){return action && action->isVisible() &&
+        (!action->property("gamepadHideWhenDisabled").toBool() || action->isEnabled());};
     if(depth>0) {
         rows.push_back({backAction_,0,false});
         if(auto* menu=depth>pages_.size()?departingMenu_.data():pages_[depth-1].menu.data())for(auto* action:menu->actions())
-            if(action->isVisible() && !action->isSeparator() && !qobject_cast<QWidgetAction*>(action))
+            if(visible(action) && !action->isSeparator() && !qobject_cast<QWidgetAction*>(action))
                 rows.push_back({action,0,action->property("gamepadAdjustable").toBool()});
     }else for(const auto& entry:entries_)
-        if(entry.section==section_ && entry.action && entry.action->isVisible())rows.push_back(entry);
+        if(entry.section==section_ && visible(entry.action))rows.push_back(entry);
     return rows;
 }
 QMenu* GamepadMenu::activePage() const { return pages_.isEmpty()?nullptr:pages_.last().menu.data(); }

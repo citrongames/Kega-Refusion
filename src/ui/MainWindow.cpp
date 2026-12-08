@@ -1003,10 +1003,11 @@ void MainWindow::createGamepadMenu() {
     console->addMenu(regionMenu_);console->addMenu(gameSpeedMenu_);
     console->addAction(fastForwardAction_);console->addAction(rewindAction_);
     console->addAction(frameAdvanceAction_);console->addAction(frameBackAction_);
+    discDriveMenu_->menuAction()->setProperty("gamepadHideWhenDisabled",true);
+    console->addMenu(discDriveMenu_);
     gamepadMenu_->addEntry(console->menuAction());
     auto* actions=new QMenu(Localization::text(QStringLiteral("Действия")),this);
     actions->addAction(screenshotAction_);
-    actions->addMenu(discDriveMenu_);
     auto* inputMovies=actions->addMenu(Localization::text(QStringLiteral("Ввод")));
     inputMovies->setObjectName(QStringLiteral("gamepadMoviesMenu"));
     for(auto* action:{movieRecordAction_,moviePlayAction_,movieResumeAction_,movieTakeoverAction_,movieRerecordAction_,movieStopAction_})inputMovies->addAction(action);
