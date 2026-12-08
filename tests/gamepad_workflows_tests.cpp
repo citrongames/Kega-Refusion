@@ -23,6 +23,7 @@
 #include <QEventLoop>
 #include <QThread>
 #include <QKeyEvent>
+#include <QWheelEvent>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
@@ -106,9 +107,18 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         GamepadForm::exec(menu,dialog);
     }
     {
+        QMenu parent;auto* child=parent.addMenu("Nested...");
+        check(GamepadMenu::hasSubmenu(child->menuAction())&&GamepadMenu::actionCaption(child->menuAction())=="Nested","submenu retained ellipsis");
+        QAction callback("Player");callback.setProperty("gamepadOpensPage",true);
+        check(GamepadMenu::hasSubmenu(&callback)&&GamepadMenu::actionCaption(&callback)=="Player","callback submenu lacks arrow or adds ellipsis");
+        QAction dialogAction("Open");dialogAction.setProperty("gamepadOpensDialog",true);
+        check(!GamepadMenu::hasSubmenu(&dialogAction)&&GamepadMenu::actionCaption(&dialogAction)==QStringLiteral("Open…"),"dialog marker missing");
+        QAction ordinary("Resume");check(GamepadMenu::actionCaption(&ordinary)=="Resume"&&!GamepadMenu::hasSubmenu(&ordinary),"ordinary action marked as navigation");
+    }
+    {
         AchievementsDialog dialog;AchievementsState state;state.gameId=1;
         AchievementEntry entry;entry.id=7;entry.title="First steps";entry.description="Reach the first checkpoint";entry.points=5;entry.badgeUrl="fixture://badge";entry.softcoreUnlocked=true;for(int i=0;i<120;++i){auto e=entry;e.id+=i;e.title+=QString::number(i);e.points+=i;e.badgeUrl+=QString::number(i);state.entries.push_back(e);}dialog.setState(state);
-        int requested=0;QObject::connect(&dialog,&AchievementsDialog::badgeRequested,&menu,[&](const QString& url){++requested;dialog.setBadge(url,snap);});
+        int requested=0;QObject::connect(&dialog,&AchievementsDialog::badgeRequested,&menu,[&](const QString& url){++requested;QTimer::singleShot(15,&dialog,[&,url]{dialog.setBadge(url,snap);});});
         QTimer::singleShot(220,&menu,[&]{
             auto* root=menu.activePage();auto* row=root->actions().value(1);
             check(row->text()==entry.title+"0"&&!row->icon().isNull(),"achievement title/badge missing");
@@ -116,9 +126,19 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
             check(requested>0&&requested<12,"badge loading exceeded visible rows");
             int count=0;for(auto* a:root->actions()){if(a->property("gamepadModelIndex").isValid())++count;check(a->text()!=QStringLiteral("Следующие")&&a->text()!=QStringLiteral("Предыдущие"),"pagination still present");}check(count==120,"continuous list lost rows");
             if(const auto dir=qEnvironmentVariable("KEGA_WORKFLOW_SCREENSHOTS");!dir.isEmpty()){QDir().mkpath(dir);check(menu.grab().save(QDir(dir).filePath("achievements.png")),"achievement screenshot");}
+            for(int i=0;i<24;++i)menu.navigate(MenuNavigation::Down);
+            auto visibleBadgesReady=[&]{int rows=0;for(auto* a:menu.visiblePageActions(root))if(a->property("gamepadModelIndex").isValid()){++rows;if(a->icon().isNull())return false;}return rows>0;};
+            wait(visibleBadgesReady);
+            check(requested<24,"scrolling requested offscreen achievement badges");
+            for(int i=0;i<12;++i){QWheelEvent wheel(QPointF(menu.width()/2,menu.height()/2),QPointF(),QPoint(),QPoint(0,-120),Qt::NoButton,Qt::NoModifier,Qt::NoScrollPhase,false);QApplication::sendEvent(&menu,&wheel);}
+            wait(visibleBadgesReady);
+            menu.resize(1280,1080);QApplication::processEvents();wait(visibleBadgesReady);menu.resize(1280,800);
+
             auto* sorting=root->actions().first()->menu();check(sorting,"achievement sorting unavailable");menu.openPage(sorting);
             for(auto* a:sorting->actions())if(a->property("gamepadSortColumn").toInt()==2&&a->property("gamepadSortOrder").toInt()==int(Qt::DescendingOrder)){a->trigger();break;}
-            QTimer::singleShot(30,&menu,[&]{check(menu.activePage()->actions().value(1)->text()==entry.title+"119","achievement sort differs from desktop model");dialog.reject();});
+            QTimer::singleShot(40,&menu,[&]{check(menu.activePage()->actions().value(1)->text()==entry.title+"119","achievement sort differs from desktop model");
+                wait([&]{for(auto* a:menu.visiblePageActions(menu.activePage()))if(a->property("gamepadModelIndex").isValid()&&a->icon().isNull())return false;return true;});
+                const int settled=requested;QEventLoop idle;QTimer::singleShot(80,&idle,&QEventLoop::quit);idle.exec();check(requested==settled,"idle list repeatedly requested badges");dialog.reject();});
         });
         GamepadForm::exec(menu,dialog);
     }

@@ -1011,6 +1011,8 @@ void MainWindow::createGamepadMenu() {
     inputMovies->setObjectName(QStringLiteral("gamepadMoviesMenu"));
     for(auto* action:{movieRecordAction_,moviePlayAction_,movieResumeAction_,movieTakeoverAction_,movieRerecordAction_,movieStopAction_})inputMovies->addAction(action);
     actions->addMenu(videoMenu_);actions->addAction(findChild<QAction*>(QStringLiteral("achievementsAction")));actions->addAction(cheatsAction_);
+    cheatsAction_->setProperty("gamepadOpensPage",true);
+    findChild<QAction*>(QStringLiteral("achievementsAction"))->setProperty("gamepadOpensPage",true);
     gamepadMenu_->addEntry(actions->menuAction());
     add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();})->setProperty("gamepadEmptyDefault",true);
     auto* gamepadExitAction = add(QStringLiteral("Выход"), 0, [] {});
@@ -1065,7 +1067,8 @@ void MainWindow::createGamepadMenu() {
     connect(gamepadLowPassAction_,&QAction::triggered,this,&MainWindow::setAudioLowPass);
     gamepadMenu_->addEntry(image->menuAction(),1);gamepadMenu_->addEntry(sound->menuAction(),1);
     new GamepadControls(*input_,*gamepadMenu_,[this]{return movieMode_ != 0 || moviePending_ || session_.networkClient() || session_.networkLinkCable();});
-    add(QStringLiteral("Настройки…"), 1, [this] { editSettings(); })->setObjectName(QStringLiteral("gamepadSettings"));
+    auto* settings=add(QStringLiteral("Настройки…"), 1, [this] { editSettings(); });
+    settings->setObjectName(QStringLiteral("gamepadSettings"));settings->setProperty("gamepadOpensPage",true);
     connect(gamepadMenu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
         refreshGamepadMenu();
         if(page==gamepadShaderParameters_)populateGamepadShaderParameters();

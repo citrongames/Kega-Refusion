@@ -158,7 +158,8 @@ QVector<QRect> GamepadLibrary::toolbarRects()const {
     QFont f=font();f.setPixelSize(int(17*s));f.setBold(true);QFontMetrics fm(f);
     QVector<int> widths;int total=0;
     for(int id:actions){const auto name=id==7?loc("Действия"):labels.value(id);
-        int w=std::clamp(fm.horizontalAdvance(name)+int(32*s),int(140*s),int(320*s));
+        const bool dropdown=id==7||(id==1&&int(page_)<=int(Page::Favorites));
+        int w=std::clamp(fm.horizontalAdvance(name)+int((dropdown?56:32)*s),int(140*s),int(320*s));
         if(id==0&&int(page_)<=int(Page::Favorites))w=int(320*s);
         widths.push_back(w);total+=w;
     }
@@ -504,7 +505,9 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     p.fillRect(rect(),bg);const qreal s=scale();const int margin=int(28*s);
     auto font=[&](int size,bool bold=false){QFont f=this->font();f.setPixelSize(int(size*s));f.setBold(bold);p.setFont(f);};
     auto label=[&](QRect r,const QString& t,QColor c,bool wrap=false){p.setPen(c);p.drawText(r,Qt::AlignVCenter|Qt::AlignLeft|(wrap?Qt::TextWordWrap:0),wrap?t:p.fontMetrics().elidedText(t,Qt::ElideRight,r.width()));};
-    auto box=[&](QRect r,int id,const QString& t,bool selected=false){hits_.push_back({r,id});const bool down=pressed_==id&&pointerInside_;p.setBrush(down?pressed:selected?highlight:bg);p.setPen(QPen(selected||down?accent:OsdPalette::border(),selected?2:1));p.drawRoundedRect(r.adjusted(1,1,-1,-1),6*s,6*s);label(r.adjusted(int(12*s),0,-int(9*s),0),t,text);};
+    auto box=[&](QRect r,int id,const QString& t,bool selected=false,bool dropdown=false){hits_.push_back({r,id});const bool down=pressed_==id&&pointerInside_;p.setBrush(down?pressed:selected?highlight:bg);p.setPen(QPen(selected||down?accent:OsdPalette::border(),selected?2:1));p.drawRoundedRect(r.adjusted(1,1,-1,-1),6*s,6*s);label(r.adjusted(int(12*s),0,-int((dropdown?34:9)*s),0),t,text);
+        if(dropdown){p.setPen(QPen(text,2*s));const QPointF c(r.right()-19*s,r.center().y());p.drawLine(c+QPointF(-5*s,-3*s),c+QPointF(0,3*s));p.drawLine(c+QPointF(0,3*s),c+QPointF(5*s,-3*s));}
+    };
     if(details_&&selection()<rows_.size()){
         const auto& entry=rows_[selection()];const auto metadata=catalog_.media(entry.path);
         font(20,true);box(QRect(margin,int(24*s),int(150*s),int(48*s)),300003,loc("Назад"),true);
@@ -546,7 +549,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     if(keyboard_){
         font(21);box(QRect(margin,int(124*s),width()-2*margin,int(44*s)),-1,
             (pickerMode_==3?pickerTitle_:pathKeyboard_?loc("Путь к папке"):pickerMode_==1?loc("Имя файла"):filePicker_?loc("Поиск файлов"):loc("Поиск игр"))+QStringLiteral(": ")+(secret_?QString(edit_.size(),QChar(0x2022)):edit_)+QStringLiteral(" |"),true);
-    }else for(int i=0;i<actions.size();++i){const int id=actions[i];box(rects[i],100000+id,id==7?loc("Действия"):labels[id],toolbar_==id);}
+    }else for(int i=0;i<actions.size();++i){const int id=actions[i];box(rects[i],100000+id,id==7?loc("Действия"):labels[id],toolbar_==id,id==7||(id==1&&int(page_)<=int(Page::Favorites)));}
     font(16);QString info;
     if(page_==Page::Files||page_==Page::Archive)info=directory_.isEmpty()?loc("Места"):QDir::toNativeSeparators(directory_);
     else if(page_==Page::Folders)info=loc("Сканируются только выбранные папки");

@@ -1425,6 +1425,7 @@ void testCouchHardwareAndKeyboard(){
     GamepadControls controls(input,menu,[&]{return locked;});
     QObject::connect(&menu,&GamepadMenu::activated,[](QAction* a){a->trigger();});
     auto* root=child<QMenu>(menu,"gamepadControls");auto* player=child<QMenu>(menu,"gamepadControlPlayer");
+    require(GamepadMenu::hasSubmenu(root->actions().first()),"player callback lacks submenu arrow");
     auto* adapters=child<QMenu>(menu,"gamepadControlAdapters");auto* types=child<QMenu>(menu,"gamepadControlTypes");
     auto* sources=child<QMenu>(menu,"gamepadControlSources");auto* buttons=child<QMenu>(menu,"gamepadControlButtons");
     auto* commands=child<QMenu>(menu,"gamepadControlCommands");auto* options=child<QMenu>(menu,"gamepadControlBinding");

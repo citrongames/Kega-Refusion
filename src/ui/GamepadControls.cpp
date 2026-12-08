@@ -51,7 +51,7 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
     connect(sensitivity_,&QAction::triggered,this,[this]{adjust(sensitivity_,1);});
     source_=playerMenu_->addMenu(sources_);
     playerMenu_->addMenu(buttons_);playerMenu_->addMenu(commands_);
-    auto* assign=options_->addAction(loc("Назначить"));connect(assign,&QAction::triggered,this,[this]{sequence_.clear();if(sourceKind_==Source::Mouse){menu_.openPage(mouseButtons_);return;}menu_.openPage(capture_);startCapture();});
+    auto* assign=options_->addAction(loc("Назначить"));assign->setProperty("gamepadOpensPage",true);connect(assign,&QAction::triggered,this,[this]{sequence_.clear();if(sourceKind_==Source::Mouse){menu_.openPage(mouseButtons_);return;}menu_.openPage(capture_);startCapture();});
     auto* clear=options_->addAction(loc("Очистить"));connect(clear,&QAction::triggered,this,&GamepadControls::clearBinding);
     waiting_=capture_->addAction(QString());waiting_->setEnabled(false);
     menu_.setActionHint(waiting_,QStringLiteral("Esc — ")+loc("Отмена"));

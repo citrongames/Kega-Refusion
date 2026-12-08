@@ -347,6 +347,18 @@ bool GamepadMenu::actionAvailable(QAction* action) const {
     for(const auto& page:pages_)if(!page.menu || !page.menu->isEnabled())return false;
     return true;
 }
+bool GamepadMenu::hasSubmenu(const QAction* action) {
+    return action && (action->menu() || action->property("gamepadOpensPage").toBool());
+}
+QString GamepadMenu::actionCaption(const QAction* action) {
+    QString text=action->text().section(QLatin1Char('\t'),0,0);text.remove(QLatin1Char('&'));
+    if(hasSubmenu(action) && !action->property("gamepadModelIndex").isValid()) {
+        if(text.endsWith(QChar(0x2026)))text.chop(1);
+        else if(text.endsWith("..."))text.chop(3);
+    } else if(!hasSubmenu(action) && action->property("gamepadOpensDialog").toBool() &&
+              !text.endsWith(QChar(0x2026)) && !text.endsWith("..."))text+=QChar(0x2026);
+    return text;
+}
 void GamepadMenu::openActionPage(QAction* action) {
     if(!action||!action->menu())return;
     if(action->property("gamepadModelIndex").isValid()){
@@ -381,6 +393,11 @@ void GamepadMenu::ensureSelection() {
             if(selected<first)first=selected;
             if(selected>=first+count)first=selected-count+1;
         }
+    }
+    const int count=std::max(1,rowsRect().height()/rowHeight());
+    if(viewportMenu_!=activePage()||viewportFirst_!=first_||viewportCount_!=count){
+        viewportMenu_=activePage();viewportFirst_=first_;viewportCount_=count;
+        if(viewportMenu_)emit pageViewportChanged(viewportMenu_);
     }
 }
 QAction* GamepadMenu::selectedAction() const {
@@ -423,7 +440,9 @@ void GamepadMenu::navigate(MenuNavigation navigation, bool pointer) {
     auto entry = rows[selected_];
     if (navigation == MenuNavigation::Left || navigation == MenuNavigation::Right) {
         if (entry.adjustable && actionAvailable(entry.action)) {playSound(MenuSound::Move);emit adjusted(entry.action, navigation == MenuNavigation::Left ? -1 : 1);}
-        else if(navigation==MenuNavigation::Right && entry.action->menu())openActionPage(entry.action);
+        else if(navigation==MenuNavigation::Right && hasSubmenu(entry.action)) {
+            if(entry.action->menu())openActionPage(entry.action);else activateAction(entry.action);
+        }
         else if(pages_.isEmpty())selectSection(1-section_);
         else if(navigation==MenuNavigation::Left){playSound(MenuSound::Back);backPage();}
         else if(entry.action->menu())activateAction(entry.action);
@@ -475,11 +494,6 @@ void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
         const bool valid=pressedRow_==selected_ && action && action==selectedAction();
         clearMousePress();
         if(valid && isVisible() && isEnabled() && action->isEnabled())activateAction(action);
-    }
-    const int count=std::max(1,rowsRect().height()/rowHeight());
-    if(viewportMenu_!=activePage()||viewportFirst_!=first_||viewportCount_!=count){
-        viewportMenu_=activePage();viewportFirst_=first_;viewportCount_=count;
-        if(viewportMenu_)emit pageViewportChanged(viewportMenu_);
     }
 }
 void GamepadMenu::hideEvent(QHideEvent*) { emit pickerCancelled();closeFilePicker();clearPages();clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;unsetCursor();if(library_)library_->hide(); }
@@ -601,8 +615,8 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
                 p.drawRoundedRect(row.adjusted(1,1,-1,-1),7*s,7*s);
             }
             fontSize(21,current && active);
-            QString value=action->text().section(QLatin1Char('\t'),0,0); value.remove(QLatin1Char('&'));
-            if((action->menu()||action->property("gamepadOpensPage").toBool())&&!action->property("gamepadModelIndex").isValid()&&!value.endsWith(QChar(0x2026))&&!value.endsWith("..."))value+=QChar(0x2026);
+            const QString value=actionCaption(action);
+            const bool submenu=hasSubmenu(action);
             const bool back=action==backAction_;
             const bool available=active?actionAvailable(action):action->isEnabled();
             const auto subtitle=action->property("gamepadSubtitle").toString();
@@ -610,10 +624,11 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             if(!action->icon().isNull()){
                 const int size=int(52*s);action->icon().paint(&p,QRect(row.x()+inset,row.center().y()-size/2,size,size));inset+=size+int(14*s);
             }
-            QRect caption=row.adjusted(inset,0,-int(48*s),0);
+            const int trailing=int((submenu && action->isCheckable()?78:48)*s);
+            QRect caption=row.adjusted(inset,0,-trailing,0);
             if(!subtitle.isEmpty()){
                 caption.setHeight(int(35*s));label(caption,value,available?text:muted);
-                fontSize(16);label(row.adjusted(inset,int(35*s),-int(48*s),0),subtitle,muted);
+                fontSize(16);label(row.adjusted(inset,int(35*s),-trailing,0),subtitle,muted);
             }else label(caption,value,available?text:muted);
             if(back){
                 p.setPen(QPen(text,2*s));const QPointF c(row.left()+24*s,row.center().y());
@@ -624,12 +639,14 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             p.setPen(QPen(available?accent:muted,2*s)); p.setBrush(Qt::NoBrush);
             const qreal x=row.right()-25*s, y=row.center().y();
             if(action->isCheckable()) {
-                p.drawRoundedRect(QRectF(x-9*s,y-9*s,18*s,18*s),3*s,3*s);
-                if(action->isChecked()) { QPainterPath tick; tick.moveTo(x-5*s,y);tick.lineTo(x-1*s,y+4*s);tick.lineTo(x+6*s,y-5*s);p.drawPath(tick); }
+                const qreal checkX=x-(submenu?28*s:0);
+                p.drawRoundedRect(QRectF(checkX-9*s,y-9*s,18*s,18*s),3*s,3*s);
+                if(action->isChecked()) { QPainterPath tick; tick.moveTo(checkX-5*s,y);tick.lineTo(checkX-1*s,y+4*s);tick.lineTo(checkX+6*s,y-5*s);p.drawPath(tick); }
             } else if(entry.adjustable) {
                 p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y-5*s));p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y+5*s));
                 p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y-5*s));p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y+5*s));
-            } else if(action->menu()) {
+            }
+            if(submenu && !entry.adjustable) {
                 p.drawLine(QPointF(x-3*s,y-6*s),QPointF(x+3*s,y));p.drawLine(QPointF(x+3*s,y),QPointF(x-3*s,y+6*s));
             }
         }

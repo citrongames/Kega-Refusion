@@ -76,7 +76,7 @@ public:
             });return;
         }
         if(auto* line=qobject_cast<QLineEdit*>(widget)) {
-            auto* action=menu->addAction(name);action->setObjectName(widget->objectName());action->setProperty("gamepadOpensPage",true);
+            auto* action=menu->addAction(name);action->setObjectName(widget->objectName());action->setProperty("gamepadOpensDialog",true);
             updates.push_back([action,line,name]{action->setText(name+" "+(line->echoMode()==QLineEdit::Normal?line->text():QString(line->text().size(),QChar(0x2022))));action->setEnabled(line->isEnabled()&&!line->isReadOnly());});
             connect(action,&QAction::triggered,this,[this,line,name]{auto text=ui.inputDialog(name,line->text(),3,{},line->echoMode()!=QLineEdit::Normal);if(!text.isNull())line->setText(text);refresh();});return;
         }

@@ -59,6 +59,8 @@ public:
     QMenu* activePage() const;
     void openPage(QMenu* menu);
     void setActionHint(QAction* action, const QString& hint);
+    static bool hasSubmenu(const QAction* action);
+    static QString actionCaption(const QAction* action);
 signals:
     void pickerCancelled();
     void soundRequested(MenuSound sound);
