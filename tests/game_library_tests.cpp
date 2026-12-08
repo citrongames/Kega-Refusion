@@ -374,7 +374,17 @@ int main(int argc,char** argv){
         if(const auto out=qEnvironmentVariable("KEGA_SYSTEM_FILTER_SCREENSHOT");!out.isEmpty())require(host.grab().save(out),"system filter screenshot failed");
         host.setTheme(GamepadMenu::Theme::Light);
         if(const auto out=qEnvironmentVariable("KEGA_SYSTEM_FILTER_LIGHT_SCREENSHOT");!out.isEmpty())require(host.grab().save(out),"light system filter screenshot failed");
-        browser->navigate(MenuNavigation::Back);host.hide();waitUntil([&]{return browser->catalog()->idle();});
+        browser->navigate(MenuNavigation::Back);
+        if(const auto out=qEnvironmentVariable("KEGA_SHELF_SCREENSHOTS");!out.isEmpty()){
+            QDir().mkpath(out);QStringList paths;for(const auto& e:browser->catalog()->entries())paths.push_back(e.path);
+            host.setTheme(GamepadMenu::Theme::Dark);browser->setRecent(paths);browser->selectPage(GamepadLibrary::Page::Recent);
+            host.grab().save(out+"/start.png");
+            for(int i=0;i<4;++i)browser->navigate(MenuNavigation::Right);
+            host.grab().save(out+"/middle.png");
+            for(int i=0;i<10;++i)browser->navigate(MenuNavigation::Right);
+            host.grab().save(out+"/end.png");
+        }
+        host.hide();waitUntil([&]{return browser->catalog()->idle();});
     }
     // Larger inventory: event-loop heartbeats continue and rows are bounded.
     root.mkpath("many");for(int i=0;i<1200;++i)write(root.filePath(QString("many/Game %1.sms").arg(i)),QByteArray("original fixture ")+QByteArray::number(i));

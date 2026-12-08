@@ -653,6 +653,12 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         for(int i=first_;i<std::min(int(rows_.size()),first_+count);++i){const auto& e=rows_[i];QRect card(margin+(i-first_)*w,y,w-int(14*s),std::min(bottom-y,int(345*s)));
             box(card,i,{},gameFocus&&selection()==i,false,!gameFocus&&selection()==i);picture(card.adjusted(int(10*s),int(10*s),-int(10*s),-int(100*s)),e);font(20,true);label(QRect(card.x()+int(12*s),card.bottom()-int(92*s),card.width()-int(24*s),int(80*s)),entryName(e),text,true);
         }
+        // Hints only: stay in the side margins, outside every card hit area.
+        const qreal arrowY=y+std::min(bottom-y,int(345*s))/2.0;
+        p.setPen(QPen(muted,2.5*s,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        p.setBrush(Qt::NoBrush);
+        if(first_>0)p.drawPolyline(QPolygonF{QPointF(18*s,arrowY-8*s),QPointF(10*s,arrowY),QPointF(18*s,arrowY+8*s)});
+        if(first_+count<rows_.size())p.drawPolyline(QPolygonF{QPointF(width()-18*s,arrowY-8*s),QPointF(width()-10*s,arrowY),QPointF(width()-18*s,arrowY+8*s)});
         if(selection()<rows_.size()){font(17);label(QRect(margin,bottom-int(30*s),width()-2*margin,int(28*s)),QFileInfo(rows_[selection()].path).fileName(),muted);}
     }else {
         const int h=int(54*s);
