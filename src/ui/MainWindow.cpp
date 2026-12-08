@@ -999,12 +999,12 @@ void MainWindow::createGamepadMenu() {
     }
     gamepadSlotsMenu_->addAction(saveFileAction_);gamepadSlotsMenu_->addAction(loadFileAction_);
     auto* console=new QMenu(Localization::text(QStringLiteral("Консоль")),this);
+    console->addMenu(discDriveMenu_);
     console->addAction(pauseAction_);console->addAction(resetAction_);console->addAction(hardResetAction_);
     console->addMenu(regionMenu_);console->addMenu(gameSpeedMenu_);
     console->addAction(fastForwardAction_);console->addAction(rewindAction_);
     console->addAction(frameAdvanceAction_);console->addAction(frameBackAction_);
     discDriveMenu_->menuAction()->setProperty("gamepadHideWhenDisabled",true);
-    console->addMenu(discDriveMenu_);
     gamepadMenu_->addEntry(console->menuAction());
     auto* actions=new QMenu(Localization::text(QStringLiteral("Действия")),this);
     actions->addAction(screenshotAction_);
