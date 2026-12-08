@@ -1,5 +1,7 @@
 #pragma once
 #include <QObject>
+#include <QApplication>
+#include <vector>
 #include <QAbstractNativeEventFilter>
 #include <QElapsedTimer>
 #include <QPointer>
@@ -14,7 +16,7 @@ class QThread;
 class GamepadMenu;
 
 // Temporary, bounded diagnostics for the intermittent Windows menu flash.
-// Observation only: never changes HWNDs, focus, rendering or GL state.
+// Never changes HWNDs/focus. Temporary front-buffer probes restore GL state.
 class UiPresentationTrace final : public QObject, public QAbstractNativeEventFilter {
 public:
     UiPresentationTrace(QWidget& window, GamepadMenu& menu, QWidget& video, const QString& dataPath);
@@ -26,6 +28,12 @@ protected:
     bool eventFilter(QObject*, QEvent*) override;
     bool nativeEventFilter(const QByteArray&, void*, qintptr*) override;
 private:
+    friend class PresentationTraceApplication;
+    static thread_local UiPresentationTrace* current_;
+    int dispatchDepth_=0;
+    quint64 dispatchSerial_=0;
+    std::vector<unsigned char> probeRow_;
+    void probePresentedFrame();
     struct Event {
         qint64 us=0;
         quintptr object=0;
@@ -51,4 +59,11 @@ private:
     void add(const char*,QObject* = nullptr,qint64=0,qint64=0,qint64=0,qint64=0,qint64=0,const char* = nullptr);
     void attachGpu(QObject*);
     void flush();
+};
+
+// Measures complete deliveries, including timer slots and queued callbacks.
+class PresentationTraceApplication final : public QApplication {
+public:
+    using QApplication::QApplication;
+    bool notify(QObject*, QEvent*) override;
 };

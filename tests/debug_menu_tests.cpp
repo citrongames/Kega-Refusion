@@ -1297,8 +1297,15 @@ void testPresentationTrace() {
     while(window.isActiveWindow()&&clock.elapsed()<1000){QApplication::processEvents();QThread::msleep(2);}
     require(!window.isActiveWindow(),"trace focus-loss fixture did not activate owned window");
     QKeyEvent ownedKey(QEvent::KeyPress,Qt::Key_Down,Qt::NoModifier);QApplication::sendEvent(&owned,&ownedKey);
+    // A real queued callback must identify both its receiver and full duration.
+    QObject slow;slow.setObjectName("traceSlowFixture");
+    QMetaObject::invokeMethod(&slow,[]{QThread::msleep(25);},Qt::QueuedConnection);
+    QApplication::processEvents();
     trace.reset();
-    QFile file(path);require(file.open(QIODevice::ReadOnly)&&file.readAll().contains("trace-stop"),"automatic trace lost shutdown events");file.close();
+    QFile file(path);require(file.open(QIODevice::ReadOnly),"trace could not be read");
+    const auto finished=file.readAll();file.close();
+    require(finished.contains("trace-stop")&&finished.contains("traceSlowFixture")&&finished.contains("dispatch-end"),
+            "trace lost shutdown or complete callback deliveries");
     // A restart preserves the preceding session in one bounded previous log.
     require(file.open(QIODevice::ReadWrite)&&file.resize(UiPresentationTrace::MaxLogBytes),"rotation fixture failed");file.close();
     trace=std::make_unique<UiPresentationTrace>(window,menu,video,data.path());trace.reset();
@@ -1868,6 +1875,11 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     until([&]{QFile f(presentationLog);if(f.open(QIODevice::ReadOnly))presentation=f.readAll();
         return presentation.contains("page-open")&&(!gpu||(presentation.contains("compose-begin")&&presentation.contains("frame-swapped")&&presentation.contains("gl-context")));},
         "automatic real-window trace missed navigation/GL composition");
+    if(gpu){
+        require(presentation.contains("present-pixel")||presentation.contains("present-unavailable")||presentation.contains("present-fbo")||presentation.contains("present-no-backing"),
+                "composed frame probe did not report its result");
+        std::printf("Composed front-buffer probe: %s\n",presentation.contains("present-pixel")?"pixels available":"backend unavailable (reported)");
+    }
 
     // Repeated keyboard scrolling, including key repeats against both shelf
     // ends, must keep native focus on the library, not the covered video.
@@ -1949,7 +1961,7 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
 }
 
 int main(int argc, char** argv) {
-    QApplication app(argc, argv);
+    PresentationTraceApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
     try {
         require(argc > 1, "project root argument is required");
