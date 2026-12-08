@@ -2,6 +2,7 @@
   "code": "en",
   "name": "English",
   "translations": {
+    "Запустить": "Launch",
     "Удержание %1 — действия": "Hold %1 for actions",
     "Убрать из недавних": "Remove from recent",
     "Убрать из избранного": "Remove from favorites",

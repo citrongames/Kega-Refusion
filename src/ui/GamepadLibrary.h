@@ -113,6 +113,7 @@ private:
     QVector<int> extraActions() const;
     int popupCount() const { return systemsOpen_?systemChoices_.size():extraActions().size(); }
     int popupRows() const;
+    int actionGroupBreak() const { return !contextOpen_&&!systemsOpen_&&int(page_)<=int(Page::Favorites)?3:-1; }
     QVector<QRect> toolbarRects() const;
     QRect actionsRect() const;
     bool actionsOpen_=false,details_=false,systemsOpen_=false,contextOpen_=false;
