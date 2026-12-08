@@ -509,10 +509,13 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     const bool dark=menu_->darkTheme();QColor bg=dark?OsdPalette::panel():QColor(245,248,251);bg.setAlpha(255);
     const QColor text=dark?OsdPalette::text():QColor(23,39,55),muted=dark?OsdPalette::secondaryText():QColor(84,105,126),accent=dark?OsdPalette::accent():OsdPalette::lightAccent();
     const QColor highlight=dark?QColor(36,61,68):QColor(216,239,242),pressed=dark?QColor(52,100,110):QColor(174,222,230);
+    const QColor retainedFill=dark?QColor(38,47,59):QColor(225,232,240);
+    const QColor retainedBorder=dark?QColor(105,124,145):QColor(118,135,152);
+    const bool gameFocus=!keyboard_&&!actionsOpen_&&tabFocus_<0&&toolbar_<0;
     p.fillRect(rect(),bg);const qreal s=scale();const int margin=int(28*s);
     auto font=[&](int size,bool bold=false){QFont f=this->font();f.setPixelSize(int(size*s));f.setBold(bold);p.setFont(f);};
     auto label=[&](QRect r,const QString& t,QColor c,bool wrap=false){p.setPen(c);p.drawText(r,Qt::AlignVCenter|Qt::AlignLeft|(wrap?Qt::TextWordWrap:0),wrap?t:p.fontMetrics().elidedText(t,Qt::ElideRight,r.width()));};
-    auto box=[&](QRect r,int id,const QString& t,bool selected=false,bool dropdown=false){hits_.push_back({r,id});const bool down=pressed_==id&&pointerInside_;p.setBrush(down?pressed:selected?highlight:bg);p.setPen(QPen(selected||down?accent:OsdPalette::border(),selected?2:1));p.drawRoundedRect(r.adjusted(1,1,-1,-1),6*s,6*s);label(r.adjusted(int(12*s),0,-int((dropdown?34:9)*s),0),t,text);
+    auto box=[&](QRect r,int id,const QString& t,bool selected=false,bool dropdown=false,bool retained=false){hits_.push_back({r,id});const bool down=pressed_==id&&pointerInside_;p.setBrush(down?pressed:selected?highlight:retained?retainedFill:bg);p.setPen(QPen(selected||down?accent:retained?retainedBorder:OsdPalette::border(),selected||retained?2:1));p.drawRoundedRect(r.adjusted(1,1,-1,-1),6*s,6*s);label(r.adjusted(int(12*s),0,-int((dropdown?34:9)*s),0),t,text);
         if(dropdown){p.setPen(QPen(text,2*s));const QPointF c(r.right()-19*s,r.center().y());p.drawLine(c+QPointF(-5*s,-3*s),c+QPointF(0,3*s));p.drawLine(c+QPointF(0,3*s),c+QPointF(5*s,-3*s));}
     };
     if(details_&&selection()<rows_.size()){
@@ -595,11 +598,11 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     }else if(shelf()){
         const int count=columns(),w=(width()-2*margin)/count;
         for(int i=first_;i<std::min(int(rows_.size()),first_+count);++i){const auto& e=rows_[i];QRect card(margin+(i-first_)*w,y,w-int(14*s),std::min(bottom-y,int(345*s)));
-            box(card,i,{},tabFocus_<0&&toolbar_<0&&selection()==i);picture(card.adjusted(int(10*s),int(10*s),-int(10*s),-int(100*s)),e);font(20,true);label(QRect(card.x()+int(12*s),card.bottom()-int(92*s),card.width()-int(24*s),int(80*s)),entryName(e),text,true);
+            box(card,i,{},gameFocus&&selection()==i,false,!gameFocus&&selection()==i);picture(card.adjusted(int(10*s),int(10*s),-int(10*s),-int(100*s)),e);font(20,true);label(QRect(card.x()+int(12*s),card.bottom()-int(92*s),card.width()-int(24*s),int(80*s)),entryName(e),text,true);
         }
         if(selection()<rows_.size()){font(17);label(QRect(margin,bottom-int(30*s),width()-2*margin,int(28*s)),QFileInfo(rows_[selection()].path).fileName(),muted);}
     }else {
-        const int h=int(54*s);for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows());++i){const auto& e=rows_[i];font(20,selection()==i);QString name=entryName(e);if(!filePicker_&&favorites_.contains(e.path))name="+ "+name;box(QRect(margin,y+(i-first_)*h,listWidth,h-5),i,name,tabFocus_<0&&toolbar_<0&&selection()==i);}
+        const int h=int(54*s);for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows());++i){const auto& e=rows_[i];font(20,selection()==i);QString name=entryName(e);if(!filePicker_&&favorites_.contains(e.path))name="+ "+name;box(QRect(margin,y+(i-first_)*h,listWidth,h-5),i,name,gameFocus&&selection()==i,false,!gameFocus&&selection()==i);}
         if(selection()<rows_.size()){
             const auto& e=rows_[selection()];const int x=2*margin+listWidth,w=width()-x-margin;
             if(filePicker_){font(22,true);label(QRect(x,y,w,int(120*s)),e.parent?loc("На уровень выше"):entryName(e),text,true);
