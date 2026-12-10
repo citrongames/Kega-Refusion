@@ -66,7 +66,7 @@ GamepadLibrary::GamepadLibrary(GamepadMenu* parent,QSettings& settings,const QSt
 void GamepadLibrary::open(){
     const auto previous=location();show();raise();setFocus();
     if(!roots_.isEmpty()&&settings_.value("library/dedupVersion",0).toInt()!=1)catalog_.scan(roots_);else catalog_.load();
-    configureMedia();catalog_.validate(recent_);
+    configureMedia();catalog_.refreshImages();catalog_.validate(recent_);
     restoreLocation(previous);
 }
 void GamepadLibrary::openFilePicker(const QString& title,const QString& directory,const QStringList& suffixes,bool browseFiles){
@@ -732,7 +732,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
 void GamepadLibrary::configureMedia(){auto packs=settings_.value("library/artworkPacks").toStringList();const auto shared=mediaRoot_;packs.prepend(QDir(shared).filePath("thumbnails"));packs.prepend(shared);catalog_.configureMedia(packs,settings_.value("library/gameLists").toStringList(),settings_.value("library/gameListRoots").toStringList());}
 void GamepadLibrary::editMedia(){
     const QString path=selection()<rows_.size()&&!rows_[selection()].directory?rows_[selection()].path:QString();
-    auto data=catalog_.media(path);hide();
+    auto data=catalog_.media(path);const auto originalData=data;hide();
     QDialog dialog(menu_);dialog.setWindowTitle(loc("Обложки и описания"));auto* form=new QFormLayout(&dialog);
     QLineEdit* name=nullptr;QLineEdit* description=nullptr;
     if(!path.isEmpty()){
@@ -743,7 +743,7 @@ void GamepadLibrary::editMedia(){
         }
     }
     auto packs=settings_.value("library/artworkPacks").toStringList();auto lists=settings_.value("library/gameLists").toStringList();auto roots=settings_.value("library/gameListRoots").toStringList();
-    auto* pack=new QPushButton(loc("Добавить пак Libretro Thumbnails…"),&dialog);form->addRow(pack);
+    auto* pack=new QPushButton(loc("Добавить локальный пак…"),&dialog);form->addRow(pack);
     connect(pack,&QPushButton::clicked,&dialog,[&]{auto chosen=menu_->inputDialog(loc("Папка с паком обложек"),QDir::homePath(),2);if(!chosen.isEmpty()&&!packs.contains(chosen)&&packs.size()<32){packs<<chosen;pack->setText(loc("Паков: %1").arg(packs.size()));}});
     auto* xml=new QPushButton(loc("Добавить gamelist.xml…"),&dialog);form->addRow(xml);
     connect(xml,&QPushButton::clicked,&dialog,[&]{auto chosen=menu_->inputDialog(QStringLiteral("gamelist.xml"),QDir::homePath(),0,{"xml"});if(chosen.isEmpty()||lists.contains(chosen)||lists.size()>=32)return;
@@ -756,7 +756,14 @@ void GamepadLibrary::editMedia(){
     connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(GamepadForm::exec(*menu_,dialog)==QDialog::Accepted){
         settings_.setValue("library/artworkPacks",packs);settings_.setValue("library/gameLists",lists);settings_.setValue("library/gameListRoots",roots);
-        if(name){data.name=name->text();data.description=description->text();catalog_.setMedia(path,data);}
+        if(name){
+            GameLibrary::Media edits;bool changed=false;
+            if(name->text()!=originalData.name.left(256)){edits.name=name->text();changed=true;}
+            if(description->text()!=originalData.description.left(4096)){edits.description=description->text();changed=true;}
+            if(data.cover!=originalData.cover){edits.cover=data.cover;changed=true;}
+            if(data.snapshot!=originalData.snapshot){edits.snapshot=data.snapshot;changed=true;}
+            if(changed)catalog_.setMedia(path,edits);
+        }
     }
     if(menu_->isVisible())open();
 }

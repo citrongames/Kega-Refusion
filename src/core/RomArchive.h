@@ -1,4 +1,5 @@
 #pragma once
+#include <atomic>
 #include "CartridgeLimits.h"
 #include <QByteArray>
 #include <QString>
@@ -25,4 +26,8 @@ public:
     // Revalidates index/name/size, rejecting a stale selection or changed member.
     static QByteArray extract(const QString& path, const Entry& member,
                               QString* error = nullptr);
+    // Background library identification: one decode pass, no temporary files.
+    // Returns empty for multi-ROM archives; cancellation is checked per block.
+    static QByteArray singleCartridge(const QString& path, Entry& entry,
+        const std::atomic_bool& cancel, QString* error = nullptr);
 };

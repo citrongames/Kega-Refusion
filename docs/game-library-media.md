@@ -1,86 +1,160 @@
-# Library artwork and descriptions
+# Offline library artwork and descriptions
 
-Open **Settings → Folders → Artwork and descriptions** to choose a common media
-folder. Its default is `library-media` beside the application (stored as a relative
-path); absolute overrides are separate for Windows and Linux. Missing folders are
-created when settings are applied. Games and media are read in place.
+Choose **Settings → Folders → Artwork and descriptions**. The default is the
+portable `library-media` folder beside the application; absolute overrides are
+stored separately for Windows and Linux. Additional folders can be connected in
+**Library → Actions → Artwork and descriptions → Add local pack…**.
 
-## Libretro Thumbnails
+The emulator does not contact a scraper or download images. Download and unpack
+an existing public pack once, then use it offline. ROMs do not need to be renamed,
+moved, or copied into the pack.
 
-Put system folders directly in this folder, or in its `thumbnails` subfolder:
+## Recommended ready-made packs
+
+[MiSTer Artwork Pack](https://github.com/chipster6502/MiSTer_artwork_pack)
+publishes Sega artwork with a built-in CRC32 + size index, descriptions and game
+information. These are ordinary files, not a MiSTer-specific executable.
+
+- [Sega 2D covers ZIP](https://github.com/chipster6502/artworkdb-sega/archive/refs/heads/media-box2d.zip)
+- [Sega gameplay screenshots ZIP](https://github.com/chipster6502/artworkdb-sega/archive/refs/heads/media-snap.zip)
+- Optional [3D covers ZIP](https://github.com/chipster6502/artworkdb-sega/archive/refs/heads/media-box3d.zip)
+  replaces the 2D covers; install one cover style.
+- [Pico artwork ZIP](https://github.com/libretro-thumbnails/Sega_-_PICO/archive/refs/heads/master.zip)
+  supplements Pico/Copera, which the MiSTer pack does not include.
+
+Unpack into the common media folder. The extra directory created by GitHub's ZIP
+is supported: there is no need to rename individual images. You can also merge
+the two MiSTer `docs` directories:
 
 ```text
 library-media/
-  thumbnails/
-    Sega - Mega Drive - Genesis/
-      Named_Boxarts/Game (Europe).png
-      Named_Snaps/Game (Europe).png
-      Named_Titles/Game (Europe).png
+  docs/
+    Genesis/Artwork/               # JPG + index.tsv + gameinfo.tsv + synopsis_*.tsv
+    Genesis/Screenshots/           # PNG + the same indexes
+    SMS/...
+    GameGear/...
+    SG-1000/...
+    S32X/...
+    MegaCD/...
+  Sega - PICO/
+    Named_Boxarts/...
+    Named_Snaps/...
+  signatures/                     # optional standard DAT files, see below
+  Metadata.xml                    # optional LaunchBox database
 ```
 
-Supported system folder names also include `Sega - Master System - Mark III`,
-`Sega - Game Gear`, `Sega - 32X`, `Sega - Mega-CD - Sega CD`, `Sega - SG-1000`
-and `Sega - PICO`. Pico/32X headers are inspected in the image worker when needed.
-The recent shelf prefers covers; the full list prefers screenshots. Missing roles
-fall back to the other available images. File names match the ROM's base name
-exactly, including region/revision; Libretro's reserved-character replacement is
-supported. PNG/JPEG are supported. Images are decoded and downscaled in the
-background, with a bounded 24-image cache; navigating does not rescan packs.
+The extracted `docs` directory, a system directory, and the common root are all
+accepted. Artwork and screenshots are resolved independently. The selected
+language is preferred for descriptions, then English, then another available
+language. Missing fields are omitted. Pack text takes priority; LaunchBox can fill
+missing fields, including publisher and descriptions for Pico.
 
-Additional pack folders can be connected in **Library → Actions → Artwork and
-descriptions**, without moving or copying their contents.
+### Coverage checked on 2026-12-10
 
-## EmulationStation game lists
+| System | MiSTer covers | MiSTer screenshots | Notes |
+|---|---:|---:|---|
+| Mega Drive | 1,012 | 1,005 | Multiple dumps can share an image |
+| Master System | 343 | 342 | Includes regional releases through the index |
+| Game Gear | 382 | 382 | Includes known sample/beta hashes through the index |
+| SG-1000 | 73 | 73 | Same offline index format |
+| 32X | 40 | 40 | Both supplied Chaotix regional hashes resolve |
+| Sega CD | 246 | 211 | Add the data-track DAT for hash identification |
+| Pico / Copera | — | — | Separate Libretro pack; add Pico DAT |
+| MegaLD / Firecore | — | — | No suitable public complete pack found; do not substitute unrelated games |
 
-Use **Add gamelist.xml** in the same screen and select the ROM root used by that
-list. Supported fields: `path`, `name`, `desc`, `image`, `thumbnail`, `releasedate`,
-`publisher`, `developer`, `genre`, `region`, `players`. Relative paths are resolved against that selected root; Unicode and
-absolute paths are supported. A `gamelist.xml` directly in the common media folder
-is also discovered automatically (relative paths then use that folder).
+These are image counts in the downloaded packs, not claims that every ROM or every
+regional box is covered. For example, the pack deliberately maps both regional
+Chaotix dumps to one US box. Some betas share the released game's screenshot.
 
-```xml
-<gameList>
-  <game>
-    <path>D:/Games/Game (Europe).md</path>
-    <desc>A short description of this game.</desc>
-    <image>D:/Artwork/Game screenshot.png</image>
-    <thumbnail>D:/Artwork/Game cover.png</thumbnail>
-    <releasedate>19930101T000000</releasedate>
-    <publisher>Example publisher</publisher>
-  </game>
-</gameList>
-```
+LaunchBox community packs often have higher-resolution scans and region-specific
+boxes. They are also supported when extracted in their normal system/role layout:
+`Images/Sega 32X/Box - Front/`, `Images/Sega Genesis/Screenshot - Gameplay/`, etc.
+`Named_Boxarts`, `Named_Snaps` and `Named_Titles` are also understood. Matching uses
+the identified catalog title, not the user's ROM filename. Exact release names
+are preferred over generic titles; beta/prototype images are not selected as a
+fallback for a retail release. Regional subfolders are supported. Downloads on
+[LaunchBox's forums](https://forums.launchbox-app.com/files/category/14-game-media/)
+and [EmuMovies](https://emumovies.com/) may require an account.
 
-Matching uses the explicit ROM path. Conflicting duplicate paths are not guessed.
-The XML reader rejects DTDs and limits files, entries and total retained metadata.
-Network scraping is not performed by the emulator.
+## Stronger identification and CD images
 
-Use **Library → Actions → Game details** to read the full description; Up/Down
-scroll the text. Available year, developer, publisher, genre, region and player count
-are shown above it. Missing fields are omitted; descriptions retain their source language.
+MiSTer cartridge indexes already contain CRC32 and size. For SHA-1 matching,
+Pico and Sega CD, put the standard libretro DATs in `signatures/`:
 
-## Manual changes
+- [Mega Drive](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Sega%20-%20Mega%20Drive%20-%20Genesis.dat)
+- [Master System](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Sega%20-%20Master%20System%20-%20Mark%20III.dat)
+- [Game Gear](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Sega%20-%20Game%20Gear.dat)
+- [SG-1000](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Sega%20-%20SG-1000.dat)
+- [32X](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Sega%20-%2032X.dat)
+- [Pico](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Sega%20-%20PICO.dat)
+- [Sega CD](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/redump/Sega%20-%20Mega-CD%20-%20Sega%20CD.dat)
 
-Select a game, open **Artwork and descriptions**, then choose its cover/screenshot
-or edit its title/description. Save applies the changes; Cancel discards them.
-Overrides are small JSON files under `data/library.json.media`, one per game, and
-have priority over imported metadata. They reference images at their chosen paths.
-Disconnecting a pack or game list leaves its source files intact.
+These are small **catalog files, not games**. The supported format is the standard
+clrmamepro text DAT used by these links. Hash identification finds the catalogued
+release first; the pack index or its catalogued title then selects the media.
+Unknown hacks are not guessed from a similar filename.
 
-## Save previews
+Cartridge identity uses ROM bytes, with SMD interleaving and SMS/GG copier headers
+removed. A ZIP/7z with exactly one ROM is identified from that ROM's content.
+Archives containing several ROMs have no single library identity and are not
+silently treated as their first member.
 
-New quick slots and named saves receive an optional `.preview.png` sidecar.
-The game state and its format are unchanged. Preview generation runs outside the
-emulation thread, with a bounded queue. The UI never loads a state into the running
-core just to show a picture. Old states without previews and sidecars whose file
-size/modification time no longer match show **No save preview**.
+For CUE/BIN the first Mode 1 data track is hashed, including its raw sectors when
+present. The CUE text and audio filenames are not hashed. A renamed CUE and renamed
+referenced track still identify the same game. M3U playlists use their first disc.
+The MiSTer pack's own CD CRC refers to the CUE text, so **it is intentionally not
+used for identifying discs**.
 
-## External test packs
+Automatic CD matching currently requires the data bytes to match a DAT entry:
+standard Redump split BIN tracks work; an ISO conversion with different sector
+layout may not. CHD logical hashes are stable for manual overrides, but are not
+Redump per-track hashes and do not provide automatic catalog matching. MegaLD MMI
+has no implemented catalog hash resolver. These gaps are shown as missing media,
+not filled using the user's path or a guessed title.
 
-Downloaded artwork/descriptions in `testbuild/library-media` are local test data,
-not application resources. They are not added to Git, the package manifest or
-release archives. See that folder's `SOURCES.txt` for attribution. Release packaging
-starts from its own staging directory and does not archive the testbuild directory.
+Hashes are calculated in cancellable background work when media is requested,
+then cached with file size/change timestamps in `data/library.json.hashes`.
+Opening menus does not repeatedly read an entire ROM. The hash cache is limited
+to 50,000 entries / 16 MiB. Pack images are decoded and scaled in workers; the
+24-image display cache is bounded. None of this runs in the emulation/audio loop.
 
-Format references: [Libretro Thumbnails](https://github.com/libretro-thumbnails/libretro-thumbnails)
-and [EmulationStation gamelists](https://github.com/Aloshi/EmulationStation/blob/master/GAMELISTS.md).
+## Optional local LaunchBox metadata
+
+Download [LaunchBox Metadata.zip](https://gamesdb.launchbox-app.com/Metadata.zip)
+and extract `Metadata.xml` into the media folder. This archive contains metadata,
+**not the image files**. Only supported Sega/LaserActive platform records are
+retained. A compact parsed cache avoids reading the large XML on each start.
+Changing the XML invalidates that cache. Initial import is asynchronous and can
+take several seconds; games and controls remain available.
+
+The database does not supply ROM hashes itself. Combine it with a MiSTer index or
+the DATs above. Alternate catalog titles are supported; ambiguous mappings are
+left unresolved rather than choosing an unrelated game.
+
+## Existing lists and manual changes
+
+Explicit EmulationStation `gamelist.xml` imports remain supported through
+**Add gamelist.xml…**, with a selected ROM root. Their paths are an intentional
+legacy import mechanism, not the identity used by the new packs. Existing bare
+Libretro installations without hash catalogs retain their old exact-name lookup.
+
+Use **Artwork and descriptions** for the selected game to choose a cover/screenshot
+or edit its title/description. Save writes a small JSON override under
+`data/library.json.media`. New overrides for supported cartridge/disc identities
+are keyed by content hash and survive moving or renaming the game. Existing
+path-based overrides remain readable. Unsupported identities such as MMI retain
+path-based manual overrides. Images remain at the location explicitly selected.
+
+Disconnecting a pack leaves its source files intact. After replacing a pack's
+indexes, reopen the emulator to import the updated files.
+
+## Save previews and distribution
+
+Quick slots and named saves have an optional `.preview.png` sidecar. Generating
+previews does not alter state format; stale previews are rejected using state
+size and modification time. The UI never loads a state just to obtain a picture.
+
+Downloaded packs in `testbuild/library-media` are test data. They are not committed
+to Git or included in emulator release archives. See `SOURCES.txt` in that folder
+for the installed sources and download hashes. Artwork remains its owners'
+property. Users download packs from their publishers.

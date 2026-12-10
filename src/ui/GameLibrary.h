@@ -9,6 +9,7 @@
 #include <QSet>
 #include <memory>
 class QThread;
+class LibraryMediaCatalog;
 // UI-side catalog. All discovery, cache and image I/O belongs to cancellable jobs.
 class GameLibrary final : public QObject {
     Q_OBJECT
@@ -33,6 +34,7 @@ public:
     Media media(const QString& path) const;
     void setMedia(const QString& path,const Media& value);
     void requestImages(const QStringList& paths, bool covers=false);
+    void refreshImages();
     void savePreview(const QString& path,const QImage& image,double aspect,qint64 modified,qint64 size);
 
     const QImage* image(const QString& path) const { return images_.object(path); }
@@ -51,10 +53,13 @@ signals:
 private:
     struct Job;
     QString cachePath_;
-    QHash<QString,Media> media_,overrides_;
+    QHash<QString,Media> media_,overrides_,resolvedMedia_;
+    QHash<QString,QString> contentIds_;
+    std::shared_ptr<LibraryMediaCatalog> mediaCatalog_;
     QStringList packs_,lists_,romRoots_;
+    QString mediaLanguage_;
     bool mediaConfigured_=false;
-    std::shared_ptr<Job> metadata_,previewWrites_;
+    std::shared_ptr<Job> metadata_,previewWrites_,mediaEdit_;
     struct Preview { QString path;QImage image;double aspect; qint64 modified,size; };
     QHash<QString,Preview> pendingPreviews_;
     void startPreviewWrites();

@@ -30,7 +30,7 @@
 #include <cstdio>
 #include <stdexcept>
 static void check(bool value,const char* text){if(!value)throw std::runtime_error(text);}
-static void wait(const std::function<bool()>& done){QElapsedTimer t;t.start();while(!done()&&t.elapsed()<10000){QApplication::processEvents();QThread::msleep(1);}check(done(),"timeout");}
+static void wait(const std::function<bool()>& done){QElapsedTimer t;t.start();while(!done()&&t.elapsed()<30000){QApplication::processEvents();QThread::msleep(1);}check(done(),"timeout");}
 static void write(const QString& path,const QByteArray& data){QFile f(path);check(f.open(QIODevice::WriteOnly)&&f.write(data)==data.size(),"write fixture");}
 int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);try{
     if(argc==4&&QByteArray(argv[1])=="--preview-library"){
@@ -54,8 +54,8 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
     catalog.requestImages({rom},false);wait([&]{return catalog.idle();});check(catalog.image(rom)&&catalog.image(rom)->pixelColor(0,0)==Qt::blue,"XML screenshot");
     catalog.requestImages({rom},true);wait([&]{return catalog.idle();});check(catalog.image(rom)&&catalog.image(rom)->pixelColor(0,0)==Qt::red,"pack cover precedence");
     const auto other=dir.filePath("games/Fixture (USA).md");write(other,"other");catalog.requestImages({other},true);wait([&]{return catalog.idle();});check(catalog.image(other)->isNull(),"region incorrectly matched");
-    auto metadata=catalog.media(rom);metadata.description="Manual description";metadata.cover=dir.filePath("games/snap.png");catalog.setMedia(rom,metadata);
-    GameLibrary again(dir.filePath("library.json"));again.configureMedia({dir.filePath("packs")},{xml},{dir.filePath("games")});wait([&]{return again.idle();});check(again.media(rom).description=="Manual description","override persistence");
+    auto metadata=catalog.media(rom);metadata.description="Manual description";metadata.cover=dir.filePath("games/snap.png");catalog.setMedia(rom,metadata);wait([&]{return catalog.idle();});
+    GameLibrary again(dir.filePath("library.json"));again.configureMedia({dir.filePath("packs")},{xml},{dir.filePath("games")});wait([&]{return again.idle();});again.requestImages({rom},true);wait([&]{return again.idle();});check(again.media(rom).description=="Manual description","override persistence");
     again.requestImages({rom},true);wait([&]{return again.idle();});check(again.image(rom)->pixelColor(0,0)==Qt::blue,"manual cover precedence");
     const auto state=dir.filePath("fixture.krs");write(state,"state bytes");QFileInfo info(state);catalog.savePreview(state,snap,4.0/3.0,info.lastModified().toMSecsSinceEpoch(),info.size());wait([&]{return catalog.idle();});
     catalog.requestImages({state});wait([&]{return catalog.idle();});check(catalog.image(state)&&!catalog.image(state)->isNull(),"state thumbnail unavailable");

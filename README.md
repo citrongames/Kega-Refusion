@@ -30,6 +30,7 @@ Supply your own games and Sega CD BIOS files. **Emulator settings → BIOS** lis
 ## Features
 
 - **Play comfortably:** keyboard and gamepads together, illustrated bindings, 3/6-button pads, multitaps, light guns, Mega Drive Mouse and Master System Paddle.
+- **Browse from the couch:** gamepad-friendly menus, a recent-game shelf and an offline library with [public artwork packs and hash-based identification](docs/game-library-media.md).
 - **Stay in control:** pause, single-frame steps in both directions, adjustable fast-forward, memory-limited rewind, ten quick-save slots and save/load to a chosen file. Battery saves and quick-save slots keep one backup.
 - **Tune the picture and sound:** console or square-pixel aspect, integer scaling, Blargg filters, built-in dither blending, MMPX Advanced 2x pixel-art scaling, RetroArch GLSL presets with LUTs, multipass and temporal effects, output-device selection and live audio latency profiles. Normal latency is the default.
 - **Play together:** invitation-based direct netplay using GGPO rollback, Windows/Linux interoperability, spectators, shared controller roles and optional game-file transfer. Link Cable supports compatible Mega Drive cartridges and Game Gear games with Gear-to-Gear multiplayer. Each player sees their own console’s screen.

@@ -84,7 +84,8 @@ add_library(video_renderer STATIC
     src/ui/MenuControlsPage.cpp src/ui/MenuControlsPage.h
     src/ui/GamepadForm.cpp src/ui/GamepadForm.h
     src/ui/GamepadDialogs.cpp src/ui/GamepadDialogs.h
-    src/ui/GameLibrary.cpp src/ui/GameLibrary.h src/ui/GamepadLibrary.cpp src/ui/GamepadLibrary.h
+    src/ui/GameLibrary.cpp src/ui/GameLibrary.h
+    src/ui/LibraryMediaCatalog.cpp src/ui/LibraryMediaCatalog.h src/ui/GamepadLibrary.cpp src/ui/GamepadLibrary.h
     src/ui/GamepadKeyboardLayouts.cpp src/ui/GamepadKeyboardLayouts.h
     src/ui/GameView.cpp src/ui/GameView.h src/ui/ShaderPreset.cpp src/ui/ShaderPipeline.cpp src/ui/ShaderPipeline.h
     src/ui/BlarggPass.cpp src/ui/BlarggKernel.cpp
@@ -263,6 +264,10 @@ if(BUILD_TESTING)
     target_link_libraries(menu_controls_tests PRIVATE video_renderer)
     add_test(NAME menu_controls_tests COMMAND menu_controls_tests)
     set_tests_properties(menu_controls_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_executable(library_media_tests tests/library_media_tests.cpp)
+    target_link_libraries(library_media_tests PRIVATE video_renderer)
+    add_test(NAME library_media_tests COMMAND library_media_tests)
+    set_tests_properties(library_media_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(gamepad_workflows_tests tests/gamepad_workflows_tests.cpp src/ui/AchievementsDialog.cpp src/ui/AchievementsDialog.h)
     target_link_libraries(gamepad_workflows_tests PRIVATE video_renderer)
     add_test(NAME gamepad_workflows_tests COMMAND gamepad_workflows_tests)

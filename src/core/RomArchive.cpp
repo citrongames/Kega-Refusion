@@ -84,7 +84,8 @@ bool cartridge(const QString& name) {
 }
 
 bool scan(const QString& path, QVector<RomArchive::Entry>* members,
-          const RomArchive::Entry* selected, QByteArray* output, QString* error) {
+          const RomArchive::Entry* selected, QByteArray* output, QString* error,
+          bool single = false, const std::atomic_bool* cancel = nullptr) {
     if (error) error->clear();
     if (!RomArchive::isArchive(path)) {
         fail(error, Localization::text(QStringLiteral("Поддерживаются только архивы ZIP и 7z.")));
@@ -99,6 +100,7 @@ bool scan(const QString& path, QVector<RomArchive::Entry>* members,
     bool found = false;
     std::array<char, 64 * 1024> block{};
     for (;;) {
+        if (cancel && *cancel) return false;
         const int result = archive_read_next_header(a, &header);
         if (result == ARCHIVE_EOF) break;
         if (result != ARCHIVE_OK) {
@@ -136,8 +138,9 @@ bool scan(const QString& path, QVector<RomArchive::Entry>* members,
         }
         const bool isCartridge = archive_entry_filetype(header) == AE_IFREG &&
             !archive_entry_symlink(header) && !archive_entry_hardlink(header) && cartridge(entryName);
-        const bool wanted = selected && selected->index == index;
-        if (wanted && (!isCartridge || selected->name != entryName || selected->size != expected)) {
+        const bool wanted = (selected && selected->index == index) ||
+            (single && isCartridge && members && members->isEmpty());
+        if (wanted && selected && (!isCartridge || selected->name != entryName || selected->size != expected)) {
             fail(error, Localization::text(QStringLiteral("Выбранный файл в архиве изменился. Откройте архив заново.")));
             return false;
         }
@@ -148,6 +151,7 @@ bool scan(const QString& path, QVector<RomArchive::Entry>* members,
         if (wanted) output->reserve(qsizetype(expected));
         qint64 decoded = 0;
         for (;;) {
+            if (cancel && *cancel) return false;
             const la_ssize_t count = archive_read_data(a, block.data(), block.size());
             if (count < 0) {
                 fail(error, archiveError(a));
@@ -198,5 +202,15 @@ QVector<RomArchive::Entry> RomArchive::list(const QString& path, QString* error)
 QByteArray RomArchive::extract(const QString& path, const Entry& member, QString* error) {
     QByteArray output;
     if (!scan(path, nullptr, &member, &output, error)) output.clear();
+    return output;
+}
+
+QByteArray RomArchive::singleCartridge(const QString& path, Entry& entry,
+                                      const std::atomic_bool& cancel, QString* error) {
+    QVector<Entry> entries;
+    QByteArray output;
+    if (!scan(path, &entries, nullptr, &output, error, true, &cancel) || entries.size() != 1)
+        return {};
+    entry = entries.front();
     return output;
 }

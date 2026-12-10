@@ -1,0 +1,97 @@
+#include "ui/LibraryMediaCatalog.h"
+#include <QApplication>
+#include <QTemporaryDir>
+#include <QFile>
+#include <QDir>
+#include <QCryptographicHash>
+#include <QElapsedTimer>
+#include <QThread>
+#include <QTimer>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <cstdio>
+#include <stdexcept>
+static void check(bool v,const char* s){if(!v)throw std::runtime_error(s);}
+static void write(const QString& p,const QByteArray& b){QDir().mkpath(QFileInfo(p).absolutePath());QFile f(p);check(f.open(QIODevice::WriteOnly)&&f.write(b)==b.size(),"write");}
+static void wait(GameLibrary& c){QElapsedTimer t;t.start();while(!c.idle()&&t.elapsed()<20000){QApplication::processEvents();QThread::msleep(1);}check(c.idle(),"timeout");}
+static QByteArray zipFixture(){
+    const QByteArray name="inside.md",data=QByteArray(512,'a');QByteArray b;
+    auto u16=[&](quint16 v){b+=char(v);b+=char(v>>8);};auto u32=[&](quint32 v){for(int i=0;i<4;++i)b+=char(v>>(8*i));};
+    u32(0x04034b50);u16(20);u16(0);u16(0);u16(0);u16(0);u32(0xf9517051);u32(data.size());u32(data.size());u16(name.size());u16(0);b+=name;b+=data;
+    const auto offset=b.size();u32(0x02014b50);u16(20);u16(20);u16(0);u16(0);u16(0);u16(0);u32(0xf9517051);u32(data.size());u32(data.size());u16(name.size());u16(0);u16(0);u16(0);u16(0);u32(0);u32(0);b+=name;
+    const auto length=b.size()-offset;u32(0x06054b50);u16(0);u16(0);u16(1);u16(1);u32(length);u32(offset);u16(0);return b;
+}
+int main(int argc,char** argv){QApplication app(argc,argv);try{
+    std::atomic_bool cancel{false};QString error;
+    if(argc==4&&QByteArray(argv[1])=="--prepare"){
+        QElapsedTimer timer;timer.start();auto db=LibraryMediaCatalog::load({QString::fromLocal8Bit(argv[2])},QString::fromLocal8Bit(argv[3]),"en",cancel,error);
+        std::printf("First import: %lld ms; error: %s\n",timer.elapsed(),qPrintable(error));db.reset();timer.restart();
+        db=LibraryMediaCatalog::load({QString::fromLocal8Bit(argv[2])},QString::fromLocal8Bit(argv[3]),"en",cancel,error);
+        std::printf("Cached import: %lld ms; error: %s\n",timer.elapsed(),qPrintable(error));return error.isEmpty()?0:1;
+    }
+    if(argc>=4&&QByteArray(argv[1])=="--responsive"){
+        QTemporaryDir tmp;GameLibrary catalog(tmp.filePath("library.json"));QElapsedTimer elapsed;elapsed.start();qint64 last=0,maxGap=0;int ticks=0;
+        QTimer ticker;QObject::connect(&ticker,&QTimer::timeout,[&]{auto now=elapsed.elapsed();maxGap=qMax(maxGap,now-last);last=now;++ticks;});ticker.start(8);
+        catalog.configureMedia({QString::fromLocal8Bit(argv[2])},{},{});wait(catalog);
+        QStringList paths;for(int i=3;i<argc;++i)paths<<QString::fromLocal8Bit(argv[i]);catalog.requestImages(paths,true);wait(catalog);
+        std::printf("Background import + hashing/images: %lld ms; GUI ticks: %d; maximum dispatch gap: %lld ms\n",elapsed.elapsed(),ticks,maxGap);return 0;
+    }
+    if(argc>=4&&QByteArray(argv[1])=="--real"){
+        QTemporaryDir tmp;QElapsedTimer timer;timer.start();auto db=LibraryMediaCatalog::load({QString::fromLocal8Bit(argv[2])},tmp.filePath("hashes"),"en",cancel,error);
+        std::printf("Import: %lld ms; error: %s\n",timer.elapsed(),qPrintable(error));
+        for(int i=3;i<argc;++i){const auto path=QString::fromLocal8Bit(argv[i]);timer.restart();auto result=db->resolve(path,GameLibrary::systemFor(path),cancel);
+            QJsonObject data{{"path",path},{"id",result.contentId},{"name",result.media.name},{"cover",result.media.cover},{"snapshot",result.media.snapshot},{"description",result.media.description.left(120)},{"milliseconds",double(timer.elapsed())}};
+            std::puts(QJsonDocument(data).toJson(QJsonDocument::Compact).constData());timer.restart();db->resolve(path,GameLibrary::systemFor(path),cancel);std::printf("Cached: %lld us\n",timer.nsecsElapsed()/1000);
+        }return 0;
+    }
+    QTemporaryDir tmp;const auto pack=tmp.filePath("pack"),art=pack+"/docs/Genesis/Artwork/",snap=pack+"/docs/Genesis/Screenshots/";
+    const QByteArray rom="123456789";const auto sha=QCryptographicHash::hash(rom,QCryptographicHash::Sha1).toHex();
+    const QByteArray info="#key\tname\tyear\tgenre\tdeveloper\tplayers\nCatalog Game (USA)\tCatalog Game\t1994\tAction\tStudio\t2\n";
+    for(const auto& folder:{art,snap}){
+        write(folder+"gameinfo.tsv",info);write(folder+"index.tsv","#name\tcrc\tsize\tkey\nCatalog Game (USA)\tcbf43926\t9\tCatalog Game (USA)\nArchive Game\tf9517051\t512\tCatalog Game (USA)\n");
+        write(folder+"synopsis_en.tsv","Catalog Game (USA)\tGood &quot;local&quot; description\n");
+    }
+    QImage cover(720,1000,QImage::Format_RGB32);cover.fill(Qt::red);check(cover.save(art+"Catalog Game (USA).jpg"),"cover");
+    QImage image(320,224,QImage::Format_RGB32);image.fill(Qt::blue);check(image.save(snap+"Catalog Game (USA).png"),"snap");
+    const auto original=tmp.filePath("not the game name.md"),renamed=tmp.filePath("moved/anything.md");write(original,rom);write(renamed,rom);
+    auto db=LibraryMediaCatalog::load({pack},tmp.filePath("hashes"),"en",cancel,error);check(error.isEmpty(),"import");
+    auto a=db->resolve(original,"Mega Drive",cancel),b=db->resolve(renamed,"Mega Drive",cancel);
+    check(a.contentId==b.contentId&&!a.contentId.isEmpty(),"content identity changes after move");
+    check(a.media.name=="Catalog Game"&&b.media.cover==a.media.cover&&!a.media.cover.isEmpty()&&!a.media.snapshot.isEmpty(),"hash artwork");
+    write(tmp.filePath("archive.zip"),zipFixture());
+    check(db->resolve(tmp.filePath("archive.zip"),"ZIP / 7z",cancel).media.cover==a.media.cover,"archive content + member platform");
+    check(db->resolve(tmp.filePath("archive.zip"),"ZIP / 7z",cancel).media.cover==a.media.cover,"cached archive platform");
+    check(a.media.description=="Good \"local\" description","entities in description");
+    check(db->resolve(original,"Game Gear",cancel).media.name.isEmpty(),"cross-system CRC match");
+    write(renamed,"987654321");check(db->resolve(renamed,"Mega Drive",cancel).media.cover.isEmpty(),"stale cache / same-name different ROM");
+    write(pack+"/signatures/Sega.dat","clrmamepro (\nname \"Sega - Mega Drive - Genesis\"\n)\ngame (\nname \"Catalog Game (USA)\"\nregion \"USA\"\nrom ( name \"irrelevant.md\" size 9 sha1 "+sha+" )\n)\n");
+    write(pack+"/Metadata.xml","<LaunchBox><Game><Name>Catalog Game</Name><Platform>Sega Genesis</Platform><DatabaseID>1</DatabaseID><Overview>More detailed LaunchBox description</Overview><Publisher>Publisher</Publisher></Game></LaunchBox>");
+    db=LibraryMediaCatalog::load({pack},tmp.filePath("hashes"),"en",cancel,error);a=db->resolve(original,"Mega Drive",cancel);
+    check(a.media.description=="Good \"local\" description"&&a.media.publisher=="Publisher"&&!a.media.cover.isEmpty(),"LaunchBox enrichment");
+    // CD identity uses actual data, not CUE text, file names, or directory layout.
+    const auto cd=pack+"/docs/MegaCD/Artwork/";write(cd+"gameinfo.tsv",info);write(cd+"index.tsv","Catalog Game (USA)\t00000001\t1\tCatalog Game (USA)\n");cover.save(cd+"Catalog Game (USA).jpg");
+    write(pack+"/signatures/CD.dat","clrmamepro (\nname \"Sega - Mega-CD - Sega CD\"\n)\ngame (\nname \"Catalog Game (USA)\"\nrom ( name \"track.bin\" size 10 sha1 "+QCryptographicHash::hash("disc bytes",QCryptographicHash::Sha1).toHex()+" )\n)\n");
+    write(tmp.filePath("cd/a.bin"),"disc bytes");write(tmp.filePath("cd/disk.cue"),"FILE \"a.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n");
+    write(tmp.filePath("cd2/b.bin"),"disc bytes");write(tmp.filePath("cd2/random.cue"),"REM different names\nFILE \"b.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n");
+    db=LibraryMediaCatalog::load({pack},tmp.filePath("hashes"),"en",cancel,error);
+    a=db->resolve(tmp.filePath("cd/disk.cue"),"Sega CD",cancel);b=db->resolve(tmp.filePath("cd2/random.cue"),"Sega CD",cancel);
+    check(a.contentId==b.contentId&&!a.media.cover.isEmpty()&&a.media.cover==b.media.cover,"CD data-track identity");
+    // Worker integration: stored overrides follow bytes even when path disappears.
+    GameLibrary catalog(tmp.filePath("library.json"));catalog.configureMedia({pack},{},{});wait(catalog);catalog.requestImages({original},true);wait(catalog);
+    check(catalog.media(original).publisher=="Publisher"&&catalog.image(original)&&!catalog.image(original)->isNull(),"catalog worker integration");
+    GameLibrary::Media custom;custom.description="Personal note";catalog.setMedia(original,custom);wait(catalog);write(renamed,rom);
+    GameLibrary again(tmp.filePath("library.json"));again.configureMedia({pack},{},{});wait(again);again.requestImages({renamed},true);wait(again);
+    check(again.media(renamed).description=="Personal note","manual override lost after rename");
+    check(again.media(renamed).publisher=="Publisher"&&!again.media(renamed).cover.isEmpty()&&again.image(renamed)&&!again.image(renamed)->isNull(),"partial override erased imported fields");
+    // Do not accept XML entity expansion or select a retail image by an unrelated filename.
+    write(pack+"/Metadata.xml","<!DOCTYPE LaunchBox [<!ENTITY x 'expanded'>]><LaunchBox><Game><Name>&x;</Name></Game></LaunchBox>");
+    QString malformed;auto rejected=LibraryMediaCatalog::load({pack},tmp.filePath("hashes-other"),"en",cancel,malformed);check(!malformed.isEmpty(),"DTD accepted");
+    // Copier headers and interleaving represent the same cartridge data.
+    QByteArray linear(16384,Qt::Uninitialized);for(int i=0;i<linear.size();++i)linear[i]=char(i*31+(i>>8));QByteArray interleaved(512+16384,'h');
+    for(int i=0;i<8192;++i){interleaved[512+i]=linear[2*i+1];interleaved[512+i+8192]=linear[2*i];}
+    write(tmp.filePath("linear.md"),linear);write(tmp.filePath("copier.smd"),interleaved);write(tmp.filePath("plain.gg"),linear);write(tmp.filePath("copier.gg"),QByteArray(512,'h')+linear);
+    check(db->resolve(tmp.filePath("linear.md"),"Mega Drive",cancel).contentId==db->resolve(tmp.filePath("copier.smd"),"Mega Drive",cancel).contentId,"SMD normalization");
+    check(db->resolve(tmp.filePath("plain.gg"),"Game Gear",cancel).contentId==db->resolve(tmp.filePath("copier.gg"),"Game Gear",cancel).contentId,"GG copier header");
+    db->flush();cancel=true;check(db->resolve(original,"Mega Drive",cancel).contentId.isEmpty(),"cancelled hash");
+    std::puts("library_media_tests: PASS");return 0;
+}catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}
