@@ -1571,3 +1571,8 @@ discStateChanged. Извлечение диска сохраняет меню д
 
 - Prefer a non-empty matched LaunchBox overview over the artwork-pack synopsis for every game. Missing/blank LaunchBox descriptions fall back to the pack; explicit manual descriptions remain authoritative. Artwork, identity and filename labels are unchanged.
 - Verified: library_media_tests and gamepad_workflows_tests passed, including absent/blank database fallback and manual override persistence. Actual Contra: Hard Corps (USA, Korea), SHA-1 68ea84146105bda91f6056932ff4fb42aa3eb4a7, resolves to the LaunchBox overview with its existing MiSTer cover/screenshot. Linux/Windows builds passed; installed testbuild executable matches the package.
+
+### Game-details scroll hints (2026-12-10)
+
+- Added decorative vector chevrons above/below the description viewport only when more text is available in that direction. They follow UI scale/theme, stay outside the text, and add no focus targets, input handling or timers.
+- Verified: Linux/Windows builds and gamepad_workflows_tests passed; installed Windows executable matches the package.

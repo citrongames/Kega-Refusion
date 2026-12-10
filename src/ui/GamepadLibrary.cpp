@@ -589,6 +589,17 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         const int textHeight=p.fontMetrics().boundingRect(QRect(0,0,body.width(),100000),Qt::TextWordWrap,description).height();
         detailMaxScroll_=std::max(0,textHeight-body.height());detailScroll_=std::clamp(detailScroll_,0,detailMaxScroll_);
         p.save();p.setClipRect(body);p.setPen(text);p.drawText(QRect(body.x(),body.y()-detailScroll_,body.width(),std::max(body.height(),textHeight)),Qt::TextWordWrap|Qt::AlignTop,description);p.restore();
+        // Decorative hints outside the text clip, with no focus or hit targets.
+        p.setPen(QPen(muted,2*s,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        const qreal arrowX=body.center().x();
+        if(detailScroll_>0){
+            const qreal y=body.top()-11*s;
+            p.drawPolyline(QPolygonF{QPointF(arrowX-7*s,y+3*s),QPointF(arrowX,y-3*s),QPointF(arrowX+7*s,y+3*s)});
+        }
+        if(detailScroll_<detailMaxScroll_){
+            const qreal y=body.bottom()+11*s;
+            p.drawPolyline(QPolygonF{QPointF(arrowX-7*s,y-3*s),QPointF(arrowX,y+3*s),QPointF(arrowX+7*s,y-3*s)});
+        }
         font(16);label(QRect(margin,height()-int(45*s),width()-2*margin,int(32*s)),loc("Вверх / вниз — прокрутка    %1 — назад").arg(menu_->backLabel()),muted);return;
     }
     font(16,true);label(QRect(margin,int(17*s),width()-margin*2,int(30*s)),"KEGA REFUSION",accent);
