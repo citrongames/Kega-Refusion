@@ -40,7 +40,13 @@ try{
     auto player=input.mapping(ConsoleProfile::MegaDrive,0);player.deviceKey=id;input.setMapping(ConsoleProfile::MegaDrive,0,player);
     {
         MenuControlsPage dialog(input);dialog.resize(700,470);dialog.show();QApplication::processEvents();
-        auto* devices=dialog.findChild<QComboBox*>("menuControlDevice");check(devices&&devices->findData(id)>=0,"fixture pad missing");devices->setCurrentIndex(devices->findData(id));
+        auto* devices=dialog.findChild<QComboBox*>("menuControlDevice");check(devices&&devices->findData(id)>=0,"fixture pad missing");
+        check(devices->currentData()==QStringLiteral("auto"),"automatic gamepad must be selected by default");
+        check(devices->currentText().contains(input.devices().first().name),"automatic gamepad label omits resolved device");
+        // Refreshing the list must preserve Auto, not turn it into an explicit device.
+        input.devicesChanged();check(devices->currentData()==QStringLiteral("auto"),"device refresh lost Auto selection");
+        devices->setCurrentIndex(devices->findData(id));
+        input.devicesChanged();check(devices->currentData()==id,"device refresh lost explicit selection");
         if(argc==2)dialog.grab().save(QString::fromLocal8Bit(argv[1])+"/menu-controls-desktop.png");
         auto* table=dialog.findChild<QTableWidget*>("menuControlBindings");check(table,"desktop binding table missing");
         click(table,1,1,QEvent::MouseButtonPress);key(*table,Qt::Key_K);

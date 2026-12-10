@@ -46,12 +46,18 @@ MenuControlsPage::MenuControlsPage(InputManager& input,QWidget* parent)
     refreshDevices();table_->setCurrentCell(0,1);qApp->installEventFilter(this);
 }
 MenuControlsPage::~MenuControlsPage(){stop();qApp->removeEventFilter(this);}
-QString MenuControlsPage::deviceKey()const{return devices_->currentData().toString();}
+QString MenuControlsPage::deviceKey()const{
+    const auto selected=devices_->currentData().toString();
+    return selected==QStringLiteral("auto")?automaticDevice_:selected;
+}
 PlayerMapping& MenuControlsPage::draft(){const auto key=deviceKey();if(!drafts_.contains(key))drafts_.insert(key,input_.menuMapping(key));return drafts_[key];}
 void MenuControlsPage::refreshDevices(){
-    const auto selected=deviceKey();QSignalBlocker blocker(devices_);devices_->clear();
-    for(const auto& d:input_.devices())devices_->addItem(d.name,d.key);
-    if(devices_->count()==0)devices_->addItem(loc("Без геймпада"),QString());
+    const auto selected=devices_->currentData().toString();QSignalBlocker blocker(devices_);devices_->clear();
+    const auto available=input_.devices();
+    automaticDevice_=available.isEmpty()?QString():available.first().key;
+    const auto name=available.isEmpty()?loc("Без геймпада"):available.first().name;
+    devices_->addItem(loc("Авто (%1)").arg(name),QStringLiteral("auto"));
+    for(const auto& d:available)devices_->addItem(d.name,d.key);
     int index=devices_->findData(selected);devices_->setCurrentIndex(index<0?0:index);
     if(captureRow_>=0){stop();sequence_.clear();}refresh();
 }

@@ -46,6 +46,7 @@ private:
     QVector<int> sequence_;
     int captureRow_=-1,captureColumn_=0;
     QString captureDevice_;
+    QString automaticDevice_;
     QString deviceKey()const;
     PlayerMapping& draft();
     void refreshDevices();
