@@ -1,4 +1,5 @@
 #include "MenuControlsPage.h"
+#include "BindingTable.h"
 #include "input/BindingEditor.h"
 #include "i18n/Localization.h"
 #include <QApplication>
@@ -9,7 +10,6 @@
 #include <QKeySequence>
 #include <QLabel>
 #include <QMouseEvent>
-#include <QPushButton>
 #include <QSignalBlocker>
 #include <QTableWidget>
 #include <QTimer>
@@ -20,24 +20,21 @@ MenuControlsPage::MenuControlsPage(InputManager& input,QWidget* parent)
  :QWidget(parent),input_(input),keys_(input.menuMapping()){
     setObjectName("menuControlsPage");
     auto* layout=new QVBoxLayout(this);layout->setContentsMargins(0,0,0,0);
-    devices_=new QComboBox(this);devices_->setObjectName("menuControlDevice");layout->addWidget(devices_);
+    devices_=new QComboBox(this);devices_->setObjectName("menuControlDevice");devices_->setMinimumWidth(230);
+    auto* source=new QHBoxLayout;
+    source->addWidget(new QLabel(loc("Геймпад"),this));source->addWidget(devices_);source->addStretch(1);
+    layout->addLayout(source);
     table_=new QTableWidget(9,3,this);table_->setObjectName("menuControlBindings");
     table_->setHorizontalHeaderLabels({loc("Действие"),loc("Клавиатура"),loc("Геймпад")});
-    table_->verticalHeader()->hide();table_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    table_->setEditTriggers(QAbstractItemView::NoEditTriggers);table_->setSelectionMode(QAbstractItemView::SingleSelection);
+    configureBindingTable(table_,125);
+    table_->setToolTip(loc("Двойной щелчок — добавить назначение; третье заменяет самое старое. Средняя кнопка мыши — очистить оба назначения."));
     table_->viewport()->installEventFilter(this);layout->addWidget(table_,1);
-    auto* row=new QHBoxLayout;layout->addLayout(row);
-    auto add=[&](const char* title,auto callback){auto* button=new QPushButton(loc(title),this);row->addWidget(button);connect(button,&QPushButton::clicked,this,callback);return button;};
-    add("Назначить",[this]{sequence_.clear();begin(table_->currentRow(),table_->currentColumn());});
-    add("Назначить всё",[this]{stop();sequence_={0,1,2,3,4,5,6,7,8};begin(0,table_->currentColumn()==2?2:1);});
-    add("Очистить",[this]{clear(table_->currentRow(),table_->currentColumn());});
-    add("По умолчанию",[this]{stop();sequence_.clear();keys_=InputManager::defaultMenuMapping();draft()=keys_;
-        if(assignOpeningKey)assignOpeningKey(InputManager::defaultCommandKey(MenuCommand),true);
-        if(assignOpeningPad)assignOpeningPad(deviceKey(),{PadBinding::Automatic,0,0},true);
-        refresh();});
-    status_=new QLabel(this);status_->setWordWrap(true);status_->setMinimumHeight(36);layout->addWidget(status_);
+    connect(table_,&QTableWidget::currentCellChanged,this,[this](int row,int column){
+        if(captureRow_>=0&&(row!=captureRow_||column!=captureColumn_))cancelCapture();
+        emit stateChanged();
+    });
     timer_=new QTimer(this);timer_->setSingleShot(true);timer_->setInterval(10000);
-    connect(timer_,&QTimer::timeout,this,[this]{stop();sequence_.clear();status_->setText(loc("Назначение отменено или время ожидания истекло."));});
+    connect(timer_,&QTimer::timeout,this,[this]{stop();sequence_.clear();emit feedbackChanged(loc("Назначение отменено или время ожидания истекло."));});
     connect(devices_,&QComboBox::currentIndexChanged,this,[this]{stop();sequence_.clear();refresh();});
     connect(&input_,&InputManager::devicesChanged,this,&MenuControlsPage::refreshDevices);
     connect(&input_,&InputManager::captureCancelled,this,[this]{if(captureColumn_==2){stop();sequence_.clear();}});
@@ -69,19 +66,21 @@ void MenuControlsPage::refresh(){
             const auto binding=padMap.padBinding(target,slot);if(binding.kind!=PadBinding::None)pad.append(input_.bindingName(ConsoleProfile::MegaDrive,device,target,binding));}
         const QString values[]={target==MenuCommand?loc("Открыть меню"):InputManager::menuTargetName(target),keyboard.isEmpty()?QStringLiteral("—"):keyboard.join(" / "),pad.isEmpty()?QStringLiteral("—"):pad.join(" / ")};
         for(int col=0;col<3;++col){auto* cell=table_->item(row,col);if(!cell){cell=new QTableWidgetItem;table_->setItem(row,col,cell);}cell->setText(values[col]);cell->setToolTip(values[col]);
-            cell->setData(Qt::BackgroundRole,{});cell->setData(Qt::ForegroundRole,{});}
+            cell->setData(waitingForBindingRole,row==captureRow_&&col==captureColumn_);}
     }
-    if(captureRow_>=0){auto* cell=table_->item(captureRow_,captureColumn_);cell->setText(loc("Ожидание ввода…"));cell->setBackground(QColor(169,45,49));cell->setForeground(Qt::white);table_->clearSelection();}
+    emit stateChanged();
 }
 void MenuControlsPage::begin(int row,int column){
-    stop();if(row<0||column<1||column>2)return;
+    stop();if(row<0||column<0||column>2)return;
+    if(column==0)column=1;
+    table_->setCurrentCell(row,column);table_->scrollToItem(table_->item(row,column));
     const auto device=deviceKey();
-    if(column==2&&device.isEmpty()){status_->setText(loc("Для назначения кнопки подключите геймпад."));sequence_.clear();return;}
+    if(column==2&&device.isEmpty()){emit feedbackChanged(loc("Для назначения кнопки подключите геймпад."),true);sequence_.clear();return;}
     if(column==2&&targets()[row]==MenuCommand&&openingPadAvailable&&!openingPadAvailable(device)){
-        status_->setText(loc("Сначала выберите этот геймпад для порта консоли."));sequence_.clear();return;
+        emit feedbackChanged(loc("Сначала выберите этот геймпад для порта консоли."),true);sequence_.clear();return;
     }
     captureRow_=row;captureColumn_=column;captureDevice_=device;
-    status_->setStyleSheet(QStringLiteral("color: #24964b"));status_->setText(loc(column==1?"Нажмите клавишу или сочетание.":"Нажмите кнопку геймпада."));
+    emit feedbackChanged(loc(column==1?"Нажмите клавишу или сочетание.":"Нажмите кнопку геймпада."));
     refresh();timer_->start();if(column==2)input_.beginCapture(captureDevice_,0);
 }
 void MenuControlsPage::stop(){const bool pad=captureColumn_==2;captureRow_=-1;captureColumn_=0;
@@ -90,7 +89,7 @@ void MenuControlsPage::stop(){const bool pad=captureColumn_==2;captureRow_=-1;ca
     if(table_&&devices_)refresh();
 }
 void MenuControlsPage::advance(){
-    const int column=captureColumn_;stop();status_->clear();
+    const int column=captureColumn_;stop();emit feedbackChanged({});
     if(!sequence_.isEmpty()){sequence_.removeFirst();if(!sequence_.isEmpty())begin(sequence_.first(),column);}
 }
 void MenuControlsPage::clear(int row,int column){
@@ -118,13 +117,13 @@ bool MenuControlsPage::eventFilter(QObject* watched,QEvent* event){
     if(key->key()==Qt::Key_Shift||key->key()==Qt::Key_Control||key->key()==Qt::Key_Alt||key->key()==Qt::Key_AltGr||key->key()==Qt::Key_Meta)return true;
     int chord=InputManager::keyboardChord(*key);if(!chord||key->key()==Qt::Key_unknown)return true;
     if(targets()[captureRow_]==MenuCommand&&InputManager::reservedKeyboardKey(chord)){
-        status_->setText(loc("Эта клавиша или сочетание зарезервированы."));return true;
+        emit feedbackChanged(loc("Эта клавиша или сочетание зарезервированы."),true);return true;
     }
     assignKey(targets()[captureRow_],chord,!sequence_.isEmpty());
     advance();return true;
 }
 
-void MenuControlsPage::cancelCapture(){stop();sequence_.clear();status_->clear();}
+void MenuControlsPage::cancelCapture(){stop();sequence_.clear();emit feedbackChanged({});}
 void MenuControlsPage::hideEvent(QHideEvent* event){cancelCapture();QWidget::hideEvent(event);}
 
 QVector<int> MenuControlsPage::targets(){auto values=InputManager::menuTargets();values.prepend(MenuCommand);return values;}
@@ -165,4 +164,19 @@ void MenuControlsPage::assignPad(int target,const PadBinding& binding,bool repla
     // Opening stays in the existing command profile, never in the navigation store.
     combined.pad.remove(MenuCommand);combined.padSecondary.remove(MenuCommand);
     draft()=combined;
+}
+
+void MenuControlsPage::assignSelected(){sequence_.clear();begin(table_->currentRow(),table_->currentColumn());}
+void MenuControlsPage::startSequence(){
+    stop();sequence_.clear();for(int row=0;row<table_->rowCount();++row)sequence_.append(row);
+    begin(0,table_->currentColumn()==2?2:1);
+}
+void MenuControlsPage::skipCapture(){if(canSkip())advance();}
+void MenuControlsPage::clearSelected(int column){clear(table_->currentRow(),column);}
+bool MenuControlsPage::hasSelection()const{return table_->currentRow()>=0;}
+void MenuControlsPage::resetDefaults(){
+    cancelCapture();keys_=InputManager::defaultMenuMapping();draft()=keys_;
+    if(assignOpeningKey)assignOpeningKey(InputManager::defaultCommandKey(MenuCommand),true);
+    if(assignOpeningPad)assignOpeningPad(deviceKey(),{PadBinding::Automatic,0,0},true);
+    refresh();
 }

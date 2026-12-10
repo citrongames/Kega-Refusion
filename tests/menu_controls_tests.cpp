@@ -1,4 +1,5 @@
 #include "ui/MenuControlsPage.h"
+#include "ui/BindingTable.h"
 #include "ui/ControlsPage.h"
 #include <QTabBar>
 #include <QLabel>
@@ -72,7 +73,17 @@ try{
         check(!page.findChild<QPushButton*>("menuControlsButton"),"obsolete dialog button remains");
         tabs->setCurrentIndex(tabs->count()-1);auto* nav=page.findChild<MenuControlsPage*>();
         check(nav&&nav->isVisible()&&!nav->isWindow(),"interface editor is not embedded");
+        check(nav->findChildren<QPushButton*>().isEmpty(),"interface tab has a separate action row");
+        check(page.findChild<QPushButton*>("assignBinding")->isVisible(),"shared action row hidden in interface tab");
         auto* table=nav->findChild<QTableWidget*>("menuControlBindings");
+        check(table->alternatingRowColors()&&table->selectionBehavior()==QAbstractItemView::SelectRows,"binding table style differs");
+        check(dynamic_cast<BindingCellDelegate*>(table->itemDelegate()),"interface tab uses different capture renderer");
+        auto* commandTable=page.findChild<QTableWidget*>("commandMappingTable");
+        check(table->columnWidth(1)==commandTable->columnWidth(1)&&table->rowHeight(0)==commandTable->rowHeight(0),"binding dimensions differ from Commands");
+        if(argc==2){page.grab().save(QString::fromLocal8Bit(argv[1])+"/interface-tab.png");
+            tabs->setCurrentIndex(tabs->count()-2);QApplication::processEvents();page.grab().save(QString::fromLocal8Bit(argv[1])+"/commands-tab.png");
+            tabs->setCurrentIndex(tabs->count()-1);}
+
         click(table,1,1,QEvent::MouseButtonDblClick);key(*table,Qt::Key_H);
         check(input.menuMapping().keyboardBinding(4,1)==0,"tab saved before Apply");
         const auto state=page.viewState();check(state.interfaceControls,"interface tab not remembered");
@@ -120,7 +131,7 @@ try{
         check(!input.menuMapping(id).pad.contains(MenuCommand),"opening command leaked into navigation store");
         // Assign All replaces alternatives, rather than appending to them.
         table->setCurrentCell(0,1);
-        for(auto* button:nav->findChildren<QPushButton*>())if(button->text()==QString::fromUtf8("Назначить всё"))button->click();
+        page.findChild<QPushButton*>("assignSequence")->click();
         check(nav->capturing(),"Assign All did not start at opening row");key(*table,Qt::Key_L);nav->cancelCapture();
         check(page.apply()&&input.commandKey(MenuCommand)==Qt::Key_L&&!input.commandKey(MenuCommand,1),"Assign All retained opening alternatives");
         page.hide();

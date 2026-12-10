@@ -1,6 +1,7 @@
 #include "i18n/Localization.h"
 #include "ControlsPage.h"
 #include "MenuControlsPage.h"
+#include "BindingTable.h"
 #include "input/BindingEditor.h"
 #include "input/ControllerChoices.h"
 
@@ -55,32 +56,6 @@ QTableWidgetItem* cell(const QString& text, int target = -1) {
 constexpr int keyboardColumn = 1;
 constexpr int gamepadColumn = 2;
 constexpr int mouseColumn = 3;
-constexpr int waitingForBindingRole = Qt::UserRole + 1;
-
-class BindingCellDelegate final : public QStyledItemDelegate {
-public:
-    using QStyledItemDelegate::QStyledItemDelegate;
-    void paint(QPainter* painter, const QStyleOptionViewItem& option,
-               const QModelIndex& index) const override {
-        if (!index.data(waitingForBindingRole).toBool()) {
-            QStyledItemDelegate::paint(painter, option, index);
-            return;
-        }
-        // Native selection styles vary. Paint the waiting cell consistently,
-        // including when focus has moved from the table to the input handler.
-        painter->save();
-        painter->fillRect(option.rect, QColor(169, 45, 49));
-        QFont font = option.font;
-        font.setBold(true);
-        painter->setFont(font);
-        painter->setPen(Qt::white);
-        const QRect bounds = option.rect.adjusted(4, 0, -4, 0);
-        const QString text = painter->fontMetrics().elidedText(index.data().toString(),
-                                                               option.textElideMode, bounds.width());
-        painter->drawText(bounds, Qt::AlignLeading | Qt::AlignVCenter | Qt::TextSingleLine, text);
-        painter->restore();
-    }
-};
 
 }
 
@@ -242,18 +217,7 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     gameTable_->setHorizontalHeaderLabels(
         {Localization::text(QStringLiteral("Кнопка")), Localization::text(QStringLiteral("Клавиатура")),
          Localization::text(QStringLiteral("Геймпад")), Localization::text(QStringLiteral("Мышь"))});
-    gameTable_->verticalHeader()->hide();
-    gameTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    gameTable_->setSelectionMode(QAbstractItemView::SingleSelection);
-    gameTable_->setItemDelegate(new BindingCellDelegate(gameTable_));
-    gameTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    gameTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    gameTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
-    gameTable_->horizontalHeader()->resizeSection(1, 155);
-    gameTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    gameTable_->horizontalHeader()->setSectionResizeMode(3, QHeaderView::Fixed);
-    gameTable_->horizontalHeader()->resizeSection(3, 112);
-    gameTable_->setAlternatingRowColors(true);
+    configureBindingTable(gameTable_,155);
     gameLayout->addWidget(gameTable_, 5);
     gamePageLayout->addLayout(gameLayout, 1);
     mainLayout->addWidget(gamePage_, 1);
@@ -272,16 +236,7 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     commandTable_->setHorizontalHeaderLabels(
         {Localization::text(QStringLiteral("Команда")), Localization::text(QStringLiteral("Клавиатура")),
          Localization::text(QStringLiteral("Геймпад"))});
-    commandTable_->verticalHeader()->hide();
-    commandTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    commandTable_->setSelectionMode(QAbstractItemView::SingleSelection);
-    commandTable_->setItemDelegate(new BindingCellDelegate(commandTable_));
-    commandTable_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    commandTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    commandTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Fixed);
-    commandTable_->horizontalHeader()->resizeSection(1, 125);
-    commandTable_->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
-    commandTable_->setAlternatingRowColors(true);
+    configureBindingTable(commandTable_,125);
     commandLayout->addWidget(commandTable_);
     mainLayout->addWidget(commandPage_, 1);
     commandPage_->hide();
@@ -338,6 +293,8 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     feedback_->setWordWrap(true);
     feedback_->setMinimumHeight(28);
     mainLayout->addWidget(feedback_);
+    connect(menuPage_,&MenuControlsPage::feedbackChanged,this,&ControlsPage::setFeedback);
+    connect(menuPage_,&MenuControlsPage::stateChanged,this,&ControlsPage::updateActionButtons);
 
     connect(profileBox_, qOverload<int>(&QComboBox::currentIndexChanged), this,
             [this] { stopCapture(); refreshContents(); });
@@ -471,6 +428,7 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
         beginCaptureFor(target);
     });
     connect(assignButton_, &QPushButton::clicked, this, [this] {
+        if(menuTabSelected()){menuPage_->assignSelected();return;}
         stopCapture();
         if (selectedTarget_ >= 0)
             beginCaptureFor(selectedTarget_, (commandTabSelected() ? commandTable_ : gameTable_)->currentColumn());
@@ -480,12 +438,15 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     connect(skipButton_, &QPushButton::clicked,
             this, &ControlsPage::skipCapture);
     connect(clearKeyButton_, &QPushButton::clicked, this, [this] {
-        clearBinding(selectedTarget_, keyboardColumn);
+        if(menuTabSelected())menuPage_->clearSelected(keyboardColumn);
+        else clearBinding(selectedTarget_, keyboardColumn);
     });
     connect(clearButton_, &QPushButton::clicked, this, [this] {
-        clearBinding(selectedTarget_, gamepadColumn);
+        if(menuTabSelected())menuPage_->clearSelected(gamepadColumn);
+        else clearBinding(selectedTarget_, gamepadColumn);
     });
     connect(defaultsButton, &QPushButton::clicked, this, [this] {
+        if(menuTabSelected()){menuPage_->resetDefaults();return;}
         stopCapture();
         if (commandTabSelected()) {
             auto visibleCommands=commands;visibleCommands.removeAll(MenuCommand);
@@ -663,7 +624,8 @@ bool ControlsPage::menuTabSelected() const {
 void ControlsPage::updateTabPages(){
     const bool menu=menuTabSelected(),command=commandTabSelected();
     gamePage_->setVisible(!menu&&!command);commandPage_->setVisible(command);menuPage_->setVisible(menu);
-    mappingActions_->setVisible(!menu);feedback_->setVisible(!menu&&!externalFeedback_);
+    mappingActions_->setVisible(true);feedback_->setVisible(!externalFeedback_);
+    updateActionButtons();
     if(menu)menuPage_->refreshBindings();
 }
 void ControlsPage::refreshPlayerChoices() {
@@ -1019,6 +981,16 @@ void ControlsPage::onMouseChanged(int target, int slot, int button) {
 }
 
 void ControlsPage::updateActionButtons() {
+    if(menuTabSelected()){
+        assignButton_->setEnabled(menuPage_->hasSelection());
+        sequenceButton_->setEnabled(true);
+        skipButton_->setEnabled(menuPage_->canSkip());
+        clearKeyButton_->setVisible(true);
+        clearKeyButton_->setEnabled(menuPage_->hasSelection());
+        clearButton_->setEnabled(menuPage_->hasSelection());
+        diagram_->setSelectedTarget(-1,false);
+        return;
+    }
     if (!assignButton_) return;
     const bool gamePage = !commandTabSelected();
     const bool targetSelected = selectedTarget_ >= 0;
@@ -1033,7 +1005,7 @@ void ControlsPage::updateActionButtons() {
 
 void ControlsPage::setFeedback(const QString& message, bool warning) {
     feedback_->setText(message);
-    feedback_->setVisible(!externalFeedback_ && !menuTabSelected());
+    feedback_->setVisible(!externalFeedback_);
     emit feedbackChanged(message, warning);
     const QColor color = warning
         ? (palette().color(QPalette::Base).lightness() < 128
@@ -1244,6 +1216,7 @@ void ControlsPage::beginCaptureFor(int target, int column) {
 }
 
 void ControlsPage::startSequence() {
+    if(menuTabSelected()){menuPage_->startSequence();return;}
     stopCapture();
     sequenceColumn_ = (commandTabSelected() ? commandTable_ : gameTable_)->currentColumn();
     sequence_ = commandTabSelected() ? commands : activeGameTargets();
@@ -1267,6 +1240,7 @@ void ControlsPage::advanceSequence() {
 }
 
 void ControlsPage::skipCapture() {
+    if(menuTabSelected()){menuPage_->skipCapture();return;}
     if (captureTarget_ < 0 || sequence_.isEmpty()) return;
     skipping_ = true;
     setCaptureTarget(-1);

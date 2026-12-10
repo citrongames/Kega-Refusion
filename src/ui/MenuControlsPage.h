@@ -5,7 +5,6 @@
 #include <functional>
 class QComboBox;
 class QTableWidget;
-class QLabel;
 class QTimer;
 // Navigation drafts are local; the opening command reuses ControlsPage drafts.
 class MenuControlsPage final : public QWidget {
@@ -14,6 +13,13 @@ public:
     explicit MenuControlsPage(InputManager& input,QWidget* parent=nullptr);
     ~MenuControlsPage() override;
     void apply();
+    void assignSelected();
+    void startSequence();
+    void skipCapture();
+    void clearSelected(int column);
+    void resetDefaults();
+    bool hasSelection() const;
+    bool canSkip() const { return captureRow_>=0&&!sequence_.isEmpty(); }
     void cancelCapture();
     bool capturing() const { return captureRow_>=0 || !sequence_.isEmpty(); }
     std::function<PlayerMapping(const QString&)> openingMapping;
@@ -21,6 +27,9 @@ public:
     std::function<bool(int,bool)> assignOpeningKey;
     std::function<void(const QString&,const PadBinding&,bool)> assignOpeningPad;
     void refreshBindings() { refresh(); }
+signals:
+    void feedbackChanged(const QString& message,bool warning=false);
+    void stateChanged();
 protected:
     bool eventFilter(QObject* watched,QEvent* event) override;
     void hideEvent(QHideEvent* event) override;
@@ -31,7 +40,6 @@ private:
     InputManager& input_;
     QComboBox* devices_;
     QTableWidget* table_;
-    QLabel* status_;
     QTimer* timer_;
     QMap<QString,PlayerMapping> drafts_;
     PlayerMapping keys_;
