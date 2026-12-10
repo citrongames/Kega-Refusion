@@ -287,9 +287,28 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     commandPage_->hide();
 
     menuPage_=new MenuControlsPage(input_,this);mainLayout->addWidget(menuPage_,1);menuPage_->hide();
-    connect(menuPage_,&MenuControlsPage::menuCommandRequested,this,[this]{
-        tabs_->setCurrentIndex(tabs_->count()-2);selectTarget(MenuCommand);
-    });
+    menuPage_->openingMapping=[this](const QString& device){
+        const int player=openingPlayer(device);
+        const int key=int(selectedProfile())*int(MaxControllerPlayers)+player;
+        auto m=player<0?PlayerMapping{}:drafts_.value(key,input_.mapping(selectedProfile(),player));
+        m.keyboard[MenuCommand]=commandKeyDrafts_.value(MenuCommand).value(0);
+        m.keyboardSecondary[MenuCommand]=commandKeyDrafts_.value(MenuCommand).value(1);
+        return m;
+    };
+    menuPage_->openingPadAvailable=[this](const QString& device){return openingPlayer(device)>=0;};
+    menuPage_->assignOpeningKey=[this](int key,bool replace){
+        return onKeyboardChanged(MenuCommand,QKeySequence(key),replace);
+    };
+    menuPage_->assignOpeningPad=[this](const QString& device,const PadBinding& binding,bool replace){
+        const int player=openingPlayer(device);
+        if(player<0)return;
+        if(binding.kind==PadBinding::None){
+            const int key=int(selectedProfile())*int(MaxControllerPlayers)+player;
+            auto m=drafts_.value(key,input_.mapping(selectedProfile(),player));
+            m.setPadBinding(MenuCommand,0,{});m.setPadBinding(MenuCommand,1,{});
+            drafts_[key]=m;dirty_.insert(key);
+        }else assignPadBinding(player,MenuCommand,binding,replace);
+    };
     mappingActions_=new QWidget(this);
     auto* actionRow = new QHBoxLayout(mappingActions_);actionRow->setContentsMargins(0,0,0,0);
     assignButton_ = new QPushButton(Localization::text(QStringLiteral("Назначить")), this);
@@ -469,14 +488,18 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     connect(defaultsButton, &QPushButton::clicked, this, [this] {
         stopCapture();
         if (commandTabSelected()) {
-            for (int command : commands)
+            auto visibleCommands=commands;visibleCommands.removeAll(MenuCommand);
+            for (int command : visibleCommands)
                 commandKeyDrafts_[command] = {InputManager::defaultCommandKey(command), 0};
             dirtyCommandKeys_ = true;
-            for (int command : commands)
-                clearGameKeyConflicts(commandKeyDrafts_.value(command).value(0));
+            for (int command : visibleCommands) {
+                const int key=commandKeyDrafts_.value(command).value(0);
+                clearCommandKeyConflicts(key,command);
+                clearGameKeyConflicts(key);
+            }
             auto& mapping = draft();
             const auto defaults = InputManager::defaultMapping(selectedProfile(), selectedPlayer());
-            for (int command : commands)
+            for (int command : visibleCommands)
                 for (int slot = 0; slot < 2; ++slot)
                     mapping.setPadBinding(command, slot, defaults.padBinding(command, slot));
             dirty_.insert(draftKey());
@@ -530,6 +553,9 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
 ControlsPage::~ControlsPage() {
     qApp->removeEventFilter(this);
     stopCapture();
+    // The embedded editor callbacks reference this page and its draft/device widgets.
+    delete menuPage_;
+    menuPage_=nullptr;
 }
 
 ControlsPage::ViewState ControlsPage::viewState() const {
@@ -638,6 +664,7 @@ void ControlsPage::updateTabPages(){
     const bool menu=menuTabSelected(),command=commandTabSelected();
     gamePage_->setVisible(!menu&&!command);commandPage_->setVisible(command);menuPage_->setVisible(menu);
     mappingActions_->setVisible(!menu);feedback_->setVisible(!menu&&!externalFeedback_);
+    if(menu)menuPage_->refreshBindings();
 }
 void ControlsPage::refreshPlayerChoices() {
     const bool wasMenu=menuTabSelected();
@@ -877,9 +904,10 @@ void ControlsPage::fillGameTable() {
 void ControlsPage::fillCommandTable() {
     const PlayerMapping mapping = displayMapping();
     commandTable_->clearContents();
-    commandTable_->setRowCount(commands.size());
-    for (int row = 0; row < commands.size(); ++row) {
-        const int target = commands[row];
+    auto visible=commands;visible.removeAll(MenuCommand);
+    commandTable_->setRowCount(visible.size());
+    for (int row = 0; row < visible.size(); ++row) {
+        const int target = visible[row];
         commandTable_->setRowHeight(row, 30);
         commandTable_->setItem(row, 0, cell(commandName(target), target));
         commandTable_->setItem(row, 1, cell(keyboardName(commandKeyDrafts_.value(target).value(0), commandKeyDrafts_.value(target).value(1))));
@@ -1068,7 +1096,8 @@ void ControlsPage::clearCommandKeyConflicts(int key, int exceptTarget) {
     }
 }
 
-bool ControlsPage::onKeyboardChanged(int target, const QKeySequence& sequence) {
+bool ControlsPage::onKeyboardChanged(int target, const QKeySequence& sequence, bool replace) {
+    replace |= !sequence_.isEmpty();
     if (refreshing_ || target < 0) return false;
     const int key = sequence.isEmpty() ? 0 : sequence[0].toCombined();
     const auto modifiers = sequence.isEmpty() ? Qt::NoModifier
@@ -1084,7 +1113,7 @@ bool ControlsPage::onKeyboardChanged(int target, const QKeySequence& sequence) {
     }
     const bool duplicate = target >= 16 ? commandKeyDrafts_.value(target).contains(key)
         : draft().keyboardBinding(target, 0) == key || draft().keyboardBinding(target, 1) == key;
-    if (key && sequence_.isEmpty() && duplicate) {
+    if (key && !replace && duplicate) {
         setFeedback(Localization::text(QStringLiteral("Клавиша назначена.")));
         return true;
     }
@@ -1094,7 +1123,7 @@ bool ControlsPage::onKeyboardChanged(int target, const QKeySequence& sequence) {
             clearGameKeyConflicts(key);
         }
         commandKeyDrafts_[target] = updatedKeys(commandKeyDrafts_.value(target).value(0),
-                                              commandKeyDrafts_.value(target).value(1), key, !sequence_.isEmpty());
+                                              commandKeyDrafts_.value(target).value(1), key, replace);
         dirtyCommandKeys_ = true;
     } else {
         if (key) {
@@ -1102,7 +1131,7 @@ bool ControlsPage::onKeyboardChanged(int target, const QKeySequence& sequence) {
             clearCommandKeyConflicts(key);
         }
         const auto keys = updatedKeys(draft().keyboardBinding(target, 0), draft().keyboardBinding(target, 1),
-                                      key, !sequence_.isEmpty());
+                                      key, replace);
         draft().setKeyboardBinding(target, 0, keys[0]);
         draft().setKeyboardBinding(target, 1, keys[1]);
         dirty_.insert(draftKey());
@@ -1218,6 +1247,7 @@ void ControlsPage::startSequence() {
     stopCapture();
     sequenceColumn_ = (commandTabSelected() ? commandTable_ : gameTable_)->currentColumn();
     sequence_ = commandTabSelected() ? commands : activeGameTargets();
+    if(commandTabSelected())sequence_.removeAll(MenuCommand);
     sequenceIndex_ = 0;
     if (!sequence_.isEmpty())
         beginCaptureFor(sequence_.first(), sequenceColumn_);
@@ -1259,12 +1289,24 @@ void ControlsPage::stopCapture() {
     updateActionButtons();
 }
 
-void ControlsPage::onCaptured(const PadBinding& binding) {
-    if (captureTarget_ < 0 || captureColumn_ == keyboardColumn || captureColumn_ == mouseColumn) return;
-    const int target = captureTarget_;
-    setCaptureTarget(-1);
-    const QString deviceKey = captureDeviceKey();
+int ControlsPage::openingPlayer(const QString& device) const {
+    if(device.isEmpty())return selectedPlayer();
+    const auto devices=resolvedDeviceKeys();
+    int fallback=-1;
+    for(int row=0;row<playerBox_->count();++row){
+        const int player=playerBox_->itemData(row).toInt();
+        if(devices.value(player)!=device)continue;
+        if(fallback<0)fallback=player;
+        const int key=int(selectedProfile())*int(MaxControllerPlayers)+player;
+        const auto mapping=drafts_.value(key,input_.mapping(selectedProfile(),player));
+        if(mapping.connected)return player;
+    }
+    return fallback;
+}
+
+void ControlsPage::assignPadBinding(int assignedPlayer,int target,const PadBinding& binding,bool replace) {
     const auto deviceKeys=resolvedDeviceKeys();
+    const QString deviceKey=deviceKeys.value(assignedPlayer);
     QVector<PlayerMapping> mappings;
     QVector<QVector<int>> targets;
     for(int player=0;player<int(MaxControllerPlayers);++player){
@@ -1273,12 +1315,19 @@ void ControlsPage::onCaptured(const PadBinding& binding) {
         const auto type=selectedAdapter()==ControllerAdapter::None&&!selectedJCartPlayer(player)?mappings.last().controllerType:ControllerType::Pad;
         targets.push_back(InputManager::gameTargets(selectedProfile(),mappings.last().sixButton,type));
     }
-    const auto changed=BindingEditor::assignPad(input_,selectedProfile(),selectedPlayer(),target,deviceKey,
-                                               deviceKeys,targets,mappings,binding,!sequence_.isEmpty());
+    const auto changed=BindingEditor::assignPad(input_,selectedProfile(),assignedPlayer,target,deviceKey,
+                                               deviceKeys,targets,mappings,binding,replace);
     for(int player:changed){
         const int key=int(selectedProfile())*int(MaxControllerPlayers)+player;
         drafts_[key]=mappings[player];dirty_.insert(key);
     }
+}
+
+void ControlsPage::onCaptured(const PadBinding& binding) {
+    if (captureTarget_ < 0 || captureColumn_ == keyboardColumn || captureColumn_ == mouseColumn) return;
+    const int target = captureTarget_;
+    setCaptureTarget(-1);
+    assignPadBinding(selectedPlayer(),target,binding,!sequence_.isEmpty());
     refreshPadLabels();
     if (sequence_.isEmpty()) {
         setFeedback(Localization::text(QStringLiteral("Назначено: %1")).arg(InputManager::bindingName(binding)));

@@ -2044,6 +2044,7 @@
     "Ожидание ввода…": "Waiting for input…",
     "Подтвердить": "Confirm",
     "Действие": "Action",
-    "Открытие интерфейса: Команды → Меню": "Open interface: Commands → Menu"
+    "Открыть меню": "Open menu",
+    "Сначала выберите этот геймпад для порта консоли.": "First assign this gamepad to a console port."
   }
 }

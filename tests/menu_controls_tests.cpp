@@ -26,6 +26,7 @@ static void key(QWidget& widget,int code,Qt::KeyboardModifiers mods=Qt::NoModifi
     QApplication::sendEvent(&widget,&press);QApplication::sendEvent(&widget,&release);
 }
 static void click(QTableWidget* table,int row,int column,QEvent::Type type,Qt::MouseButton button=Qt::LeftButton){
+    table->scrollToItem(table->item(row,column));
     const QPoint p=table->visualItemRect(table->item(row,column)).center();
     QMouseEvent event(type,p,table->viewport()->mapToGlobal(p),button,button,Qt::NoModifier);QApplication::sendEvent(table->viewport(),&event);
 }
@@ -35,27 +36,30 @@ try{
     const int device=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN,2,12,1);check(device>=0,"virtual controller");
     auto* pad=SDL_JoystickOpen(device);input.poll();QString id;for(const auto& d:input.devices())if(d.instanceId==SDL_JoystickInstanceID(pad))id=d.key;
     check(!id.isEmpty(),"virtual device not listed");
+    auto player=input.mapping(ConsoleProfile::MegaDrive,0);player.deviceKey=id;input.setMapping(ConsoleProfile::MegaDrive,0,player);
     {
         MenuControlsPage dialog(input);dialog.resize(700,470);dialog.show();QApplication::processEvents();
         auto* devices=dialog.findChild<QComboBox*>("menuControlDevice");check(devices&&devices->findData(id)>=0,"fixture pad missing");devices->setCurrentIndex(devices->findData(id));
         if(argc==2)dialog.grab().save(QString::fromLocal8Bit(argv[1])+"/menu-controls-desktop.png");
         auto* table=dialog.findChild<QTableWidget*>("menuControlBindings");check(table,"desktop binding table missing");
-        click(table,0,1,QEvent::MouseButtonPress);key(*table,Qt::Key_K);
-        check(table->item(0,1)->text().contains("Up"),"single click began capture");
-        click(table,0,1,QEvent::MouseButtonDblClick);key(*table,Qt::Key_K,Qt::ControlModifier);
-        check(table->item(0,1)->text().contains("Ctrl+K"),"keyboard chord not captured");
+        click(table,1,1,QEvent::MouseButtonPress);key(*table,Qt::Key_K);
+        check(table->item(1,1)->text().contains("Up"),"single click began capture");
+        click(table,1,1,QEvent::MouseButtonDblClick);key(*table,Qt::Key_K,Qt::ControlModifier);
+        check(table->item(1,1)->text().contains("Ctrl+K"),"keyboard chord not captured");
         dialog.hide();
     }
     check(input.menuMapping().keyboardBinding(4,0)==Qt::Key_Up,"cancel saved draft");
     {
         MenuControlsPage dialog(input);dialog.resize(700,470);dialog.show();QApplication::processEvents();
         auto* devices=dialog.findChild<QComboBox*>("menuControlDevice");check(devices&&devices->findData(id)>=0,"fixture pad missing");devices->setCurrentIndex(devices->findData(id));auto* table=dialog.findChild<QTableWidget*>();
-        click(table,0,2,QEvent::MouseButtonDblClick);key(*table,Qt::Key_Z);check(input.capturing(),"keyboard completed pad capture");
+        click(table,1,2,QEvent::MouseButtonDblClick);key(*table,Qt::Key_Z);check(input.capturing(),"keyboard completed pad capture");
         SDL_JoystickSetVirtualButton(pad,6,1);input.poll();SDL_JoystickSetVirtualButton(pad,6,0);input.poll();
         check(!input.capturing(),"pad capture did not complete");
-        click(table,4,1,QEvent::MouseButtonDblClick);key(*table,Qt::Key_K,Qt::ControlModifier);
-        click(table,4,1,QEvent::MouseButtonPress,Qt::MiddleButton);
-        check(table->item(4,1)->text()==QString::fromUtf8("—"),"middle click did not clear both slots");
+        click(table,5,1,QEvent::MouseButtonDblClick);key(*table,Qt::Key_K,Qt::ControlModifier);
+        click(table,5,1,QEvent::MouseButtonPress,Qt::MiddleButton);
+        check(table->item(5,1)->text()==QString::fromUtf8("—"),"middle click did not clear both slots");
+        click(table,6,1,QEvent::MouseButtonDblClick);key(*table,Qt::Key_Escape);
+        check(!dialog.capturing()&&table->item(6,1)->text().contains("Esc"),"navigation must allow Escape");
         dialog.apply();
     }
     check(input.menuMapping(id).padBinding(4,0)==PadBinding{PadBinding::Automatic,0,0}&&input.menuMapping(id).padBinding(4,1)==PadBinding{PadBinding::Button,6,0},"pad draft not applied as alternative");
@@ -69,18 +73,56 @@ try{
         tabs->setCurrentIndex(tabs->count()-1);auto* nav=page.findChild<MenuControlsPage*>();
         check(nav&&nav->isVisible()&&!nav->isWindow(),"interface editor is not embedded");
         auto* table=nav->findChild<QTableWidget*>("menuControlBindings");
-        click(table,0,1,QEvent::MouseButtonDblClick);key(*table,Qt::Key_H);
+        click(table,1,1,QEvent::MouseButtonDblClick);key(*table,Qt::Key_H);
         check(input.menuMapping().keyboardBinding(4,1)==0,"tab saved before Apply");
         const auto state=page.viewState();check(state.interfaceControls,"interface tab not remembered");
         tabs->setCurrentIndex(0);page.setViewState(state);check(nav->isVisible(),"interface tab restore");
         check(page.apply()&&input.menuMapping().keyboardBinding(4,1)==Qt::Key_H,"parent Apply did not save menu draft");
-        click(table,0,1,QEvent::MouseButtonDblClick);check(nav->capturing(),"keyboard capture did not begin");
+        click(table,1,1,QEvent::MouseButtonDblClick);check(nav->capturing(),"keyboard capture did not begin");
         tabs->setCurrentIndex(tabs->count()-2);check(!nav->capturing()&&!input.capturing(),"switching tab left capture running");
-        tabs->setCurrentIndex(tabs->count()-1);nav->findChild<QLabel*>("menuCommandLink")->linkActivated("menu");
-        check(tabs->currentIndex()==tabs->count()-2,"menu shortcut link did not select Commands");
-        // Locate by the selected target, independent of the table's display name.
-        bool menuSelected=false;for(auto* candidate:page.findChildren<QTableWidget*>())if(candidate->isVisible()&&candidate->currentRow()>=0){auto* cell=candidate->item(candidate->currentRow(),0);menuSelected|=cell&&cell->data(Qt::UserRole).toInt()==MenuCommand;}
-        check(menuSelected,"shortcut link did not select existing Menu command");
+        for(auto* candidate:page.findChildren<QTableWidget*>())if(candidate!=table)
+            for(int row=0;row<candidate->rowCount();++row){auto* cell=candidate->item(row,0);
+                check(!cell||cell->data(Qt::UserRole).toInt()!=MenuCommand,"opening command duplicated in Commands");}
+        tabs->setCurrentIndex(tabs->count()-1);
+        check(!nav->findChild<QLabel*>("menuCommandLink"),"obsolete shortcut link remains");
+        auto* devices=nav->findChild<QComboBox*>("menuControlDevice");devices->setCurrentIndex(devices->findData(id));
+        auto assignKey=[&](int row,int code){click(table,row,1,QEvent::MouseButtonDblClick);key(*table,code);};
+        // Opening is the original command, including cross-profile game/hotkey conflict removal.
+        assignKey(0,Qt::Key_H);
+        check(!table->item(1,1)->text().contains("H"),"opening did not remove navigation key conflict");
+        assignKey(0,Qt::Key_H);
+        check(!table->item(0,1)->text().contains(" / "),"same opening key created duplicate");
+        assignKey(0,Qt::Key_J);assignKey(0,Qt::Key_K);
+        check(table->item(0,1)->text()=="J / K","third opening key must evict oldest");
+        assignKey(1,Qt::Key_J);
+        check(table->item(0,1)->text()=="K","navigation did not remove opening key conflict");
+        const int pauseKey=input.commandKey(PauseCommand);
+        check(pauseKey!=0,"fixture pause key");assignKey(0,pauseKey);
+        check(page.apply(),"opening command keyboard apply failed");
+        check(input.commandKey(MenuCommand)==Qt::Key_K&&input.commandKey(MenuCommand,1)==pauseKey,"opening is not existing MenuCommand");
+        check(!input.commandKey(PauseCommand),"opening did not remove command key conflict");
+        const int gameKey=input.mapping(ConsoleProfile::MegaDrive,0).keyboardBinding(0,0);
+        check(gameKey!=0,"fixture game key");assignKey(0,gameKey);check(page.apply(),"game conflict apply");
+        check(!input.mapping(ConsoleProfile::MegaDrive,0).keyboardBinding(0,0),"opening did not remove game key conflict");
+        auto assignPad=[&](int row,int button){click(table,row,2,QEvent::MouseButtonDblClick);
+            check(input.capturing(),"opening pad capture did not begin");
+            SDL_JoystickSetVirtualButton(pad,button,1);input.poll();
+            SDL_JoystickSetVirtualButton(pad,button,0);input.poll();};
+        assignPad(0,0);assignPad(0,0);
+        check(!table->item(0,2)->text().contains(" / "),"same opening pad created duplicate");
+        check(table->item(5,2)->text()==QString::fromUtf8("—"),"opening did not remove Auto navigation conflict");
+        check(page.apply(),"opening pad apply failed");
+        check(input.mapping(ConsoleProfile::MegaDrive,0).padBinding(MenuCommand,0)==PadBinding{PadBinding::Button,0,0},"opening pad not stored in command profile");
+        check(input.mapping(ConsoleProfile::MegaDrive,0).padBinding(0,0).kind==PadBinding::None,"opening did not remove Auto game conflict");
+        assignPad(5,0);
+        check(table->item(0,2)->text()==QString::fromUtf8("—"),"navigation did not remove opening pad conflict");
+        check(page.apply(),"reverse pad conflict apply failed");
+        check(!input.menuMapping(id).pad.contains(MenuCommand),"opening command leaked into navigation store");
+        // Assign All replaces alternatives, rather than appending to them.
+        table->setCurrentCell(0,1);
+        for(auto* button:nav->findChildren<QPushButton*>())if(button->text()==QString::fromUtf8("Назначить всё"))button->click();
+        check(nav->capturing(),"Assign All did not start at opening row");key(*table,Qt::Key_L);nav->cancelCapture();
+        check(page.apply()&&input.commandKey(MenuCommand)==Qt::Key_L&&!input.commandKey(MenuCommand,1),"Assign All retained opening alternatives");
         page.hide();
     }
     input.setMenuMapping(id,InputManager::defaultMenuMapping());

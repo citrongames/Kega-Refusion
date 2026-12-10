@@ -79,7 +79,9 @@ private:
     void updateActionButtons();
     void setFeedback(const QString& message, bool warning = false);
     void selectFailure(int profile, int player, bool commandTab = false);
-    bool onKeyboardChanged(int target, const QKeySequence& sequence);
+    bool onKeyboardChanged(int target, const QKeySequence& sequence, bool replace = false);
+    int openingPlayer(const QString& device) const;
+    void assignPadBinding(int player, int target, const PadBinding& binding, bool replace);
     void clearGameKeyConflicts(int key, int profileFilter = -1, int exceptPlayer = -1,
                                int exceptTarget = -1);
     void clearCommandKeyConflicts(int key, int exceptTarget = -1);

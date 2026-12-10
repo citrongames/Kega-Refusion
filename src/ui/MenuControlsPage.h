@@ -2,11 +2,12 @@
 #include "input/InputManager.h"
 #include <QWidget>
 #include <QMap>
+#include <functional>
 class QComboBox;
 class QTableWidget;
 class QLabel;
 class QTimer;
-// Edits UI-only bindings; game/command profiles are never part of these drafts.
+// Navigation drafts are local; the opening command reuses ControlsPage drafts.
 class MenuControlsPage final : public QWidget {
     Q_OBJECT
 public:
@@ -15,12 +16,18 @@ public:
     void apply();
     void cancelCapture();
     bool capturing() const { return captureRow_>=0 || !sequence_.isEmpty(); }
-signals:
-    void menuCommandRequested();
+    std::function<PlayerMapping(const QString&)> openingMapping;
+    std::function<bool(const QString&)> openingPadAvailable;
+    std::function<bool(int,bool)> assignOpeningKey;
+    std::function<void(const QString&,const PadBinding&,bool)> assignOpeningPad;
+    void refreshBindings() { refresh(); }
 protected:
     bool eventFilter(QObject* watched,QEvent* event) override;
     void hideEvent(QHideEvent* event) override;
 private:
+    static QVector<int> targets();
+    void assignKey(int target,int key,bool replace);
+    void assignPad(int target,const PadBinding& binding,bool replace);
     InputManager& input_;
     QComboBox* devices_;
     QTableWidget* table_;
