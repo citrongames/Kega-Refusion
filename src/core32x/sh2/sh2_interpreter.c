@@ -246,10 +246,10 @@ static inline __attribute__((always_inline)) void cache_store(SH2 *s,unsigned in
 }
 /* Translation metadata is not architectural state. Discard translated
  * code only when removing a line would actually change its instruction words. */
-static void cache_discard_code(KegaSh2 *c,unsigned index) {
+static void cache_discard_code_mask(KegaSh2 *c,unsigned index,unsigned mask) {
     c->cache_fast_tag[index&63]=UINT32_MAX;
 #ifdef KEGA_SH2_DRC
-    if(c->cache_code[index] && !(c->cache_tags[index]&0x80000)) {
+    if(mask && !(c->cache_tags[index]&0x80000)) {
         uint32_t a=(c->cache_tags[index]<<10)|((index&63)<<4);
         if(c->host.can_idle_fetch && !c->host.can_idle_fetch(c->host.user,c,a,16)) {
             kega_sh2_drc_flush();c->cache_code[index]=0;return;
@@ -260,7 +260,7 @@ static void cache_discard_code(KegaSh2 *c,unsigned index) {
         const uint8_t *mapped=plain?plain+offset:page?(const uint8_t *)(page+((a&0xffff)/2)):NULL;
         /* Purging an unchanged native line need not peek eight separate words. */
         if(!mapped || memcmp(c->core.data_array+index*16,mapped,16)) {
-            for(unsigned n=0;n<8;n++)if((c->cache_code[index]&(1u<<n)) &&
+            for(unsigned n=0;n<8;n++)if((mask&(1u<<n)) &&
                 cache_value(&c->core,index,a+n*2,2)!=bus_fetch16(&c->core,a+n*2)) {
                 kega_sh2_drc_flush();break;
             }
@@ -268,6 +268,9 @@ static void cache_discard_code(KegaSh2 *c,unsigned index) {
     }
 #endif
     c->cache_code[index]=0;
+}
+static void cache_discard_code(KegaSh2 *c,unsigned index) {
+    cache_discard_code_mask(c,index,c->cache_code[index]);
 }
 static unsigned cache_fill(KegaSh2 *c,SH2 *s,uint32_t a,unsigned ccr) {
     unsigned index=cache_victim(c,(a>>4)&63,ccr);
@@ -306,7 +309,16 @@ void kega_sh2_cache_control(KegaSh2 *c,unsigned value) {
     for(unsigned n=0;n<count;n++) {cache_discard_code(c,n);c->cache_tags[n]=0x80000;}
     if(count)memset(c->cache_lru,0,sizeof(c->cache_lru));
 #ifdef KEGA_SH2_DRC
-    if((value^cache_ccr(&c->core))&1)kega_sh2_drc_flush();
+    if(!count && ((value^cache_ccr(&c->core))&1)) {
+        /* CE changes the instruction source, not necessarily its bytes. On
+         * disable, validate translated cached words against memory. On enable
+         * without purge, uncached translations may exist for any resident word.
+         * Keep both CPUs' translations when the new view is identical. Literal
+         * loads and instruction allocation guards test the live cache state. */
+        bool enabling=(value&1)!=0;
+        for(unsigned n=0;n<256;n++)
+            cache_discard_code_mask(c,n,enabling?255u:c->cache_code[n]);
+    }
 #endif
 }
 static inline __attribute__((always_inline)) void cache_write(SH2 *s,uint32_t a,uint32_t v,unsigned size) {

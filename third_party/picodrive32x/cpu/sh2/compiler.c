@@ -3931,7 +3931,8 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
 
     case OP_LOAD_POOL:
 #if PROPAGATE_CONSTANTS
-      if ((opd->imm >= 0x20000000u || !(sh2->peri_regs[0x90/4]&0x100)) &&
+      /* Cacheable literals must remain live across CCR enable/disable. */
+      if (opd->imm >= 0x20000000u &&
           ((opd->imm && opd->imm >= base_pc && opd->imm < end_literals) ||
            p32x_sh2_mem_is_rom(opd->imm, sh2)))
       {

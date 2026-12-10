@@ -1,7 +1,8 @@
 # Starfrag 32X: issue #6 audio and performance audit
 
 Date: 2026-12-10. Investigated at `810e886f2e665e6cbf367cdaade46bd80c9ba663`.
-This is an investigation, not a shipped fix. Production sources and ROM were not modified.
+The initial investigation below was followed by the authorized implementation and
+validation recorded at the end. The ROM was not modified.
 
 ## Scope and conclusion
 
@@ -162,3 +163,90 @@ The core probe uses `KR_FROM=600` and arguments:
 `KR_PCM` streams PCM to a scratch file; `KR_PROFILE` enables sampling only in the
 scratch probe. Diagnostics are not present in the shipped application. No ROM,
 BIOS, audio capture, reference binary or user save is committed.
+
+
+## Implemented follow-up (2026-12-10)
+
+The fix retains the existing shared bounded JIT arena and cache hardware model;
+no second compiler/cache architecture was introduced. On CE disable, resident
+translated instruction words are compared with the uncached backing view. On
+CE enable without purge, every valid resident word is conservatively checked,
+since uncached translations could exist for it. Purges retain their existing
+changed-instruction checks. If instruction contents differ or the backing page
+cannot safely be inspected, the existing deferred global invalidation remains.
+Unchanged views keep their translations, including the other CPU's code.
+
+Cacheable PC-relative literal loads now always read the live cache/bus rather
+than becoming constants when first compiled with CE off. Generated instruction
+allocation guards already execute at non-delay instruction entries; clearing
+MRU metadata on CCR writes makes them observe the new mode. No cache size,
+architectural state layout, cycle budget, scheduler boundary, audio-chip
+implementation or recording compatibility ID is changed.
+
+The slow-speed session scheduler drains the remaining prepared PCM once when
+its deadline has expired, before replacing the one pending buffer. Existing
+pacing catch-up, cancellation on pause/speed changes and bounded output queues
+remain in use. No accumulating audio queue, background logging, additional
+per-frame allocation facility or persistent diagnostic mode was added.
+
+### Regression fixtures
+
+- SH-2 interpreter/JIT comparison now covers CE disable revealing different
+  memory instructions, CE enable revealing different cached instructions,
+  enable-with-purge, repeated unchanged off/on-with-purge, and a literal-load
+  block compiled with CE off and reused after enable. The unchanged loops must
+  reuse translations rather than growing the miss count each iteration.
+- All ten standalone 32X component tests and the generated real-core cache ROM
+  pass, including native-state replay and backing-ROM preservation.
+- The real-session game-speed test covers normal 5/75/100/200% operation,
+  deliberate worker overload at 95%, complete PCM delivery and recovery.
+- Movie integration, netplay rewind, general core integration, SMS rewind and
+  the bounded audio queue tests pass against the fixed Linux core.
+
+### Paired game runs
+
+Same machine/settings as the initial audit. Sequential before/after runs use the
+immediately preceding local core. Each pair has identical complete PCM, final
+RGBA and all periodic screenshots. All eight state checks match uninterrupted
+future video/audio after both save restoration and rewind restoration. The 32X
+checks also reject a corrupted extension without changing the current state.
+
+| Game / scene | Region / Hz | Before FPS | After FPS |
+| --- | --- | ---: | ---: |
+| Starfrag Outpost, frames 600–2399 | NTSC / 59.922743 | 76.70 | 170.31 |
+| Doom first level, frames 2400–3599 | NTSC / 59.922743 | 379.22 | 389.47 |
+| Darxide flight, frames 3000–4199 | PAL / 49.701459 | 138.90 | 139.13 |
+| After Burner carrier approach, frames 2400–3599 | NTSC / 59.922743 | 181.18 | 185.47 |
+| MK II saved ladder/fight continuation, frames 300–2399 | NTSC / 59.922743 | 161.67 | 166.04 |
+| WWF Raw saved wrestling continuation, frames 300–1199 | NTSC / 59.922743 | 406.07 | 398.26 |
+| Night Trap CD+32X legacy 4 MiB RAM-cart state continuation, frames 120–599 | NTSC / 59.922743 | 874.98 | 860.54 |
+| Sonic the Hedgehog ordinary-MD control, frames 600–1799 | NTSC / 59.922743 | 1679.49 | 1717.76 |
+
+These are uncapped throughput measurements, not guaranteed game FPS. Small
+variations in the short runs are not evidence of a universal speedup. Starfrag's
+translation-dispatch misses fall from 1,227,632 to 3,147 over the 2,400-frame run.
+The fixed Outpost PCM and final-image hashes remain the same as 0.51.0/0.51.1.
+
+In the separate actual-session Starfrag overload test, 95% now emits the complete
+5.269932 seconds of PCM over 300 frames, both with and without the artificial
+18.2 ms minimum frame interval; previously the loaded run emitted zero. The 50%
+loaded run emits 10.012880 seconds. Sustained hardware overload can still starve
+a real-time output device; the change prevents extra scheduler-induced loss,
+it does not manufacture missing emulation time.
+
+
+The repeated 600-frame counter run records **4** global flushes instead of 720;
+CCR write counts are unchanged (356 `$00`, 360 `$11`, 3 `$10`). The peripheral
+CCR writes no longer request global invalidation in this fixture/game sequence.
+
+Native Windows validation: the real-session speed/overload/recovery test passes.
+The 2,400-frame Starfrag run including startup improves from 86.30 to 168.79 FPS;
+complete PCM and final RGBA match both Windows builds and the Linux hashes.
+Save/rewind future checks also pass on Windows. This timing window includes
+startup and differs from the Linux gameplay-only window in the table.
+
+A longer reversed-order wwf repeat (3600 frames) gives 407.49 before and 412.72 after, with identical video/PCM.
+
+A longer reversed-order night repeat (2400 frames) gives 444.67 before and 439.62 after, with identical video/PCM.
+
+Windows release binaries were installed in `testbuild`; all 526 package-manifest hashes were verified. User data was retained. No release/version bump is part of this fix.

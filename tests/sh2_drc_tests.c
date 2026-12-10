@@ -2,6 +2,7 @@
 #undef NDEBUG
 #endif
 #include <core32x/sh2/drc.h>
+#include <core32x/sh2/soc.h>
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -11,16 +12,17 @@
 typedef struct Fixture {
     unsigned char mem[MEM_SIZE];
     KegaSh2 *cpu, *peer;
+    KegaSh2Soc *soc;
     unsigned writes, wait, stop, irq, nested, nested_budget, fetches;
     bool deny_code, fetch_sideeffect, readonly_rom;
     uint32_t deny_address;
     uint64_t last_write;
 } Fixture;
 static unsigned off(uint32_t a) { return a & (MEM_SIZE-1); }
-static uint8_t r8(void *u,KegaSh2 *c,uint32_t a) { (void)c; return ((Fixture *)u)->mem[off(a)]; }
+static uint8_t r8(void *u,KegaSh2 *c,uint32_t a) { (void)c; Fixture *f=u; if(f->soc && a>=0xfffffe00u)return kega_sh2_soc_read8(f->soc,a); return f->mem[off(a)]; }
 static uint16_t r16(void *u,KegaSh2 *c,uint32_t a) { return (uint16_t)((r8(u,c,a)<<8)|r8(u,c,a+1)); }
 static uint32_t r32(void *u,KegaSh2 *c,uint32_t a) { return ((uint32_t)r16(u,c,a)<<16)|r16(u,c,a+2); }
-static void w8(void *u,KegaSh2 *c,uint32_t a,uint8_t v) { (void)c; Fixture *f=u; if(!f->readonly_rom || (a&0x1e000000u)!=0x02000000u)f->mem[off(a)]=v; }
+static void w8(void *u,KegaSh2 *c,uint32_t a,uint8_t v) { (void)c; Fixture *f=u; if(f->soc && a>=0xfffffe00u){kega_sh2_soc_write8(f->soc,a,v);return;} if(!f->readonly_rom || (a&0x1e000000u)!=0x02000000u)f->mem[off(a)]=v; }
 static void w16(void *u,KegaSh2 *c,uint32_t a,uint16_t v) { w8(u,c,a,(uint8_t)(v>>8)); w8(u,c,a+1,(uint8_t)v); }
 static void w32(void *u,KegaSh2 *c,uint32_t a,uint32_t v) {
     Fixture *f=u; w16(u,c,a,(uint16_t)(v>>16));w16(u,c,a+2,(uint16_t)v);
@@ -540,8 +542,83 @@ static void cached_future_instruction_write(void) {
     kega_sh2_drc_disable();kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);
     free(a);free(b);free(peer);
 }
+/* CCR enable/disable need not recycle unchanged instructions. Cache-visible
+ * opcode changes still invalidate the executing block, including future words. */
+static void cache_mode_transitions(void) {
+    for(unsigned mode=0;mode<4;mode++) {
+        Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+        assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+        const uint16_t code[]={0x2100,9,0xe301,0xaffe,9};
+        const uint16_t loop[]={0xe000,0x2100,0xe011,0x2100,0x7201,0xaff9,9};
+        for(unsigned j=0;j<2;j++) {
+            Fixture *f=j?b:a;
+            KegaSh2SocHost host={f,r8,r16,r32,w8,w16,w32,NULL,NULL,NULL,NULL};
+            f->soc=kega_sh2_soc_create(f->cpu,&host);assert(f->soc);
+            const uint16_t *ops=mode==3?loop:code;
+            unsigned length=mode==3?sizeof(loop)/2:sizeof(code)/2;
+            for(unsigned n=0;n<length;n++)put(f,0x300+n*2,ops[n]);
+            f->readonly_rom=true;
+            KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+            st.pc=0x02000300;st.r[0]=mode==0?0:mode==1?1:17;
+            st.r[1]=0xfffffe92;st.r[2]=0;
+            st.peri_regs[0x90/4]=(mode==0||mode==3)?0x100:0;
+            if(mode<3) {
+                unsigned line=192+0x30;st.cache_tags[line]=st.pc>>10;
+                uint16_t words[8]={0x2100,9,0xe307,0xaffe,9,0,0,0};
+                memcpy(st.data_array+line*16,words,sizeof(words));
+            }
+            assert(kega_sh2_set_state(f->cpu,&st));
+        }
+        assert(kega_sh2_drc_enable(b->cpu,peer->cpu));kega_sh2_drc_reset_stats();
+        for(unsigned n=0;n<100;n++) {
+            unsigned used[2]={0,0};
+            while(used[0]<60)used[0]+=kega_sh2_run(a->cpu,60-used[0]);
+            while(used[1]<60)used[1]+=kega_sh2_run(b->cpu,60-used[1]);
+            assert(used[0]==used[1]);compare(a,b);
+        }
+        KegaSh2State st;assert(kega_sh2_get_state(b->cpu,&st));
+        if(mode<3)assert(st.r[3]==(mode==1?7u:1u));
+        else {
+            assert(st.r[2]>500);
+            KegaSh2DrcStats stats;kega_sh2_drc_get_stats(&stats);assert(stats.cache_misses<8);
+        }
+        kega_sh2_drc_disable();kega_sh2_soc_destroy(a->soc);kega_sh2_soc_destroy(b->soc);kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);
+        free(a);free(b);free(peer);
+    }
+}
+
+/* A block first compiled with CE off must not freeze cacheable pool values
+ * when reused after CE is enabled without an opcode change. */
+static void cache_mode_literal_reuse(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+    assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+    const uint16_t code[]={0xd13f,0x7101,0x2212,0xe001,0x2300,0xaff9,9};
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;
+        KegaSh2SocHost host={f,r8,r16,r32,w8,w16,w32,NULL,NULL,NULL,NULL};
+        f->soc=kega_sh2_soc_create(f->cpu,&host);assert(f->soc);
+        for(unsigned n=0;n<sizeof(code)/2;n++)put(f,0x400+n*2,code[n]);
+        w32(f,NULL,0x02000500,20);f->readonly_rom=true;
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=0x02000400;st.r[2]=0x02000500;st.r[3]=0xfffffe92;st.peri_regs[0x90/4]=0;
+        assert(kega_sh2_set_state(f->cpu,&st));
+    }
+    assert(kega_sh2_drc_enable(b->cpu,peer->cpu));kega_sh2_drc_reset_stats();
+    for(unsigned n=0;n<100;n++) {
+        unsigned used[2]={0,0};
+        while(used[0]<60)used[0]+=kega_sh2_run(a->cpu,60-used[0]);
+        while(used[1]<60)used[1]+=kega_sh2_run(b->cpu,60-used[1]);
+        assert(used[0]==used[1]);compare(a,b);
+    }
+    KegaSh2State st;assert(kega_sh2_get_state(b->cpu,&st));assert(st.r[1]>100);
+    KegaSh2DrcStats stats;kega_sh2_drc_get_stats(&stats);assert(stats.cache_misses<8);
+    kega_sh2_drc_disable();kega_sh2_soc_destroy(a->soc);kega_sh2_soc_destroy(b->soc);
+    kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);
+    free(a);free(b);free(peer);
+}
+
 int main(void) {
-    cached_literal_write_loop();cached_future_instruction_write();
+    cache_mode_literal_reuse();cache_mode_transitions();cached_literal_write_loop();cached_future_instruction_write();
     cache_alias_tas();private_cached_code();cache_replacement();hot_nested_peer();
     hardware_cache();cached_self_modification();
     rom_page_reads();

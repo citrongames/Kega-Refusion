@@ -361,7 +361,23 @@ int main(int argc,char** argv){
    const auto playedMs=(samples.load()-baseSamples)*1000.0/sampleRate.load();
    require(playedMs>expectedMs*0.9 && playedMs<expectedMs*1.1,"live PCM duration does not follow game speed");
   }
-  session.shutdown();std::puts("Game speed: 5/75/100/200% pacing and live PCM duration passed");return 0;
+  // An expired pacing deadline must not discard the frame's prepared PCM.
+  session.setGameSpeedPercent(95);
+  std::atomic<bool> load{true};
+  const auto loadConnection=QObject::connect(&session,&EmulationSession::videoFrame,&app,
+   [&](const QImage&,double){if(load)QThread::msleep(25);},Qt::DirectConnection);
+  int settleFrame=frames.load();waitFor([&]{return frames>=settleFrame+4;});
+  const int first=frames.load();const auto firstSamples=samples.load();
+  waitFor([&]{return frames>=first+40;},"slow-speed overload stalled");
+  const auto expectedSamples=(frames.load()-first)*sampleRate.load()/(59.922743*0.95);
+  require(samples.load()-firstSamples>expectedSamples*0.9 &&
+          samples.load()-firstSamples<expectedSamples*1.1,"overdue slow PCM was lost or duplicated");
+  load=false;QObject::disconnect(loadConnection);
+  settleFrame=frames.load();waitFor([&]{return frames>=settleFrame+4;});
+  const auto recoveredSamples=samples.load();const int recoveredFrame=frames.load();
+  waitFor([&]{return frames>=recoveredFrame+20;});
+  require(samples.load()-recoveredSamples>sampleRate.load()*0.30,"audio did not recover after overload");
+  session.shutdown();std::puts("Game speed: normal pacing, overdue 95% PCM and recovery passed");return 0;
  }
  if(timerOnly){
   quint64 timerFrames=0,timerUs=0;int timerEvents=0;

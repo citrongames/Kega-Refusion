@@ -3694,6 +3694,11 @@ void EmulationSession::run() {
                 waiter.waitUntil(std::min<qint64>(wake,now+10000000));
                 continue;
             }
+            // A late frame still owns valid PCM. Drain its remaining tail
+            // before the next frame replaces the single pending buffer.
+            if (slowOffset < slowAudio.size())
+                emit audioSamples(slowAudio.mid(slowOffset),host.sampleRate());
+            slowAudio.clear();
             slowDeadlineNs = 0;
         }
         const int factor = fast ? fastForwardFactor_.load() : 1;
