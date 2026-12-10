@@ -1561,3 +1561,8 @@ discStateChanged. Извлечение диска сохраняет меню д
 
 - Completed Russian local-pack labels/errors and translated the previously missing title and BIOS-not-installed labels. Checked English/Russian catalog coverage and literal localization calls across src, including concatenated strings. EmulationStation gamelist.xml remains an optional legacy path-based import; hash-based packs do not require it.
 - Verified: localization_tests passed; Linux/Windows builds passed; installed testbuild catalogs match source and executable matches the packaged build.
+
+### Remove legacy XML lists (2026-12-10)
+
+- At the user’s request, removed gamelist.xml controls, settings reads and the path-based import/parser, including automatic discovery inside packs. This supersedes earlier plan entries retaining that import. Local packs, LaunchBox metadata and manual overrides remain supported; no source files or user artwork are deleted.
+- Verified: library_media_tests, gamepad_workflows_tests and localization_tests passed, including ignored legacy XML, content identity, LaunchBox metadata and manual override persistence. Linux/Windows builds passed; testbuild executable and language files verified against package/source.

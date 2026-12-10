@@ -131,12 +131,11 @@ The database does not supply ROM hashes itself. Combine it with a MiSTer index o
 the DATs above. Alternate catalog titles are supported; ambiguous mappings are
 left unresolved rather than choosing an unrelated game.
 
-## Existing lists and manual changes
+## Manual changes
 
-Explicit EmulationStation `gamelist.xml` imports remain supported through
-**Add gamelist.xml…**, with a selected ROM root. Their paths are an intentional
-legacy import mechanism, not the identity used by the new packs. Existing bare
-Libretro installations without hash catalogs retain their old exact-name lookup.
+EmulationStation `gamelist.xml` imports are not supported. Local hash-based packs
+and the LaunchBox database provide automatic metadata. Existing bare Libretro
+installations without hash catalogs retain their old exact-name lookup.
 
 Use **Artwork and descriptions** for the selected game to choose a cover/screenshot
 or edit its title/description. Save writes a small JSON override under

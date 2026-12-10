@@ -729,7 +729,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     font(16,true);label(QRect(margin,height()-int(39*s),width()-2*margin,int(30*s)),help,text);
 }
 
-void GamepadLibrary::configureMedia(){auto packs=settings_.value("library/artworkPacks").toStringList();const auto shared=mediaRoot_;packs.prepend(QDir(shared).filePath("thumbnails"));packs.prepend(shared);catalog_.configureMedia(packs,settings_.value("library/gameLists").toStringList(),settings_.value("library/gameListRoots").toStringList());}
+void GamepadLibrary::configureMedia(){auto packs=settings_.value("library/artworkPacks").toStringList();const auto shared=mediaRoot_;packs.prepend(QDir(shared).filePath("thumbnails"));packs.prepend(shared);catalog_.configureMedia(packs);}
 void GamepadLibrary::editMedia(){
     const QString path=selection()<rows_.size()&&!rows_[selection()].directory?rows_[selection()].path:QString();
     auto data=catalog_.media(path);const auto originalData=data;hide();
@@ -742,20 +742,15 @@ void GamepadLibrary::editMedia(){
             connect(button,&QPushButton::clicked,&dialog,[&,cover]{auto chosen=menu_->inputDialog(cover?loc("Обложка"):loc("Снимок"),QFileInfo(path).absolutePath(),0,{"png","jpg","jpeg","webp"});if(!chosen.isEmpty())(cover?data.cover:data.snapshot)=chosen;});
         }
     }
-    auto packs=settings_.value("library/artworkPacks").toStringList();auto lists=settings_.value("library/gameLists").toStringList();auto roots=settings_.value("library/gameListRoots").toStringList();
+    auto packs=settings_.value("library/artworkPacks").toStringList();
     auto* pack=new QPushButton(loc("Добавить локальный пак…"),&dialog);form->addRow(pack);
     connect(pack,&QPushButton::clicked,&dialog,[&]{auto chosen=menu_->inputDialog(loc("Папка с паком обложек"),QDir::homePath(),2);if(!chosen.isEmpty()&&!packs.contains(chosen)&&packs.size()<32){packs<<chosen;pack->setText(loc("Паков: %1").arg(packs.size()));}});
-    auto* xml=new QPushButton(loc("Добавить gamelist.xml…"),&dialog);form->addRow(xml);
-    connect(xml,&QPushButton::clicked,&dialog,[&]{auto chosen=menu_->inputDialog(QStringLiteral("gamelist.xml"),QDir::homePath(),0,{"xml"});if(chosen.isEmpty()||lists.contains(chosen)||lists.size()>=32)return;
-        auto root=menu_->inputDialog(loc("Папка игр из gamelist.xml"),QFileInfo(chosen).absolutePath(),2);if(root.isEmpty())return;lists<<chosen;roots<<root;xml->setText(loc("Списков: %1").arg(lists.size()));
-    });
     // Explicit removal is available without deleting artwork or source metadata.
     for(const auto& item:packs){auto* remove=new QPushButton(loc("Отключить пак: %1").arg(QFileInfo(item).fileName()),&dialog);form->addRow(remove);connect(remove,&QPushButton::clicked,&dialog,[&,item,remove]{packs.removeAll(item);remove->setEnabled(false);});}
-    for(const auto& item:lists){auto* remove=new QPushButton(loc("Отключить список: %1").arg(item),&dialog);form->addRow(remove);connect(remove,&QPushButton::clicked,&dialog,[&,item,remove]{int i=lists.indexOf(item);if(i>=0){lists.removeAt(i);roots.removeAt(i);}remove->setEnabled(false);});}
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,&dialog);form->addRow(buttons);
     connect(buttons,&QDialogButtonBox::accepted,&dialog,&QDialog::accept);connect(buttons,&QDialogButtonBox::rejected,&dialog,&QDialog::reject);
     if(GamepadForm::exec(*menu_,dialog)==QDialog::Accepted){
-        settings_.setValue("library/artworkPacks",packs);settings_.setValue("library/gameLists",lists);settings_.setValue("library/gameListRoots",roots);
+        settings_.setValue("library/artworkPacks",packs);
         if(name){
             GameLibrary::Media edits;bool changed=false;
             if(name->text()!=originalData.name.left(256)){edits.name=name->text();changed=true;}

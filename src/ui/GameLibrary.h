@@ -30,7 +30,7 @@ public:
     void validate(const QStringList& paths);
     void stopTransient();
     struct Media { QString name,description,cover,snapshot,year,publisher,developer,genre,region,players; };
-    void configureMedia(const QStringList& packs, const QStringList& gameLists, const QStringList& romRoots);
+    void configureMedia(const QStringList& packs);
     Media media(const QString& path) const;
     void setMedia(const QString& path,const Media& value);
     void requestImages(const QStringList& paths, bool covers=false);
@@ -53,10 +53,10 @@ signals:
 private:
     struct Job;
     QString cachePath_;
-    QHash<QString,Media> media_,overrides_,resolvedMedia_;
+    QHash<QString,Media> overrides_,resolvedMedia_;
     QHash<QString,QString> contentIds_;
     std::shared_ptr<LibraryMediaCatalog> mediaCatalog_;
-    QStringList packs_,lists_,romRoots_;
+    QStringList packs_;
     QString mediaLanguage_;
     bool mediaConfigured_=false;
     std::shared_ptr<Job> metadata_,previewWrites_,mediaEdit_;

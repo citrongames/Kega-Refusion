@@ -13,7 +13,6 @@
 #include <QJsonObject>
 #include <QSaveFile>
 #include <QImageReader>
-#include <QXmlStreamReader>
 #include <QBuffer>
 #include <QCryptographicHash>
 #include <QMutex>
@@ -338,7 +337,7 @@ void GameLibrary::stopTransient(){if(metadata_){retire(metadata_);mediaConfigure
 void GameLibrary::drain() {
     retired_.removeIf([](const auto& job){return bool(job->done);});
     launch(scan_);launch(browser_);launch(validation_);launch(pictures_);launch(metadata_);launch(previewWrites_);launch(mediaEdit_);
-    if(metadata_&&metadata_->done){mediaCatalog_=std::move(metadata_->catalog);resolvedMedia_.clear();contentIds_.clear();media_=std::move(metadata_->media);overrides_=std::move(metadata_->overrides);const auto error=metadata_->error;stop(metadata_);images_.clear();imageRequest_.clear();emit changed();if(!error.isEmpty())emit scanFinished(false,error);}
+    if(metadata_&&metadata_->done){mediaCatalog_=std::move(metadata_->catalog);resolvedMedia_.clear();contentIds_.clear();overrides_=std::move(metadata_->overrides);const auto error=metadata_->error;stop(metadata_);images_.clear();imageRequest_.clear();emit changed();if(!error.isEmpty())emit scanFinished(false,error);}
     if(mediaEdit_&&mediaEdit_->done){
         for(auto it=mediaEdit_->overrides.cbegin();it!=mediaEdit_->overrides.cend();++it)overrides_.insert(it.key(),it.value());
         for(auto it=mediaEdit_->contentIds.cbegin();it!=mediaEdit_->contentIds.cend();++it)contentIds_.insert(it.key(),it.value());
@@ -384,11 +383,6 @@ void GameLibrary::drain() {
 }
 
 namespace {
-QString resolvedMediaPath(const QString& path,const QDir& root){
-    if(path.isEmpty())return {};
-    if(path.startsWith("~/"))return QDir::home().absoluteFilePath(path.mid(2));
-    return QDir::cleanPath(root.absoluteFilePath(QDir::fromNativeSeparators(path)));
-}
 QJsonObject mediaJson(const GameLibrary::Media& m){
     QJsonObject result;const QPair<QString,QString> fields[]={{"name",m.name},{"description",m.description},{"cover",m.cover},{"snapshot",m.snapshot},{"year",m.year},{"publisher",m.publisher},{"developer",m.developer},{"genre",m.genre},{"region",m.region},{"players",m.players}};
     for(const auto& field:fields)if(!field.second.isNull())result.insert(field.first,field.second);
@@ -397,10 +391,7 @@ QJsonObject mediaJson(const GameLibrary::Media& m){
 GameLibrary::Media mediaFromJson(const QJsonObject& o){return {o["name"].toString().left(256),o["description"].toString().left(4096),o["cover"].toString().left(4096),o["snapshot"].toString().left(4096),o["year"].toString().left(16),o["publisher"].toString().left(256),o["developer"].toString().left(256),o["genre"].toString().left(256),o["region"].toString().left(64),o["players"].toString().left(32)};}
 }
 GameLibrary::Media GameLibrary::media(const QString& path)const{
-    const auto id=identity(path);auto result=media_.value(id);
-    const auto resolved=resolvedMedia_.value(id);
-    for(auto field:{&Media::name,&Media::description,&Media::cover,&Media::snapshot,&Media::year,&Media::publisher,&Media::developer,&Media::genre,&Media::region,&Media::players})
-        if(!(resolved.*field).isEmpty())result.*field=resolved.*field;
+    const auto id=identity(path);auto result=resolvedMedia_.value(id);
     auto it=overrides_.constFind(contentIds_.value(id));if(it==overrides_.cend())it=overrides_.constFind(id);
     if(it!=overrides_.cend()){
         const auto& m=*it;if(!m.name.isNull())result.name=m.name;if(!m.description.isNull())result.description=m.description;
@@ -414,37 +405,13 @@ GameLibrary::Media GameLibrary::media(const QString& path)const{
         if(!m.players.isNull())result.players=m.players;
     }return result;
 }
-void GameLibrary::configureMedia(const QStringList& packs,const QStringList& lists,const QStringList& roots){
-    if(mediaConfigured_&&packs_==packs&&lists_==lists&&romRoots_==roots&&mediaLanguage_==Localization::currentLanguage())return;
+void GameLibrary::configureMedia(const QStringList& packs){
+    if(mediaConfigured_&&packs_==packs&&mediaLanguage_==Localization::currentLanguage())return;
     mediaLanguage_=Localization::currentLanguage();
-    packs_=packs.mid(0,32);lists_=lists.mid(0,32);romRoots_=roots.mid(0,32);mediaConfigured_=true;retire(metadata_);retire(pictures_);images_.clear();imageRequest_.clear();
+    packs_=packs.mid(0,32);mediaConfigured_=true;retire(metadata_);retire(pictures_);images_.clear();imageRequest_.clear();
     metadata_=std::make_shared<Job>();auto job=metadata_;const QString overrides=cachePath_+".media";const QString mediaCache=cachePath_+".hashes";const auto language=Localization::currentLanguage();
-    job->work=[job=job.get(),lists=lists_,roots=romRoots_,packs=packs_,overrides,mediaCache,language]()mutable{
+    job->work=[job=job.get(),packs=packs_,overrides,mediaCache,language]()mutable{
         job->catalog=LibraryMediaCatalog::load(packs,mediaCache,language,job->cancel,job->error);
-        // A common media folder may carry an explicit-path gamelist beside the packs.
-        for(const auto& pack:packs){const auto list=QDir(pack).filePath("gamelist.xml");if(QFileInfo::exists(list)&&!lists.contains(list)&&lists.size()<32){while(roots.size()<lists.size())roots<<QFileInfo(lists[roots.size()]).absolutePath();lists<<list;roots<<pack;}}
-        QSet<QString> ambiguous;qint64 textBytes=0;
-        for(int source=0;source<lists.size()&&!job->cancel&&textBytes<=16*1024*1024;++source){
-            QFile file(lists[source]);if(!file.open(QIODevice::ReadOnly)||file.size()>32*1024*1024){job->error=QStringLiteral("Не удалось прочитать gamelist.xml.");continue;}
-            const QDir root(roots.value(source,QFileInfo(lists[source]).absolutePath()));
-            QXmlStreamReader xml(&file);xml.setEntityExpansionLimit(1024);
-            while(!xml.atEnd()&&!job->cancel&&job->media.size()<MaxEntries){xml.readNext();
-                if(xml.isDTD()){xml.raiseError(QStringLiteral("DTD is not supported"));break;}
-                if(!xml.isStartElement()||xml.name()!=QStringLiteral("game"))continue;
-                QHash<QString,QString> values;
-                while(xml.readNextStartElement()){
-                    const auto name=xml.name().toString();
-                    if(QStringList{"path","name","desc","image","thumbnail","releasedate","publisher","developer","genre","region","players"}.contains(name))values.insert(name,xml.readElementText().left(4096));else xml.skipCurrentElement();
-                    if(job->cancel)break;
-                }
-                const auto path=resolvedMediaPath(values.value("path"),root);if(path.isEmpty())continue;const auto id=identity(path);
-                if(job->media.contains(id)){ambiguous.insert(id);job->media.remove(id);continue;}if(ambiguous.contains(id))continue;
-                Media m;m.name=values.value("name").left(256);m.description=values.value("desc");
-                m.snapshot=resolvedMediaPath(values.value("image"),root);m.cover=resolvedMediaPath(values.value("thumbnail"),root);
-                m.year=values.value("releasedate").left(4);m.publisher=values.value("publisher").left(256);m.developer=values.value("developer").left(256);m.genre=values.value("genre").left(256);m.region=values.value("region").left(64);m.players=values.value("players").left(32);textBytes+=2*(id.size()+m.name.size()+m.description.size()+m.snapshot.size()+m.cover.size()+m.publisher.size()+m.developer.size()+m.genre.size()+m.region.size()+m.players.size());if(textBytes>16*1024*1024)break;job->media.insert(id,m);
-            }
-            if(xml.hasError()){job->error=QStringLiteral("Повреждён gamelist.xml: %1").arg(xml.errorString());job->media.clear();break;}
-        }
         QDir dir(overrides);int count=0;
         QDirIterator files(dir.absolutePath(),{"*.json"},QDir::Files);qint64 overrideBytes=0;
         while(files.hasNext()){if(job->cancel||count++>=MaxEntries||overrideBytes>=16*1024*1024)break;

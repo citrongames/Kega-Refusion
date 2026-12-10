@@ -32,7 +32,7 @@ int main(int argc,char** argv){QApplication app(argc,argv);try{
     if(argc>=4&&QByteArray(argv[1])=="--responsive"){
         QTemporaryDir tmp;GameLibrary catalog(tmp.filePath("library.json"));QElapsedTimer elapsed;elapsed.start();qint64 last=0,maxGap=0;int ticks=0;
         QTimer ticker;QObject::connect(&ticker,&QTimer::timeout,[&]{auto now=elapsed.elapsed();maxGap=qMax(maxGap,now-last);last=now;++ticks;});ticker.start(8);
-        catalog.configureMedia({QString::fromLocal8Bit(argv[2])},{},{});wait(catalog);
+        catalog.configureMedia({QString::fromLocal8Bit(argv[2])});wait(catalog);
         QStringList paths;for(int i=3;i<argc;++i)paths<<QString::fromLocal8Bit(argv[i]);catalog.requestImages(paths,true);wait(catalog);
         std::printf("Background import + hashing/images: %lld ms; GUI ticks: %d; maximum dispatch gap: %lld ms\n",elapsed.elapsed(),ticks,maxGap);return 0;
     }
@@ -77,10 +77,10 @@ int main(int argc,char** argv){QApplication app(argc,argv);try{
     a=db->resolve(tmp.filePath("cd/disk.cue"),"Sega CD",cancel);b=db->resolve(tmp.filePath("cd2/random.cue"),"Sega CD",cancel);
     check(a.contentId==b.contentId&&!a.media.cover.isEmpty()&&a.media.cover==b.media.cover,"CD data-track identity");
     // Worker integration: stored overrides follow bytes even when path disappears.
-    GameLibrary catalog(tmp.filePath("library.json"));catalog.configureMedia({pack},{},{});wait(catalog);catalog.requestImages({original},true);wait(catalog);
+    GameLibrary catalog(tmp.filePath("library.json"));catalog.configureMedia({pack});wait(catalog);catalog.requestImages({original},true);wait(catalog);
     check(catalog.media(original).publisher=="Publisher"&&catalog.image(original)&&!catalog.image(original)->isNull(),"catalog worker integration");
     GameLibrary::Media custom;custom.description="Personal note";catalog.setMedia(original,custom);wait(catalog);write(renamed,rom);
-    GameLibrary again(tmp.filePath("library.json"));again.configureMedia({pack},{},{});wait(again);again.requestImages({renamed},true);wait(again);
+    GameLibrary again(tmp.filePath("library.json"));again.configureMedia({pack});wait(again);again.requestImages({renamed},true);wait(again);
     check(again.media(renamed).description=="Personal note","manual override lost after rename");
     check(again.media(renamed).publisher=="Publisher"&&!again.media(renamed).cover.isEmpty()&&again.image(renamed)&&!again.image(renamed)->isNull(),"partial override erased imported fields");
     // Do not accept XML entity expansion or select a retail image by an unrelated filename.

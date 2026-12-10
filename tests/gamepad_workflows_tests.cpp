@@ -47,15 +47,16 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
     const auto rom=dir.filePath("games/Fixture (Europe).md");write(rom,"original fixture");
     QImage cover(160,220,QImage::Format_RGB32);cover.fill(Qt::red);cover.save(dir.filePath("packs/Sega - Mega Drive - Genesis/Named_Boxarts/Fixture (Europe).png"));
     QImage snap(320,224,QImage::Format_RGB32);snap.fill(Qt::blue);snap.save(dir.filePath("games/snap.png"));
-    const auto xml=dir.filePath("games/gamelist.xml");write(xml,"<gameList><game><path>./Fixture (Europe).md</path><name>Test title</name><desc>Unicode: &#x65E5;&#x672C;</desc><image>./snap.png</image><releasedate>19930101T000000</releasedate><publisher>Fixture</publisher><developer>Studio</developer><genre>Action</genre><region>Europe</region><players>2</players></game></gameList>");
-    GameLibrary catalog(dir.filePath("library.json"));catalog.configureMedia({dir.filePath("packs")},{xml},{dir.filePath("games")});wait([&]{return catalog.idle();});
-    check(catalog.media(rom).name=="Test title"&&catalog.media(rom).year=="1993","XML metadata");
-    check(catalog.media(rom).developer=="Studio"&&catalog.media(rom).players=="2","extended XML metadata");
-    catalog.requestImages({rom},false);wait([&]{return catalog.idle();});check(catalog.image(rom)&&catalog.image(rom)->pixelColor(0,0)==Qt::blue,"XML screenshot");
+    // Leftover legacy lists in a pack must not import path-based metadata.
+    write(dir.filePath("packs/gamelist.xml"),"<gameList><game><path>../games/Fixture (Europe).md</path><name>Legacy title</name></game></gameList>");
+    GameLibrary catalog(dir.filePath("library.json"));bool mediaError=false;
+    QObject::connect(&catalog,&GameLibrary::scanFinished,[&](bool,const QString& error){mediaError|=!error.isEmpty();});
+    catalog.configureMedia({dir.filePath("packs")});wait([&]{return catalog.idle();});
+    check(catalog.media(rom).name.isEmpty()&&!mediaError,"legacy gamelist was imported");
     catalog.requestImages({rom},true);wait([&]{return catalog.idle();});check(catalog.image(rom)&&catalog.image(rom)->pixelColor(0,0)==Qt::red,"pack cover precedence");
     const auto other=dir.filePath("games/Fixture (USA).md");write(other,"other");catalog.requestImages({other},true);wait([&]{return catalog.idle();});check(catalog.image(other)->isNull(),"region incorrectly matched");
     auto metadata=catalog.media(rom);metadata.description="Manual description";metadata.cover=dir.filePath("games/snap.png");catalog.setMedia(rom,metadata);wait([&]{return catalog.idle();});
-    GameLibrary again(dir.filePath("library.json"));again.configureMedia({dir.filePath("packs")},{xml},{dir.filePath("games")});wait([&]{return again.idle();});again.requestImages({rom},true);wait([&]{return again.idle();});check(again.media(rom).description=="Manual description","override persistence");
+    GameLibrary again(dir.filePath("library.json"));again.configureMedia({dir.filePath("packs")});wait([&]{return again.idle();});again.requestImages({rom},true);wait([&]{return again.idle();});check(again.media(rom).description=="Manual description","override persistence");
     again.requestImages({rom},true);wait([&]{return again.idle();});check(again.image(rom)->pixelColor(0,0)==Qt::blue,"manual cover precedence");
     const auto state=dir.filePath("fixture.krs");write(state,"state bytes");QFileInfo info(state);catalog.savePreview(state,snap,4.0/3.0,info.lastModified().toMSecsSinceEpoch(),info.size());wait([&]{return catalog.idle();});
     catalog.requestImages({state});wait([&]{return catalog.idle();});check(catalog.image(state)&&!catalog.image(state)->isNull(),"state thumbnail unavailable");
