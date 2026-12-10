@@ -46,7 +46,7 @@ public:
     void remove(const QString& path);
 signals:
     void changed();
-    void scanFinished(bool cancelled, const QString& error);
+    void scanFinished(bool cancelled, const QString& error, bool rescanned = false);
     void browserReady(const QString& directory, const QVector<GameLibrary::Entry>& entries, const QString& error);
     void validated(const QStringList& missing);
     void imagesChanged();

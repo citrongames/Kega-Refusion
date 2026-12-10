@@ -56,7 +56,7 @@ private:
     int layout_=0;
     QString layoutName_;
     bool altGr_=false;
-    QTimer rebuild_, hold_;
+    QTimer rebuild_, hold_, messageExpiry_;
     bool rowsPending_=false;
     QStringList recent_,favorites_,roots_;
     QString query_,filter_,directory_,message_;

@@ -64,10 +64,10 @@ int main(int argc,char** argv){
     const auto games=root.filePath("games"),data=root.filePath("data"),a=root.filePath("games/Alpha (USA).md"),b=root.filePath("games/日本/Beta (Europe).gg");
     write(a);write(b);write(root.filePath("games/Track 01.bin"));write(root.filePath("games/Disc.cue"),"FILE \"Track 01.bin\" BINARY\n TRACK 01 MODE1/2352\n INDEX 01 00:00:00\n");
     write(root.filePath("games/readme.txt"));QFile::link(games,root.filePath("games/loop"));
-    GameLibrary catalog(root.filePath("data/library.json"));bool finished=false;QString error;
-    QObject::connect(&catalog,&GameLibrary::scanFinished,[&](bool,const QString& e){finished=true;error=e;});
+    GameLibrary catalog(root.filePath("data/library.json"));bool finished=false,rescanned=false;QString error;
+    QObject::connect(&catalog,&GameLibrary::scanFinished,[&](bool,const QString& e,bool scanned){finished=true;error=e;rescanned=scanned;});
     QElapsedTimer clock;clock.start();catalog.scan({games,games+"/日本"});waitUntil([&]{return finished;});
-    require(error.isEmpty()&&catalog.entries().size()==3,"catalog duplicate/CUE-track/extension/symlink filtering failed");
+    require(rescanned&&error.isEmpty()&&catalog.entries().size()==3,"catalog duplicate/CUE-track/extension/symlink filtering failed");
     std::printf("Scan 3 entries: %lld ms; index bytes: %lld\n",clock.elapsed(),QFileInfo(root.filePath("data/library.json")).size());
     {
         root.mkpath("copies/a");root.mkpath("copies/b");root.mkpath("copies/c");
@@ -77,7 +77,8 @@ int main(int argc,char** argv){
         GameLibrary copies(root.filePath("copies.json"));copies.scan({root.filePath("copies"),root.filePath("copies/a")});
         waitUntil([&]{return copies.idle();});require(copies.entries().size()==2,"copies not hidden or different content wrongly merged");
     }
-    GameLibrary restored(root.filePath("data/library.json"));restored.load();waitUntil([&]{return !restored.busy();});require(restored.entries().size()==3,"catalog cache restore failed");
+    GameLibrary restored(root.filePath("data/library.json"));bool cacheNotified=false;
+    QObject::connect(&restored,&GameLibrary::scanFinished,[&](bool,const QString&,bool scanned){cacheNotified=true;require(!scanned,"cache load reported a rescan");});restored.load();waitUntil([&]{return !restored.busy();});require(cacheNotified&&restored.entries().size()==3,"catalog cache restore failed");
     QStringList missing;bool validated=false;QObject::connect(&catalog,&GameLibrary::validated,[&](const QStringList& paths){missing=paths;validated=true;});
     catalog.validate({a,root.filePath("gone.md")});waitUntil([&]{return validated;});require(missing==QStringList{root.filePath("gone.md")},"missing-path validation wrong");
     QVector<GameLibrary::Entry> browsed;QObject::connect(&catalog,&GameLibrary::browserReady,[&](const QString&,const auto& rows,const QString&){browsed+=rows;});

@@ -1576,3 +1576,8 @@ discStateChanged. Извлечение диска сохраняет меню д
 
 - Added decorative vector chevrons above/below the description viewport only when more text is available in that direction. They follow UI scale/theme, stay outside the text, and add no focus targets, input handling or timers.
 - Verified: Linux/Windows builds and gamepad_workflows_tests passed; installed Windows executable matches the package.
+
+### Library message lifetime (2026-12-10)
+
+- Loading the saved library no longer reports a completed rescan. Actual scan results and transient library messages expire after four seconds using one single-shot timer; new messages replace/restart it, and hiding the panel clears/stops it. No timer runs while idle/hidden.
+- Verified: library_media_tests, gamepad_workflows_tests and game_library_tests passed, including distinction between an actual scan and loading the saved catalog. Linux/Windows builds passed; installed Windows executable matches the package.

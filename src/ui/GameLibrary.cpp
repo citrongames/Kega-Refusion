@@ -354,9 +354,9 @@ void GameLibrary::drain() {
         if(!batch.isEmpty())emit changed();
         if(scan_->done) {
             bool empty;{QMutexLocker lock(&scan_->mutex);empty=scan_->pending.isEmpty();}if(empty){
-                const bool cancelled=scan_->cancel;const QString error=scan_->error;
+                const bool cancelled=scan_->cancel,rescanned=scan_->replace;const QString error=scan_->error;
                 if(scan_->replace&&!cancelled){deduplicated_=true;entries_=std::move(scanned_);known_.clear();for(const auto& e:entries_)known_.insert(identity(e.path));}
-                scanned_.clear();stop(scan_);emit changed();emit scanFinished(cancelled,error);
+                scanned_.clear();stop(scan_);emit changed();emit scanFinished(cancelled,error,rescanned);
             }
         }
     }
