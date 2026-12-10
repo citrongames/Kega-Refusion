@@ -1,0 +1,164 @@
+# Starfrag 32X: issue #6 audio and performance audit
+
+Date: 2026-12-10. Investigated at `810e886f2e665e6cbf367cdaade46bd80c9ba663`.
+This is an investigation, not a shipped fix. Production sources and ROM were not modified.
+
+## Scope and conclusion
+
+[Issue #6](https://github.com/citrongames/Kega-Refusion/issues/6) reports crackling on
+Outpost, 55–58 FPS in 0.51.1 versus 60 FPS in 0.51.0, and missing sound below 100% speed.
+The supplied `starfrag.v1.0.0.32x` is 2,097,152 bytes, SHA-256
+`b680b0880072d7de98f7feef155213396fb09819d2e082b38b5dfbf0e6496419`.
+Version 1.0.1 and the reporter's CachyOS audio device were not tested.
+
+Two distinct problems are supported by the evidence:
+
+1. SH-2 cache-control writes cause excessive global JIT invalidation. The released
+   0.51.1 core is about 2.64 times as expensive as 0.51.0 in the measured gameplay.
+   Both releases generate byte-identical PCM over the tested 2,400 frames.
+   Sustained emulation below the nominal 59.922743 Hz underproduces audio; a larger
+   output buffer or a separate audio thread cannot compensate indefinitely.
+2. The frontend's slow-speed audio scheduler can discard all pending PCM when a
+   frame misses its deadline. This reproduces the reported silence below 100%.
+
+The first result strongly explains the reported crackle without an audio-chip
+regression. It is not a capture of the reporter's physical audio output.
+
+## Released-core comparison
+
+Host: AMD Ryzen 7 4800H, WSL Ubuntu, x86-64. Sequential uncapped headless runs,
+video rendering and PCM production enabled, MAME FM, 44,100 Hz, NTSC-U, authentic
+68000/master/slave 32X BIOS files. No rewind, shader, live audio device or Qt window.
+Start pulses: frames 120–123 and 240–243. Outpost gameplay was visually checked.
+Timing window: frames 600–2399; startup/loading excluded. These are emulated console
+frames per wall-clock second, not the game's internal rendering rate.
+
+| Core | Throughput | p95 frame time |
+| --- | ---: | ---: |
+| Released 0.51.0 | 196.53 FPS | 6.26 ms |
+| Released 0.51.1 | 74.55 FPS | 14.86 ms |
+| Current local core | 76.46 FPS | 14.38 ms |
+
+All three generated 1,766,274 stereo frames over 2,400 console frames:
+
+- PCM16 SHA-256: `02b9bc184afa68627c1d32262c6a7c6076706a7ee547cc813a3560aadcf6fa45`.
+- Final RGBA SHA-256: `4a2494d846ae4d90dae5fe92dbbb14f354cf3c5f376a1e19d01e5be3d2b05931`.
+
+The same final image is not a claim that every intermediate frame or every arena
+is identical. The PCM hash covers the complete captured interval.
+
+## Concrete SH-2 cause
+
+The [game source](https://github.com/haroldo-ok/star-frag-3d-32x), inspected at
+`bdfc7c4bf82d376b62bc6d3bbb20d5ea9e9314b9`, calls `CacheControl(0)` then
+`CacheControl(0x11)` before the slave renders each new game frame (`src/hw.c`).
+The assembly helper writes CCR at `$FFFFFE92`. The slave needs to see newly
+published master state. This is a legitimate cache-control sequence, not a reason
+to patch or identify this particular game in the emulator.
+
+Our `src/core32x/sh2/sh2_interpreter.c::kega_sh2_cache_control` requests a global
+DRC flush whenever CE changes. `src/core32x/sh2/drc_backend.c` defers a flush safely
+until translated execution unwinds, then `sh2_drc_flush_all` clears all three code
+arenas, including unrelated translations belonging to the other SH-2.
+
+A GDB counter run on the supplied binary, first 600 console frames, confirmed:
+
+- CCR writes: 356 with `$00`, 360 with `$11`, 3 with `$10`.
+- 720 actual `sh2_drc_flush_all` calls.
+- Flush requests: 716 from SH-2 peripheral `write_byte`, 2 from SH-2 reset, 1
+  from a 68000 write path. Requests and actual flush counts need not be equal
+  because pending requests may coalesce and internal initialization can flush.
+
+The regular 2,400-frame run had 1,227,632 translation-dispatch misses (this counter
+is **not** an architectural SH-2 cache-miss count). A separate SIGPROF run collected
+7,539 samples: 12.8% directly in `sh2_translate_impl`, plus register allocation,
+register cleaning and emitter helpers, roughly 35% collectively. Execution inside
+already generated code was 12.2%. Profiled/GDB runs were not used for throughput.
+
+The regression is connected to the hardware-cache implementation introduced in
+`0967ed8`, with subsequent literal/short-slice optimizations retained. Rolling back
+that implementation would reintroduce real cache-dependent compatibility failures
+such as WWF Raw; it is not the recommended solution.
+
+## Actual session slow-speed reproduction
+
+A scratch executable links the real `EmulationSession`, loads released 0.51.1,
+disables achievements/rewind, and counts `audioSamples` emissions. Its video callback
+can enforce a minimum 18.2 ms interval, emulating a CPU unable to sustain 60 Hz.
+This does not change CPU timing within the emulated machine. It uses the built-in
+32X loader in isolated temporary data. Measurements cover 300 gameplay frames.
+
+| Speed | Enforced minimum frame interval | Actual console FPS | Wall time | PCM duration emitted |
+| --- | ---: | ---: | ---: | ---: |
+| 100% | none | 59.91 | 5.007 s | 5.006 s |
+| 95% | none | 56.93 | 5.269 s | 5.182 s |
+| 100% | 18.2 ms | 54.51 | 5.504 s | 5.006 s |
+| 95% | 18.2 ms | 54.51 | 5.503 s | **0 s** |
+| 50% | 18.2 ms | 29.96 | 10.013 s | 10.013 s |
+
+At 100% under load, about half a second of audio is missing relative to wall time
+in only 5.5 seconds. At 95%, the session emits **zero audio chunks** under the same
+load, before any QAudioSink/backend is involved.
+
+Cause: `src/core/EmulationSession.cpp` prepares `slowAudio`, but the next-loop
+scheduler emits chunks only while `now < slowDeadlineNs`. When late, it clears the
+deadline without draining the remaining bytes; the following frame overwrites the
+buffer. The unthrottled 95% run also shows some missing duration, so testing a fix
+must include partial tails, not only total silence. Emission windows include a
+frame-boundary uncertainty; that cannot explain the zero-output result.
+
+## Other emulators
+
+All three reached Outpost gameplay. Numbers below describe these particular
+headless harnesses and settings, **not an apples-to-apples accuracy/speed ranking**.
+The Kega release-to-release comparison above is the controlled regression test.
+
+| Emulator/build | Observed throughput | Coverage/limits |
+| --- | ---: | --- |
+| PicoDrive `1890c2932234c9d30f4cd3851d02228baae8f09e` | 1,836 FPS | Libretro, JIT, accurate renderer, no frameskip, 44.1 kHz PCM captured, 60 Hz nominal; same 2,400-frame inputs |
+| ares 148-based MicroNut99/ares_android `30bb7007660d86b42e0f2122ca487a6c3363ec21` | 64.52 FPS | Local reference fork, not latest upstream; same inputs/window, 48 kHz WAV captured |
+| BlastEm official snapshot `2b2a182f4522` | 291.13 FPS | Headless `NOGL=1`, framebuffer checked; required an additional Start at frame 600; measured 900–2699; no final mixed audio/device capture |
+
+BlastEm's initial two-pulse run remained in match setup and is excluded from this
+table. The extra pulse successfully entered gameplay. Its `-b` path skips normal
+renderer/audio-device initialization, so its number must not be presented as a
+full live-audio comparison. The ares output has a wide internal sampling raster;
+preview screenshots were rescaled for inspection, not used as pixel-equivalence
+proof. Different filters, nominal timing and mixers make cross-core PCM hashes
+unsuitable as an accuracy verdict. There was no physical 32X reference capture.
+
+The [online emulator](https://joeheyming.github.io/emulator/sega32x/) uses
+EmulatorJS/PicoDrive. Its much larger performance reserve is consistent with the
+report that playback there is fine, but its cache/timing choices are not a reason
+to discard our cache accuracy.
+
+## Recommended work
+
+1. Preserve architectural cache behavior and reduce the scope of JIT invalidation
+   on CE changes. Separate affected CPU/source views and safely reuse unchanged
+   translations instead of throwing away both CPUs' work. Cached instruction bytes,
+   uncached memory, self-modifying code, direct block links and the currently
+   executing block must remain consistent. Simply deleting the flush is unsafe.
+   Measure Starfrag again and retain the SH-2 cache fixtures plus WWF Raw, Doom,
+   Darxide and CD+32X regression comparisons.
+2. Fix overdue slow-audio delivery: emit the prepared remaining tail once, then
+   reset/rebase pacing without retaining an ever-growing queue. Verify 100/95/50%,
+   sustained overload and recovery. No change to chip synthesis is required.
+3. Recheck real audio-output underruns after performance work. Increasing latency
+   alone only postpones sustained starvation. Do not promise that 196 FPS can be
+   fully recovered until an accurate implementation has been measured.
+
+## Local evidence and reproducibility
+
+Ignored artifacts are in `build/starfrag-audit/`: released core copies,
+`probe.cpp`/`build-probe.py`, `outpost-{0510,0511,current}.json`, per-frame CSVs,
+PCM and screenshots, `profile-summary.txt`, `count-reasons.gdb`/`.log`,
+`session_probe.cpp`, `session-*.json`, `pico_probe.py`, and reference logs/captures.
+The earlier `current.*` run accidentally paused at frame 480 and is not evidence
+for the gameplay throughput comparison; use only the `outpost-*` runs.
+
+The core probe uses `KR_FROM=600` and arguments:
+`CORE BIOS_DIRECTORY ROM 2400 OUTPUT.png --no-input --start-at=120 --buttons=240:4:8 --checkpoint=600`.
+`KR_PCM` streams PCM to a scratch file; `KR_PROFILE` enables sampling only in the
+scratch probe. Diagnostics are not present in the shipped application. No ROM,
+BIOS, audio capture, reference binary or user save is committed.
