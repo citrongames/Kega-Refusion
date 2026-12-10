@@ -1556,3 +1556,8 @@ discStateChanged. Извлечение диска сохраняет меню д
 
 - Recent, library and favorites labels retain the ROM filename stem, including region/revision tags (or the cartridge member name inside an archive). Database titles remain in game information and search aliases; content-hash artwork/metadata matching is unchanged. No ROM files are renamed.
 - Verified: existing Linux library/workflow tests passed; visual recent-shelf check retains distinct Chaotix Japan/USA and Europe filenames and artwork. Windows build installed in testbuild and executable SHA-256 matched the package.
+
+### Translation audit (2026-12-10)
+
+- Completed Russian local-pack labels/errors and translated the previously missing title and BIOS-not-installed labels. Checked English/Russian catalog coverage and literal localization calls across src, including concatenated strings. EmulationStation gamelist.xml remains an optional legacy path-based import; hash-based packs do not require it.
+- Verified: localization_tests passed; Linux/Windows builds passed; installed testbuild catalogs match source and executable matches the packaged build.

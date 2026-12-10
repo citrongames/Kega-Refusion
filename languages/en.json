@@ -2048,6 +2048,8 @@
     "Сначала выберите этот геймпад для порта консоли.": "First assign this gamepad to a console port.",
     "Добавить локальный пак…": "Add local pack…",
     "Не удалось сохранить оформление игры.": "Could not save game artwork and details.",
-    "Повреждена локальная база LaunchBox: %1": "Invalid local LaunchBox database: %1"
+    "Повреждена локальная база LaunchBox: %1": "Invalid local LaunchBox database: %1",
+    "Название:": "Title:",
+    "Не установлен": "Not installed"
   }
 }
