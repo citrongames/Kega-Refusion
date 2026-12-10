@@ -467,7 +467,12 @@ void GamepadLibrary::activate(int id){
 }
 void GamepadLibrary::goBack(){
     menu_->playSound(MenuSound::Back);cancelPress();
-    if(details_){details_=false;detailScroll_=0;requestPictures();update();return;}
+    if(details_){
+        details_=false;detailScroll_=0;
+        // Details focus their Back button; return to the game, not that header.
+        focus(rows_.isEmpty()?100000:selection());
+        return;
+    }
     if(actionsOpen_){closeActions();return;}
     if(keyboard_){if(pickerMode_==3)emit backRequested();else closeKeyboard();return;}
     if(!history_.isEmpty()){restoreLocation(history_.takeLast());return;}
