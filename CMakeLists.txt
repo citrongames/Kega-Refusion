@@ -81,6 +81,7 @@ target_link_libraries(core_host PUBLIC Qt6::Core Qt6::Gui rom_archive localizati
 add_library(video_renderer STATIC
     src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h src/ui/GamepadTextScroll.h
     src/ui/GamepadControls.cpp src/ui/GamepadControls.h
+    src/ui/MenuControlsDialog.cpp src/ui/MenuControlsDialog.h
     src/ui/GamepadForm.cpp src/ui/GamepadForm.h
     src/ui/GamepadDialogs.cpp src/ui/GamepadDialogs.h
     src/ui/GameLibrary.cpp src/ui/GameLibrary.h src/ui/GamepadLibrary.cpp src/ui/GamepadLibrary.h
@@ -258,6 +259,10 @@ if(BUILD_TESTING)
     if(WIN32)
         target_link_libraries(video_ui_tests PRIVATE iphlpapi ws2_32)
     endif()
+    add_executable(menu_controls_tests tests/menu_controls_tests.cpp)
+    target_link_libraries(menu_controls_tests PRIVATE video_renderer)
+    add_test(NAME menu_controls_tests COMMAND menu_controls_tests)
+    set_tests_properties(menu_controls_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(gamepad_workflows_tests tests/gamepad_workflows_tests.cpp src/ui/AchievementsDialog.cpp src/ui/AchievementsDialog.h)
     target_link_libraries(gamepad_workflows_tests PRIVATE video_renderer)
     add_test(NAME gamepad_workflows_tests COMMAND gamepad_workflows_tests)
@@ -434,7 +439,7 @@ if(BUILD_TESTING)
     target_link_libraries(tas_input_tests PRIVATE core_host)
     add_test(NAME tas_input_tests COMMAND tas_input_tests)
     add_executable(input_tests tests/input_tests.cpp)
-    target_link_libraries(input_tests PRIVATE input_backend)
+    target_link_libraries(input_tests PRIVATE input_backend Qt6::Gui)
     add_test(NAME input_tests COMMAND input_tests)
     add_executable(osd_tests tests/osd_tests.cpp assets/app.qrc)
     target_include_directories(osd_tests PRIVATE src)

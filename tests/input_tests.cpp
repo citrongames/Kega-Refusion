@@ -10,6 +10,9 @@
 #include <QStringList>
 #include <QTemporaryDir>
 #include <QThread>
+#include <QKeyEvent>
+#include <QFile>
+#include <QElapsedTimer>
 #include <SDL.h>
 
 #include <array>
@@ -1513,7 +1516,7 @@ void testSystemMenu() {
     pad.button(guide.value.button,false);input.poll();input.setMenuNavigation(false);input.poll();
     auto mapping=input.mapping(ConsoleProfile::MegaDrive,0);
     mapping.deviceKey=keyForId(input.devices(),pad.id);
-    const int replacement=guide.value.button==9?10:9;
+    const int replacement=guide.value.button==6?7:6;
     mapping.setPadBinding(MenuCommand,0,{PadBinding::Button,replacement,0});
     input.setMapping(ConsoleProfile::MegaDrive,0,mapping);input.poll();
     pad.button(guide.value.button,true);input.poll();require(requests==3,"Guide still active after explicit replacement");
@@ -1526,6 +1529,46 @@ void testSystemMenu() {
     InputManager restored(dir.filePath(QStringLiteral("input.ini")));
     require(restored.mapping(ConsoleProfile::MegaDrive,0).padBinding(MenuCommand,0).kind==PadBinding::None,"cleared Menu binding not persisted");
     SDL_GameControllerClose(controller);
+}
+
+void testEditableMenuNavigation() {
+    QTemporaryDir dir;const auto path=dir.filePath("menu.ini");InputManager input(path);
+    VirtualPad pad(SDL_JOYSTICK_TYPE_UNKNOWN);input.poll();const auto key=keyForId(input.devices(),pad.id);
+    auto game=input.mapping(ConsoleProfile::MegaDrive,0);game.deviceKey=key;game.pad[ResetCommand]={PadBinding::Button,7,0};
+    game.pad[MenuCommand]={PadBinding::Button,7,0};input.setMapping(ConsoleProfile::MegaDrive,0,game);
+    input.setSystemMenuAvailable(true);input.poll();auto m=input.menuMapping(key);
+    input.assignMenuKey(m,0,Qt::Key_K,true);input.assignMenuKey(m,0,Qt::Key_L);input.assignMenuKey(m,0,Qt::Key_J);
+    require(m.keyboardBinding(0,0)==Qt::Key_L&&m.keyboardBinding(0,1)==Qt::Key_J,"third menu key did not evict oldest");
+    input.assignMenuKey(m,8,Qt::Key_J);require(!m.keyboardBinding(0,1),"menu keyboard conflict remained");
+    input.assignMenuKey(m,0,int(Qt::ControlModifier)|Qt::Key_K,true);
+    input.assignMenuPad(m,key,0,{PadBinding::Button,7,0},true);
+    input.assignMenuPad(m,key,8,{PadBinding::Button,0,0},true);
+    input.setMenuMapping(key,m);
+    require(input.mapping(ConsoleProfile::MegaDrive,0).pad==game.pad,"UI bindings modified game/command profile");
+    QKeyEvent old(QEvent::KeyPress,Qt::Key_Return,Qt::NoModifier),custom(QEvent::KeyPress,Qt::Key_K,Qt::ControlModifier);
+    require(input.menuKeyAction(old)==-1&&input.menuKeyAction(custom)==int(MenuNavigation::Confirm),"menu keyboard dispatch/chord incorrect");
+    int confirms=0,commands=0,menuRequests=0;QString hint;
+    QObject::connect(&input,&InputManager::menuConfirmChanged,[&](bool on){if(on)++confirms;});
+    QObject::connect(&input,&InputManager::commandChanged,[&](int,bool on){if(on)++commands;});
+    QObject::connect(&input,&InputManager::systemMenuRequested,[&]{++menuRequests;});
+    QObject::connect(&input,&InputManager::menuDeviceChanged,[&](const QString&,const QString& confirm,const QString&){hint=confirm;});
+    input.setMenuNavigation(true);input.poll();pad.button(7,true);input.poll();
+    require(confirms==1&&commands==0&&menuRequests==0,"menu binding leaked into command/menu toggle");
+    require(hint==InputManager::bindingName({PadBinding::Button,7,0}),"custom hint stale");
+    input.setMenuMapping(key,m);input.poll();require(confirms==1,"assignment activated held button");
+    pad.button(7,false);input.poll();pad.button(7,true);input.poll();require(confirms==2,"fresh assigned button ignored");
+    pad.button(7,false);input.poll();input.setMenuNavigation(false);input.poll();
+    pad.button(7,true);input.poll();require(commands==1&&menuRequests==1,"closed menu blocked normal hotkeys");
+    pad.button(7,false);input.poll();
+    InputManager restored(path);require(restored.menuMapping(key).padBinding(0,0)==PadBinding{PadBinding::Button,7,0},"menu pad persistence");
+    require(restored.menuKeyAction(custom)==int(MenuNavigation::Confirm),"menu keyboard persistence");
+    require(restored.menuMapping("unrelated").padBinding(0,0).kind==PadBinding::Automatic,"device-specific map applied to another pad");
+    // Settings are only written on edits; repeated navigation polling is read-only.
+    QFile before(path);require(before.open(QIODevice::ReadOnly),"settings read");const auto bytes=before.readAll();before.close();
+    input.setMenuNavigation(true);input.poll();QElapsedTimer timer;timer.start();
+    for(int i=0;i<10000;++i)input.poll();const auto elapsed=timer.nsecsElapsed();
+    QFile after(path);require(after.open(QIODevice::ReadOnly)&&after.readAll()==bytes,"input polling rewrote settings");
+    std::printf("Mapped menu polling: %.3f us/poll\n",elapsed/10000000.0);
 }
 
 void testMenuNavigation() {
@@ -1628,6 +1671,7 @@ int main(int argc, char** argv) {
         }
         testSystemMenu();
         testMenuNavigation();
+        testEditableMenuNavigation();
         if(argc==2 && QString::fromLocal8Bit(argv[1])==QLatin1String("--menu")){std::puts("gamepad navigation passed");return 0;}
         testConnectedPorts();
         if (argc==2 && QString::fromLocal8Bit(argv[1])==QLatin1String("--connections")) {

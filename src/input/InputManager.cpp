@@ -7,6 +7,8 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSettings>
+#include <QKeySequence>
+#include "BindingEditor.h"
 #include <QStringList>
 #include <QTimer>
 #include <SDL.h>
@@ -313,6 +315,8 @@ struct InputManager::Impl {
             ? movieMappings[player] : mappings[profileIndex(profile)][player];
     }
     std::vector<std::unique_ptr<Device>> devices;
+    QMap<QString,PlayerMapping> menuMappings;
+    PlayerMapping menuKeys = InputManager::defaultMenuMapping();
     QSet<int> keys;
     std::array<std::array<std::array<bool, 2>, targetCount>, playerCount> axisHeld{};
     ConsoleProfile profile = ConsoleProfile::MegaDrive;
@@ -356,6 +360,21 @@ struct InputManager::Impl {
             for (int player = 0; player < playerCount; ++player)
                 mappings[p][player] = InputManager::defaultMapping(ConsoleProfile(p), player);
         QSettings settings(settingsPath, QSettings::IniFormat);
+        settings.beginGroup(QStringLiteral("menuInput"));
+        for(int target:InputManager::menuTargets())for(int slot=0;slot<2;++slot){
+            const QString key=QStringLiteral("keys/%1/%2").arg(target).arg(slot);
+            menuKeys.setKeyboardBinding(target,slot,settings.value(key,menuKeys.keyboardBinding(target,slot)).toInt());
+        }
+        settings.beginGroup(QStringLiteral("devices"));
+        for(const QString& group:settings.childGroups()){
+            settings.beginGroup(group);auto mapping=InputManager::defaultMenuMapping();
+            for(int target:InputManager::menuTargets())for(int slot=0;slot<2;++slot){
+                const QString key=QStringLiteral("%1/%2").arg(target).arg(slot);
+                if(settings.contains(key))mapping.setPadBinding(target,slot,parseBinding(settings.value(key).toString()));
+            }
+            menuMappings.insert(QString::fromUtf8(QByteArray::fromHex(group.toLatin1())),mapping);settings.endGroup();
+        }
+        settings.endGroup();settings.endGroup();
         for (int p = 0; p < 5; ++p) {
             const auto profile = ConsoleProfile(p);
             adapters[p] = allowedAdapter(profile, ControllerAdapter(settings.value(
@@ -773,7 +792,7 @@ struct InputManager::Impl {
         }
         return result;
     }
-    unsigned navigationMask(Device* device) const {
+    unsigned defaultNavigationMask(Device* device) const {
         unsigned mask = 0;
         auto bit = [&](MenuNavigation key, bool pressed) { if (pressed) mask |= 1u << int(key); };
         int x = 0, y = 0;
@@ -796,6 +815,8 @@ struct InputManager::Impl {
             bit(MenuNavigation::Left, hat & SDL_HAT_LEFT); bit(MenuNavigation::Right, hat & SDL_HAT_RIGHT);
             bit(MenuNavigation::Confirm, SDL_JoystickNumButtons(joy) > 0 && SDL_JoystickGetButton(joy, 0));
             bit(MenuNavigation::Back, SDL_JoystickNumButtons(joy) > 1 && SDL_JoystickGetButton(joy, 1));
+            bit(MenuNavigation::Previous, SDL_JoystickNumButtons(joy) > 4 && SDL_JoystickGetButton(joy, 4));
+            bit(MenuNavigation::Next, SDL_JoystickNumButtons(joy) > 5 && SDL_JoystickGetButton(joy, 5));
             if (SDL_JoystickNumAxes(joy) >= 2) { x = SDL_JoystickGetAxis(joy, 0); y = SDL_JoystickGetAxis(joy, 1); }
         }
         // Hysteresis prevents stick drift from chattering at the selection threshold.
@@ -804,6 +825,19 @@ struct InputManager::Impl {
         };
         axis(MenuNavigation::Left, -x); axis(MenuNavigation::Right, x);
         axis(MenuNavigation::Up, -y); axis(MenuNavigation::Down, y);
+        return mask;
+    }
+    unsigned navigationMask(Device* device) {
+        const unsigned automatic=defaultNavigationMask(device);
+        const auto it=menuMappings.constFind(device->key);
+        if(it==menuMappings.cend())return automatic;
+        unsigned mask=0;
+        static constexpr int targets[]={4,5,6,7,0,8,9,11};
+        for(int i=0;i<8;++i)for(int slot=0;slot<2;++slot){
+            const auto binding=it->padBinding(targets[i],slot);
+            bool held=(device->menuPrevious&(1u<<i))!=0;
+            if(binding.kind==PadBinding::Automatic ? bool(automatic&(1u<<i)) : active(device,binding,49,held))mask|=1u<<i;
+        }
         return mask;
     }
     bool menuControlsReleased(Device* device) const {
@@ -822,7 +856,7 @@ struct InputManager::Impl {
     }
     void claimMenuOwner(Device* device) {
         menuOwner = device->instanceId;
-        QString confirm = QStringLiteral("1"), back = QStringLiteral("2"), sections;
+        QString confirm = QStringLiteral("1"), back = QStringLiteral("2"), sections = QStringLiteral("5 / 6");
         if (device->controller) {
             confirm = QStringLiteral("A"); back = QStringLiteral("B"); sections = QStringLiteral("LB / RB");
 #if SDL_VERSION_ATLEAST(2, 0, 12)
@@ -834,6 +868,17 @@ struct InputManager::Impl {
             ) { confirm = Localization::text(QStringLiteral("Крест")); back = Localization::text(QStringLiteral("Круг")); sections = QStringLiteral("L1 / R1"); }
             else if (type == SDL_CONTROLLER_TYPE_NINTENDO_SWITCH_PRO) { confirm = QStringLiteral("B"); back = QStringLiteral("A"); sections = QStringLiteral("L / R"); }
 #endif
+        }
+        const auto it=menuMappings.constFind(device->key);
+        if(it!=menuMappings.cend()){
+            auto label=[&](int target,const QString& standard){
+                for(int slot=0;slot<2;++slot){const auto b=it->padBinding(target,slot);
+                    if(b.kind!=PadBinding::None)return b.kind==PadBinding::Automatic?standard:InputManager::bindingName(b);}
+                return QStringLiteral("—");
+            };
+            confirm=label(0,confirm);back=label(8,back);
+            const auto defaults=sections.split(QStringLiteral(" / "));
+            sections=label(9,defaults.value(0))+QStringLiteral(" / ")+label(11,defaults.value(1));
         }
         emit owner->menuDeviceChanged(device->name, confirm, back, sections);
     }
@@ -864,7 +909,7 @@ struct InputManager::Impl {
             else if (!down) device->guideBlocked=false;
             const bool pressed=down && !device->guidePrevious && !device->guideBlocked;
             device->guidePrevious=down;
-            if (pressed && (!menuActive || menuOwner<0 || menuOwner==device->instanceId)) {
+            if (pressed && !(menuActive && navigationMask(device.get())) && (!menuActive || menuOwner<0 || menuOwner==device->instanceId)) {
                 emit owner->systemMenuRequested();
                 // The callback may have just opened the menu. Keep its caller
                 // as the owner so another controller cannot immediately close it.
@@ -1891,4 +1936,67 @@ void InputManager::setSystemMenuAvailable(bool available) {
     if(d->systemMenuAvailable==available)return;
     d->systemMenuAvailable=available;
     for(const auto& device:d->devices)device->guideBlocked=true;
+}
+
+QVector<int> InputManager::menuTargets(){return {4,5,6,7,0,8,9,11};}
+QString InputManager::menuTargetName(int target){
+    const char* text="";
+    switch(target){case 4:text="Вверх";break;case 5:text="Вниз";break;case 6:text="Влево";break;case 7:text="Вправо";break;
+    case 0:text="Подтвердить";break;case 8:text="Назад";break;case 9:text="Предыдущий раздел";break;case 11:text="Следующий раздел";break;}
+    return Localization::text(QString::fromUtf8(text));
+}
+PlayerMapping InputManager::defaultMenuMapping(){
+    PlayerMapping m;
+    for(int target:menuTargets())m.pad[target]={PadBinding::Automatic,0,0};
+    m.keyboard={{4,Qt::Key_Up},{5,Qt::Key_Down},{6,Qt::Key_Left},{7,Qt::Key_Right},
+        {0,Qt::Key_Return},{8,Qt::Key_Escape},{9,int(Qt::ShiftModifier)|Qt::Key_Tab},{11,Qt::Key_Tab}};
+    m.keyboardSecondary={{0,Qt::Key_Space},{8,Qt::Key_Backspace}};
+    return m;
+}
+PlayerMapping InputManager::menuMapping(const QString& deviceKey)const{
+    auto m=d->menuMappings.value(deviceKey,defaultMenuMapping());
+    m.keyboard=d->menuKeys.keyboard;m.keyboardSecondary=d->menuKeys.keyboardSecondary;return m;
+}
+void InputManager::setMenuMapping(const QString& deviceKey,const PlayerMapping& mapping){
+    d->menuKeys.keyboard=mapping.keyboard;d->menuKeys.keyboardSecondary=mapping.keyboardSecondary;
+    QSettings settings(d->settingsPath,QSettings::IniFormat);settings.beginGroup(QStringLiteral("menuInput"));
+    if(!deviceKey.isEmpty())d->menuMappings[deviceKey]=mapping;
+    for(int target:menuTargets())for(int slot=0;slot<2;++slot){
+        settings.setValue(QStringLiteral("keys/%1/%2").arg(target).arg(slot),mapping.keyboardBinding(target,slot));
+        if(!deviceKey.isEmpty())settings.setValue(QStringLiteral("devices/%1/%2/%3").arg(QString::fromLatin1(deviceKey.toUtf8().toHex())).arg(target).arg(slot),bindingText(mapping.padBinding(target,slot)));
+    }
+    d->menuRepeat=-1;d->menuConfirmHeld=false;
+    for(auto& device:d->devices){device->menuBlocked=~0u;device->menuPrevious=0;}
+    emit menuNavigationCancelled();
+    if(auto* device=d->findById(d->menuOwner))d->claimMenuOwner(device);
+    emit menuBindingsChanged();
+}
+void InputManager::assignMenuKey(PlayerMapping& m,int target,int key,bool replace)const{
+    constexpr int modifiers=Qt::ShiftModifier|Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier;
+    if((key&~(modifiers|Qt::KeypadModifier))==Qt::Key_Enter)key=(key&modifiers)|Qt::Key_Return;
+    if(key)for(int other:menuTargets())if(other!=target)BindingEditor::removeKey(m,other,key);
+    const auto keys=BindingEditor::updatedKeys(m.keyboardBinding(target,0),m.keyboardBinding(target,1),key,replace);
+    m.setKeyboardBinding(target,0,keys[0]);m.setKeyboardBinding(target,1,keys[1]);
+}
+void InputManager::assignMenuPad(PlayerMapping& m,const QString& deviceKey,int target,const PadBinding& binding,bool replace){
+    QVector<PlayerMapping> mappings{m};
+    BindingEditor::assignPad(*this,ConsoleProfile::MegaDrive,0,target,deviceKey,{deviceKey},{menuTargets()},mappings,binding,replace);
+    m=mappings[0];
+}
+namespace {
+int menuKeyActionFor(const PlayerMapping& mapping,const QKeyEvent& event){
+    int chord=InputManager::keyboardChord(event);
+    // The main and keypad Enter keys share the default confirm action.
+    if(event.key()==Qt::Key_Enter)chord=(chord&(Qt::ShiftModifier|Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier))|Qt::Key_Return;
+    const int targets[]={4,5,6,7,0,8,9,11};
+    for(int i=0;i<8;++i)for(int slot=0;slot<2;++slot)
+        if(chord&&mapping.keyboardBinding(targets[i],slot)==chord)return i;
+    return -1;
+}
+}
+int InputManager::defaultMenuKeyAction(const QKeyEvent& event){return menuKeyActionFor(defaultMenuMapping(),event);}
+int InputManager::menuKeyAction(const QKeyEvent& event)const{return menuKeyActionFor(d->menuKeys,event);}
+QString InputManager::menuKeyLabel(int target)const{
+    for(int slot=0;slot<2;++slot)if(int key=d->menuKeys.keyboardBinding(target,slot))return QKeySequence(key).toString(QKeySequence::NativeText);
+    return QStringLiteral("—");
 }

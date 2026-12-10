@@ -538,16 +538,13 @@ bool GamepadLibrary::handleKey(QKeyEvent* event){
         if(event->key()==Qt::Key_Backspace){edit_.chop(1);keyboardEdited();return true;}
         if(!event->text().isEmpty()&&event->text()[0].isPrint()&&!(event->modifiers()&(Qt::ControlModifier|Qt::AltModifier))){if(edit_.size()+event->text().size()<=4096)edit_+=event->text();keyboardEdited();return true;}
     }
-    if(event->key()==Qt::Key_Return||event->key()==Qt::Key_Enter||event->key()==Qt::Key_Space){if(!event->isAutoRepeat())confirm(event->type()==QEvent::KeyPress,true);return true;}
-    if(event->type()!=QEvent::KeyPress)return true;
-    switch(event->key()){
-    case Qt::Key_Up:navigate(MenuNavigation::Up);break;case Qt::Key_Down:navigate(MenuNavigation::Down);break;
-    case Qt::Key_Left:navigate(MenuNavigation::Left);break;case Qt::Key_Right:navigate(MenuNavigation::Right);break;
-    case Qt::Key_Tab:navigate(event->modifiers()&Qt::ShiftModifier?MenuNavigation::Previous:MenuNavigation::Next);break;
-    case Qt::Key_Escape:case Qt::Key_Backspace:if(!event->isAutoRepeat())goBack();break;
-    case Qt::Key_F:if(!event->isAutoRepeat()&&!filePicker_)toggleFavorite();break;
-    default:break;
-    }return true;
+    const int action=menu_->keyNavigation(*event);
+    if(action==int(MenuNavigation::Confirm)||(event->type()==QEvent::KeyRelease&&event->key()==keyboardConfirmKey_)){
+        if(!event->isAutoRepeat()){keyboardConfirmKey_=event->type()==QEvent::KeyPress?event->key():0;confirm(event->type()==QEvent::KeyPress,true);}return true;
+    }
+    if(event->type()==QEvent::KeyPress&&action>=0&&(!event->isAutoRepeat()||action<4))navigate(MenuNavigation(action));
+    else if(action<0&&event->type()==QEvent::KeyPress&&event->key()==Qt::Key_F&&!event->isAutoRepeat()&&!filePicker_&&event->modifiers()==Qt::NoModifier)toggleFavorite();
+    return true;
 }
 void GamepadLibrary::mouseMoveEvent(QMouseEvent* e){if(!menu_->pointerMoved(e->globalPosition().toPoint()))return;const int id=hit(e->position().toPoint());if(pressSource_==1){pointerInside_=id==pressed_;if(!pointerInside_)hold_.stop();update();}else if(id>=0){const int old=focused();cancelPress();focus(id);if(old!=focused())menu_->playSound(MenuSound::Move);}}
 void GamepadLibrary::mousePressEvent(QMouseEvent* e){menu_->usePointer();if(e->button()!=Qt::LeftButton)return;

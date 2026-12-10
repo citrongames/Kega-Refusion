@@ -1,4 +1,5 @@
 #include "GamepadMenu.h"
+#include "input/InputManager.h"
 #include "GamepadLibrary.h"
 #include "OsdPalette.h"
 #include <QGuiApplication>
@@ -469,25 +470,16 @@ bool GamepadMenu::handleKey(QKeyEvent* event) {
     if(interceptKey(event))return true;
     if(auto* browser=activeBrowser())return browser->handleKey(event);
     if(event->type()==QEvent::KeyPress)useNavigation();
-    const bool confirm=event->key()==Qt::Key_Return || event->key()==Qt::Key_Enter || event->key()==Qt::Key_Space;
-    if(confirm) {
-        if(!event->isAutoRepeat())setConfirmPressed(event->type()==QEvent::KeyPress,true);
+    const int action=keyNavigation(*event);
+    if(action==int(MenuNavigation::Confirm) || (event->type()==QEvent::KeyRelease && event->key()==confirmPhysicalKey_)) {
+        if(!event->isAutoRepeat()){
+            confirmPhysicalKey_=event->type()==QEvent::KeyPress?event->key():0;
+            setConfirmPressed(event->type()==QEvent::KeyPress,true);
+        }
         return true;
     }
-    if (event->type() != QEvent::KeyPress) return true;
-    MenuNavigation nav;
-    switch (event->key()) {
-    case Qt::Key_Up: nav=MenuNavigation::Up; break;
-    case Qt::Key_Down: nav=MenuNavigation::Down; break;
-    case Qt::Key_Left: nav=MenuNavigation::Left; break;
-    case Qt::Key_Right: nav=MenuNavigation::Right; break;
-    case Qt::Key_Escape: case Qt::Key_Backspace:
-        if (event->isAutoRepeat()) return true;
-        nav=MenuNavigation::Back; break;
-    case Qt::Key_Tab: if (event->isAutoRepeat()) return true; nav=MenuNavigation::Next; break;
-    default: return true;
-    }
-    navigate(nav); return true;
+    if(event->type()==QEvent::KeyPress && action>=0 && (!event->isAutoRepeat()||action<4))navigate(MenuNavigation(action));
+    return true;
 }
 void GamepadMenu::resizeEvent(QResizeEvent*) { finishSlide();clearMousePress();ensureSelection();if(library_)library_->setGeometry(rect());if(filePicker_)filePicker_->setGeometry(rect()); }
 void GamepadMenu::clearMousePress() {
@@ -698,3 +690,12 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
     if(!information){fontSize(14); label(QRect(column.x()+margin,height()-int(35*s),column.width()-2*margin,int(24*s)),
         Localization::text(pages_.isEmpty()?QStringLiteral("Влево / вправо — изменить или сменить раздел"):QStringLiteral("Влево — назад, вправо — открыть или изменить")),muted);}
 }
+
+void GamepadMenu::setInputManager(InputManager* input){
+    input_=input;
+    connect(input,&InputManager::menuBindingsChanged,this,[this]{cancelPress();update();if(library_)library_->refresh();if(filePicker_)filePicker_->refresh();});
+}
+int GamepadMenu::keyNavigation(const QKeyEvent& event)const{return input_?input_->menuKeyAction(event):InputManager::defaultMenuKeyAction(event);}
+QString GamepadMenu::confirmLabel()const{return keyboardHints_||confirm_.isEmpty()?(input_?input_->menuKeyLabel(0):QStringLiteral("Enter")):confirm_;}
+QString GamepadMenu::backLabel()const{return keyboardHints_||back_.isEmpty()?(input_?input_->menuKeyLabel(8):QStringLiteral("Esc")):back_;}
+QString GamepadMenu::sectionLabel()const{return keyboardHints_?(input_?input_->menuKeyLabel(9)+QStringLiteral(" / ")+input_->menuKeyLabel(11):QStringLiteral("Tab")):sections_;}

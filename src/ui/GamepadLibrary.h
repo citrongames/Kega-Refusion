@@ -46,6 +46,7 @@ protected:
     void hideEvent(QHideEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 private:
+    int keyboardConfirmKey_=0;
     GamepadTextScroll textScroll_{*this};
     GamepadMenu* menu_;
     QString mediaRoot_;

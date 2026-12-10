@@ -114,6 +114,17 @@ public:
     void cancelCapture();
     bool capturing() const;
     void setSystemMenuAvailable(bool available);
+    static QVector<int> menuTargets();
+    static QString menuTargetName(int target);
+    static PlayerMapping defaultMenuMapping();
+    PlayerMapping menuMapping(const QString& deviceKey = {}) const;
+    void setMenuMapping(const QString& deviceKey, const PlayerMapping& mapping);
+    void assignMenuKey(PlayerMapping& mapping, int target, int key, bool replace = false) const;
+    void assignMenuPad(PlayerMapping& mapping, const QString& deviceKey, int target,
+                       const PadBinding& binding, bool replace = false);
+    static int defaultMenuKeyAction(const QKeyEvent& event);
+    int menuKeyAction(const QKeyEvent& event) const;
+    QString menuKeyLabel(int target) const;
     void setMenuNavigation(bool active, bool focused = true);
     bool menuNavigationActive() const;
     int menuNavigationOwner() const;
@@ -123,6 +134,7 @@ signals:
     void menuNavigated(MenuNavigation navigation);
     void menuConfirmChanged(bool pressed);
     void menuNavigationCancelled();
+    void menuBindingsChanged();
     void menuDeviceChanged(const QString& name, const QString& confirm, const QString& back, const QString& sections = {});
     void devicesChanged();
     void adapterChanged(int adapter);

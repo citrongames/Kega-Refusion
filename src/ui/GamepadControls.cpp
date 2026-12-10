@@ -25,8 +25,20 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
     connect(&captureTimer_,&QTimer::timeout,this,[this]{stopCapture();waiting_->setText(loc("Назначение отменено или время ожидания истекло."));accept_->setEnabled(false);retry_->setEnabled(true);});
     for(int player=0;player<int(MaxControllerPlayers);++player){
         auto* a=root_->addAction(QString());players_.push_back(a);a->setProperty("gamepadOpensPage",true);
-        connect(a,&QAction::triggered,this,[this,player]{player_=player;menu_.openPage(playerMenu_);});
+        connect(a,&QAction::triggered,this,[this,player]{navigationEditing_=false;player_=player;menu_.openPage(playerMenu_);});
     }
+    navigationPage_=page("Управление интерфейсом","gamepadNavigationControls");
+    auto* navigation=root_->addAction(loc("Управление интерфейсом"));navigation->setProperty("gamepadOpensPage",true);navigation->setObjectName("gamepadNavigationControlsAction");
+    connect(navigation,&QAction::triggered,this,[this]{navigationEditing_=true;
+        if(sourceKind_==Source::Mouse)sourceKind_=Source::Pad;
+        const auto devices=input_.devices();if(navigationDevice_.isEmpty()&&!devices.isEmpty())navigationDevice_=devices.first().key;
+        menu_.openPage(navigationPage_);});
+    navigationPage_->addMenu(devices_);navigationPage_->addMenu(sources_);navigationPage_->addMenu(buttons_);
+    auto* defaults=navigationPage_->addAction(loc("По умолчанию"));connect(defaults,&QAction::triggered,this,[this]{
+        auto m=input_.menuMapping(navigationDevice_);const auto defaults=InputManager::defaultMenuMapping();
+        if(sourceKind_==Source::Keyboard){m.keyboard=defaults.keyboard;m.keyboardSecondary=defaults.keyboardSecondary;}
+        else{m.pad=defaults.pad;m.padSecondary=defaults.padSecondary;}
+        input_.setMenuMapping(navigationDevice_,m);refreshNavigation();});
     adapter_=root_->addMenu(adapters_);
     background_=root_->addAction(loc("Геймпад работает в фоне"));background_->setCheckable(true);
     connect(background_,&QAction::triggered,&input_,&InputManager::setBackgroundGamepadEnabled);
@@ -58,7 +70,7 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
     accept_=capture_->addAction(loc("Применить"));accept_->setObjectName("gamepadBindingAccept");connect(accept_,&QAction::triggered,this,&GamepadControls::applyCaptured);
     retry_=capture_->addAction(loc("Повторить"));connect(retry_,&QAction::triggered,this,&GamepadControls::startCapture);
     connect(&menu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
-        if(page==root_)refreshRoot();else if(page==playerMenu_)refreshPlayer();else if(page==devices_)populateDevices();
+        if(page==navigationPage_)refreshNavigation();else if(page==root_){navigationEditing_=false;refreshRoot();}else if(page==playerMenu_)refreshPlayer();else if(page==devices_)populateDevices();
         else if(page==adapters_)populateAdapters();else if(page==types_)populateTypes();else if(page==sources_)populateSources();else if(page==mouseButtons_)populateMouseButtons();
         else if(page==buttons_||page==commands_)populateBindings(page,page==commands_);else if(page==options_)refreshOptions();
     });
@@ -68,7 +80,7 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
         waiting_->setText(loc("Назначение отменено или время ожидания истекло."));accept_->setEnabled(false);retry_->setEnabled(true);});
     connect(&input_,&InputManager::devicesChanged,this,[this]{
         if(!menu_.isVisible())return;
-        if(menu_.activePage()==devices_)populateDevices();else if(menu_.activePage()==playerMenu_)refreshPlayer();
+        if(menu_.activePage()==devices_)populateDevices();else if(menu_.activePage()==navigationPage_)refreshNavigation();else if(menu_.activePage()==playerMenu_)refreshPlayer();
     });
     connect(&input_,&InputManager::configurationChanged,this,[this]{
         if(menu_.isVisible() && input_.profile()!=profile_){stopCapture();sequence_.clear();menu_.resetSelection();profile_=input_.profile();}
@@ -76,6 +88,7 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
     menu_.addEntry(root_->menuAction(),1);
 }
 PlayerMapping GamepadControls::editableMapping(int player) const {
+    if(navigationEditing_)return input_.menuMapping(navigationDevice_);
     auto mapping=input_.ordinaryMapping(profile_,player);
     // setMapping expects the active adapter connection, but ordinary device
     // types must survive J-Cart/movie overrides when editing only bindings.
@@ -93,15 +106,16 @@ void GamepadControls::refreshRoot(){
     menu_.setActionHint(adapter_,locked()?loc("Недоступно во время записи ввода или сетевого управления устройствами."):QString());
     background_->setChecked(input_.backgroundGamepadEnabled());mouseCapture_->setChecked(input_.mouseCaptureEnabled());
 }
-QString GamepadControls::targetName(int target)const{return target>=16?BindingEditor::commandName(target):InputManager::targetName(profile_,target,input_.controllerType(player_));}
+QString GamepadControls::targetName(int target)const{return navigationEditing_?InputManager::menuTargetName(target):target>=16?BindingEditor::commandName(target):InputManager::targetName(profile_,target,input_.controllerType(player_));}
 QString GamepadControls::bindingName(int target)const{
-    const auto m=input_.mapping(profile_,player_);const auto key=input_.assignedDeviceKey(player_);QStringList names;
+    const auto m=editableMapping(player_);const auto key=selectedDevice();QStringList names;
     if(sourceKind_==Source::Keyboard){for(int slot=0;slot<2;++slot){int k=target>=16?input_.commandKey(target,slot):m.keyboardBinding(target,slot);if(k)names.push_back(QKeySequence(k).toString(QKeySequence::NativeText));}return names.isEmpty()?QStringLiteral("—"):names.join(QStringLiteral(" / "));}
     if(sourceKind_==Source::Mouse){for(int slot=0;slot<2;++slot){int b=m.mouseBinding(input_.controllerType(player_),target,slot);if(b)names.push_back(loc(b==Qt::LeftButton?"Левая кнопка":b==Qt::RightButton?"Правая кнопка":b==Qt::MiddleButton?"Средняя кнопка":b==Qt::BackButton?"Кнопка мыши 4":"Кнопка мыши 5"));}return names.isEmpty()?QStringLiteral("—"):names.join(QStringLiteral(" / "));}
-    for(int slot=0;slot<2;++slot)if(m.padBinding(target,slot).kind!=PadBinding::None)names.push_back(input_.bindingName(profile_,key,target,m.padBinding(target,slot)));
+    for(int slot=0;slot<2;++slot)if(m.padBinding(target,slot).kind!=PadBinding::None)names.push_back(input_.bindingName(navigationEditing_?ConsoleProfile::MegaDrive:profile_,key,target,m.padBinding(target,slot)));
     return names.isEmpty()?QStringLiteral("—"):names.join(QStringLiteral(" / "));
 }
 void GamepadControls::refreshPlayer(){
+    devices_->setTitle(loc("Геймпад"));sources_->setTitle(loc("Назначение"));
     playerMenu_->setProperty("gamepadHeading",loc("Игрок %1").arg(player_+1));
     const auto m=input_.mapping(profile_,player_);QString name=m.deviceKey=="auto"?loc("Авто"):m.deviceKey=="none"?loc("Нет"):m.deviceKey;
     for(const auto& d:input_.devices())if(d.key==(m.deviceKey=="auto"?input_.assignedDeviceKey(player_):m.deviceKey)){name=m.deviceKey=="auto"?loc("Авто")+" ("+d.name+")":d.name;break;}
@@ -125,16 +139,16 @@ void GamepadControls::refreshPlayer(){
     commands_->menuAction()->setVisible(sourceKind_!=Source::Mouse);
     for(auto* a:{type_,sixButton_,secondGun_})menu_.setActionHint(a,locked()?loc("Недоступно во время записи ввода или сетевого управления устройствами."):QString());
 }
-void GamepadControls::setDevice(const QString& key){auto m=editableMapping(player_);m.deviceKey=key;input_.setMapping(profile_,player_,m);populateDevices();refreshPlayer();}
+void GamepadControls::setDevice(const QString& key){if(navigationEditing_){navigationDevice_=key;populateDevices();refreshNavigation();return;}auto m=editableMapping(player_);m.deviceKey=key;input_.setMapping(profile_,player_,m);populateDevices();refreshPlayer();}
 void GamepadControls::populateDevices(){
-    devices_->clear();const auto current=input_.mapping(profile_,player_).deviceKey;
+    devices_->clear();const auto current=navigationEditing_?navigationDevice_:input_.mapping(profile_,player_).deviceKey;
     auto add=[&](const QString& name,const QString& key){auto* a=devices_->addAction(name);a->setCheckable(true);a->setChecked(current==key);connect(a,&QAction::triggered,this,[this,key]{setDevice(key);});};
     QString autoName=loc("Авто");for(const auto& d:input_.devices())if(d.key==input_.assignedDeviceKey(player_)){autoName+=" ("+d.name+")";break;}
-    add(autoName,"auto");add(loc("Нет"),"none");for(const auto& d:input_.devices())add(d.name,d.key);
+    if(!navigationEditing_){add(autoName,"auto");add(loc("Нет"),"none");}for(const auto& d:input_.devices())add(d.name,d.key);
 }
 void GamepadControls::populateBindings(QMenu* page,bool commands){
     page->clear();const auto m=input_.mapping(profile_,player_);
-    const auto targets=commands?BindingEditor::commands:InputManager::gameTargets(profile_,m.sixButton,input_.controllerType(player_));
+    const auto targets=navigationEditing_?InputManager::menuTargets():commands?BindingEditor::commands:InputManager::gameTargets(profile_,m.sixButton,input_.controllerType(player_));
     auto* all=page->addAction(loc("Назначить всё"));all->setProperty("gamepadOpensPage",true);all->setVisible(sourceKind_!=Source::Mouse);connect(all,&QAction::triggered,this,[this,targets]{sequence_=targets;if(sequence_.isEmpty())return;target_=sequence_.first();menu_.openPage(capture_);startCapture();});
     for(int target:targets){auto* a=page->addAction(targetName(target)+QStringLiteral(": ")+bindingName(target));a->setProperty("bindingTarget",target);a->setProperty("gamepadOpensPage",true);
         connect(a,&QAction::triggered,this,[this,target]{target_=target;menu_.openPage(options_);});}
@@ -149,17 +163,20 @@ void GamepadControls::refreshOptions(){
 void GamepadControls::clearBinding(){
     if(sourceKind_==Source::Keyboard){applyKey(0);refreshOptions();return;}
     auto m=editableMapping(player_);
+    if(navigationEditing_){m.setPadBinding(target_,0,{});m.setPadBinding(target_,1,{});input_.setMenuMapping(navigationDevice_,m);refreshOptions();return;}
     if(sourceKind_==Source::Mouse){m.setMouseBinding(input_.controllerType(player_),target_,0,0);m.setMouseBinding(input_.controllerType(player_),target_,1,0);input_.setMapping(profile_,player_,m);refreshOptions();return;}m.setPadBinding(target_,0,{});m.setPadBinding(target_,1,{});input_.setMapping(profile_,player_,m);refreshOptions();}
 void GamepadControls::stopCapture(){qApp->removeEventFilter(this);captureTimer_.stop();waitingForInput_=false;pending_={};pendingKey_=0;if(input_.capturing())input_.cancelCapture();}
 void GamepadControls::startCapture(){
+    menu_.setActionHint(waiting_,navigationEditing_&&sourceKind_==Source::Keyboard?QString():QStringLiteral("Esc — ")+loc("Отмена"));
     stopCapture();qApp->installEventFilter(this);capture_->setProperty("gamepadHeading",targetName(target_));accept_->setEnabled(false);retry_->setEnabled(false);
     if(sourceKind_==Source::Keyboard){waiting_->setText(loc("Нажмите клавишу или сочетание, затем подтвердите назначение."));waitingForInput_=true;captureTimer_.start();return;}
-    captureDevice_=input_.assignedDeviceKey(player_);
+    captureDevice_=selectedDevice();
     if(captureDevice_.isEmpty()){waiting_->setText(loc("Для назначения кнопки подключите геймпад."));retry_->setEnabled(true);return;}
     waiting_->setText(loc("Нажмите кнопку, затем подтвердите назначение."));waitingForInput_=true;input_.beginCapture(captureDevice_,player_);
 }
 void GamepadControls::captured(const PadBinding& binding){
     if(sourceKind_!=Source::Pad||!waitingForInput_||menu_.activePage()!=capture_)return;
+    if(navigationEditing_){pendingNavigation_=input_.menuMapping(captureDevice_);input_.assignMenuPad(pendingNavigation_,captureDevice_,target_,binding,!sequence_.isEmpty());}
     waitingForInput_=false;pending_=binding;waiting_->setText(InputManager::bindingName(binding));accept_->setEnabled(true);retry_->setEnabled(true);
     // The captured button must be released before it can confirm or leave this page.
     input_.setMenuNavigation(false);input_.setMenuNavigation(true,menu_.window()->isActiveWindow());
@@ -173,6 +190,13 @@ void GamepadControls::applyCaptured(){
         menu_.navigate(MenuNavigation::Back);return;
     }
     if(pending_.kind==PadBinding::None)return;
+    if(navigationEditing_){
+        bool available=false;for(const auto& device:input_.devices())available|=device.key==captureDevice_;
+        if(!available){pending_={};accept_->setEnabled(false);waiting_->setText(loc("Геймпад недоступен. Повторите назначение."));return;}
+        input_.setMenuMapping(captureDevice_,pendingNavigation_);pending_={};refreshOptions();
+        if(!sequence_.isEmpty()){sequence_.removeFirst();if(!sequence_.isEmpty()){target_=sequence_.first();startCapture();return;}}
+        menu_.navigate(MenuNavigation::Back);return;
+    }
     if(input_.profile()!=profile_||input_.assignedDeviceKey(player_)!=captureDevice_){
         pending_={};accept_->setEnabled(false);waiting_->setText(loc("Геймпад недоступен. Повторите назначение."));return;
     }
@@ -217,10 +241,10 @@ void GamepadControls::populateTypes(){
 void GamepadControls::populateSources(){
     sources_->clear();const auto type=input_.controllerType(player_);
     for(auto source:{Source::Pad,Source::Keyboard,Source::Mouse}){
-        if(source==Source::Mouse&&!isLightgun(type)&&!isAnalogController(type))continue;
+        if(source==Source::Mouse&&(navigationEditing_||(!isLightgun(type)&&!isAnalogController(type))))continue;
         auto* a=sources_->addAction(loc(source==Source::Pad?"Геймпад":source==Source::Keyboard?"Клавиатура":"Мышь"));
         a->setData(int(source));a->setCheckable(true);a->setChecked(sourceKind_==source);
-        connect(a,&QAction::triggered,this,[this,source]{sourceKind_=source;refreshPlayer();menu_.navigate(MenuNavigation::Back);});
+        connect(a,&QAction::triggered,this,[this,source]{sourceKind_=source;if(navigationEditing_)refreshNavigation();else refreshPlayer();menu_.navigate(MenuNavigation::Back);});
     }
 }
 void GamepadControls::adjust(QAction* action,int direction){
@@ -258,6 +282,7 @@ void GamepadControls::populateMouseButtons(){
     });}
 }
 void GamepadControls::applyKey(int key){
+    if(navigationEditing_){auto m=input_.menuMapping(navigationDevice_);input_.assignMenuKey(m,target_,key,!sequence_.isEmpty());input_.setMenuMapping(navigationDevice_,m);return;}
     QMap<int,QVector<int>> commands;
     for(int c:BindingEditor::commands)commands[c]={input_.commandKey(c,0),input_.commandKey(c,1)};
     const auto current=editableMapping(player_);
@@ -300,14 +325,14 @@ bool GamepadControls::captureKey(QKeyEvent* event){
     if(event->type()!=QEvent::KeyPress)return true;
     if(event->isAutoRepeat()||heldKeys_.contains(key))return true;
     heldKeys_.insert(key);
-    if(key==Qt::Key_Escape){menu_.navigate(MenuNavigation::Back);return true;}
+    if(key==Qt::Key_Escape&&(!navigationEditing_||sourceKind_!=Source::Keyboard)){menu_.navigate(MenuNavigation::Back);return true;}
     // A selected pad cell never accepts a keyboard binding or keyboard navigation.
     if(sourceKind_!=Source::Keyboard)return true;
     if(key==Qt::Key_Control||key==Qt::Key_Shift||key==Qt::Key_Alt||key==Qt::Key_AltGr||key==Qt::Key_Meta||key==Qt::Key_unknown)return true;
     const auto modifiers=event->modifiers()&~Qt::KeypadModifier;
-    const int chord=target_>=16?InputManager::keyboardChord(*event):key;
-    if(target_<16&&modifiers!=Qt::NoModifier){waiting_->setText(loc("Для кнопки игры назначьте одну клавишу без Ctrl, Alt или Shift."));return true;}
-    if(InputManager::reservedKeyboardKey(chord)){waiting_->setText(loc("Эта клавиша или сочетание зарезервированы."));return true;}
+    const int chord=navigationEditing_||target_>=16?InputManager::keyboardChord(*event):key;
+    if(!navigationEditing_&&target_<16&&modifiers!=Qt::NoModifier){waiting_->setText(loc("Для кнопки игры назначьте одну клавишу без Ctrl, Alt или Shift."));return true;}
+    if(!navigationEditing_&&InputManager::reservedKeyboardKey(chord)){waiting_->setText(loc("Эта клавиша или сочетание зарезервированы."));return true;}
     pendingKey_=chord;waitingForInput_=false;captureTimer_.stop();waiting_->setText(QKeySequence(chord).toString(QKeySequence::NativeText));
     menu_.cancelPress();updateCaptureReady();return true;
 }
@@ -316,4 +341,11 @@ bool GamepadControls::eventFilter(QObject* object,QEvent* event){
     if(object==&menu_&&event->type()==QEvent::Hide)heldKeys_.clear();
     if(event->type()==QEvent::ApplicationDeactivate){heldKeys_.clear();if(waitingForInput_||pendingKey_||pending_.kind!=PadBinding::None){stopCapture();sequence_.clear();accept_->setEnabled(false);retry_->setEnabled(true);waiting_->setText(loc("Назначение отменено."));}}
     return false;
+}
+
+QString GamepadControls::selectedDevice()const{return navigationEditing_?navigationDevice_:input_.assignedDeviceKey(player_);}
+void GamepadControls::refreshNavigation(){
+    QString name=loc("Нет");for(const auto& d:input_.devices())if(d.key==navigationDevice_)name=d.name;
+    devices_->setTitle(loc("Геймпад")+QStringLiteral(": ")+name);
+    sources_->setTitle(loc("Назначение")+QStringLiteral(": ")+loc(sourceKind_==Source::Keyboard?"Клавиатура":"Геймпад"));
 }

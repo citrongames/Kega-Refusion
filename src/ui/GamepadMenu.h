@@ -9,6 +9,7 @@
 #include <QVector>
 #include <QVariantAnimation>
 #include <functional>
+class InputManager;
 class QAction;
 class QMenu;
 class QSettings;
@@ -34,9 +35,11 @@ public:
     void navigate(MenuNavigation navigation, bool pointer = false);
     void usePointer();
     bool pointerMoved(const QPoint& globalPosition);
-    QString confirmLabel() const { return keyboardHints_||confirm_.isEmpty()?QStringLiteral("Enter"):confirm_; }
-    QString backLabel() const { return keyboardHints_||back_.isEmpty()?QStringLiteral("Esc"):back_; }
-    QString sectionLabel() const { return keyboardHints_?QStringLiteral("Tab"):sections_; }
+    void setInputManager(InputManager* input);
+    int keyNavigation(const QKeyEvent& event) const;
+    QString confirmLabel() const;
+    QString backLabel() const;
+    QString sectionLabel() const;
     void useKeyboard();
     void useGamepad();
     void useNavigation();
@@ -84,6 +87,8 @@ protected:
     void hideEvent(QHideEvent*) override;
     void wheelEvent(QWheelEvent*) override;
 private:
+    InputManager* input_ = nullptr;
+    int confirmPhysicalKey_ = 0;
     GamepadTextScroll textScroll_{*this};
     bool soundsEnabled_=true;
     QElapsedTimer soundClock_;

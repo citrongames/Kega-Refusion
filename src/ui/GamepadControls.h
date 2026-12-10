@@ -61,4 +61,10 @@ private:
     void clearBinding();
     void setDevice(const QString& key);
     PlayerMapping editableMapping(int player) const;
+    bool navigationEditing_=false;
+    QString navigationDevice_;
+    QMenu* navigationPage_;
+    PlayerMapping pendingNavigation_;
+    QString selectedDevice() const;
+    void refreshNavigation();
 };

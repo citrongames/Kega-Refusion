@@ -1080,6 +1080,7 @@ void MainWindow::createGamepadMenu() {
     gamepadLowPassAction_->setCheckable(true);
     connect(gamepadLowPassAction_,&QAction::triggered,this,&MainWindow::setAudioLowPass);
     gamepadMenu_->addEntry(image->menuAction(),1);gamepadMenu_->addEntry(sound->menuAction(),1);
+    gamepadMenu_->setInputManager(input_);
     new GamepadControls(*input_,*gamepadMenu_,[this]{return movieMode_ != 0 || moviePending_ || session_.networkClient() || session_.networkLinkCable();});
     auto* settings=add(QStringLiteral("Настройки…"), 1, [this] { editSettings(); });
     settings->setObjectName(QStringLiteral("gamepadSettings"));settings->setProperty("gamepadOpensPage",true);
@@ -4727,7 +4728,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         if (event->type() == QEvent::ShortcutOverride) { event->accept(); return true; }
         if (event->type() == QEvent::KeyPress && !keyEvent->isAutoRepeat()) {
             const int command = keyboardCommand(InputManager::keyboardChord(*keyEvent), InputManager::keyboardKey(*keyEvent), keyEvent->modifiers());
-            if (command == MenuCommand || command == FullscreenCommand) {
+            if (gamepadMenu_->keyNavigation(*keyEvent)<0 && (command == MenuCommand || command == FullscreenCommand)) {
                 handleInputCommand(command, true, true); return true;
             }
         }

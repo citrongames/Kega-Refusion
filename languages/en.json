@@ -2034,6 +2034,15 @@
     "Сортировка": "Sort",
     "Исходный порядок": "Original order",
     "По возрастанию": "Ascending",
-    "По убыванию": "Descending"
+    "По убыванию": "Descending",
+    "Управление интерфейсом": "Interface controls",
+    "Управление интерфейсом…": "Interface controls…",
+    "Предыдущий раздел": "Previous section",
+    "Следующий раздел": "Next section",
+    "Нажмите клавишу или сочетание.": "Press a key or key combination.",
+    "Нажмите кнопку геймпада.": "Press a controller button.",
+    "Ожидание ввода…": "Waiting for input…",
+    "Подтвердить": "Confirm",
+    "Действие": "Action"
   }
 }

@@ -1,5 +1,6 @@
 #include "i18n/Localization.h"
 #include "ControlsPage.h"
+#include "MenuControlsDialog.h"
 #include "input/BindingEditor.h"
 #include "input/ControllerChoices.h"
 
@@ -164,6 +165,9 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     inputOptions->addWidget(mouseCaptureBox_);
     inputOptions->addWidget(backgroundGamepadBox_);
     inputOptions->addStretch(1);
+    auto* menuControls=new QPushButton(Localization::text(QStringLiteral("Управление интерфейсом…")),this);
+    menuControls->setObjectName(QStringLiteral("menuControlsButton"));inputOptions->addWidget(menuControls);
+    connect(menuControls,&QPushButton::clicked,this,[this]{stopCapture();MenuControlsDialog dialog(input_,this);dialog.exec();});
     mainLayout->addLayout(inputOptions);
 
     tabs_ = new QTabBar(this);
