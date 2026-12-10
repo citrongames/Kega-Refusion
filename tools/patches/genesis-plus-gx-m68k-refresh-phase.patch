@@ -1,0 +1,50 @@
+--- a/core/m68k/m68kcpu.c
++++ b/core/m68k/m68kcpu.c
+@@ -377,7 +377,14 @@
+     /* 68K bus access refresh delay (Mega Drive / Genesis specific) */
+     if (m68k.cycles >= m68k.refresh_cycles)
+     {
+-      m68k.refresh_cycles = m68k.cycles + (128*7);
++      /* Keep the independent bus timer in phase across instruction boundaries.
++       * DMA/STOP can skip periods; do not charge those missed bus accesses. */
++      unsigned int elapsed = m68k.cycles - m68k.refresh_cycles;
++      m68k.refresh_cycles += (128*7);
++      if (UNLIKELY(elapsed >= (128*7)))
++      {
++        m68k.refresh_cycles += (elapsed / (128*7)) * (128*7);
++      }
+       m68k.cycles += (2*7);
+     }
+ 
+@@ -556,7 +563,14 @@
+     /* 68K bus access refresh delay (Mega Drive / Genesis specific) */
+     if (m68k.cycles >= m68k.refresh_cycles)
+     {
+-      m68k.refresh_cycles = m68k.cycles + (128*7);
++      /* Keep the independent bus timer in phase across instruction boundaries.
++       * DMA/STOP can skip periods; do not charge those missed bus accesses. */
++      unsigned int elapsed = m68k.cycles - m68k.refresh_cycles;
++      m68k.refresh_cycles += (128*7);
++      if (UNLIKELY(elapsed >= (128*7)))
++      {
++        m68k.refresh_cycles += (elapsed / (128*7)) * (128*7);
++      }
+       m68k.cycles += (2*7);
+     }
+ 
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3926,11 +3926,11 @@
+ /* CD IRQ ordering changes execution, not the serialized state layout. */
+ #define X32_IRQ_ABI(id) (kegarefusion_32x_attached ? id "-32x-irq-v2" : id)
+ #define SCD_IRQ_ABI(id) ((system_hw == SYSTEM_MCD) ? X32_IRQ_ABI(id "-scd-irq-v1-scd-idle-v1") : X32_IRQ_ABI(id))
+-#define MD_FIFO_ABI(id) ((((system_hw & SYSTEM_PBC) == SYSTEM_MD) && !kr_firecore_active) ? SCD_IRQ_ABI(id "-md-vdp-v6") : SMS_VDP_ABI(id))
++#define MD_FIFO_ABI(id) (((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? (kr_firecore_active ? id "-bus-refresh-v2" : SCD_IRQ_ABI(id "-md-vdp-v6-bus-refresh-v2")) : SMS_VDP_ABI(id))
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
+ {
+-  if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2-reset-phase-v1":"pico-devices-v2-reset-phase-v1";
++  if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2-reset-phase-v1-bus-refresh-v2":"pico-devices-v2-reset-phase-v1-bus-refresh-v2";
+    if (system_hw == SYSTEM_MCD && cdd_legacy_pinball())
+       return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-pinball-bup-v1-reset-phase-v1");
+    if (kegarefusion_32x_legacy_roadrash_active())
