@@ -1,0 +1,44 @@
+--- a/core/vdp_ctrl.c
++++ b/core/vdp_ctrl.c
+@@ -44,6 +44,9 @@
+ #include "kegatrace/hooks.h"
+ #include "hvc.h"
+ #include "firecore.h"
++#ifdef KEGAREFUSION_32X
++#include "kega32x/gpx/bridge.h"
++#endif
+ 
+ extern int8 reset_do_not_clear_buffers;
+ static int8 do_not_invalidate_tile_cache;
+@@ -3788,14 +3791,29 @@
+ static void vdp_dma_68k_ram(unsigned int length, unsigned int cycles)
+ {
+   uint16 data;
++  const uint8 *source_ram = work_ram;
++  unsigned int source_mask = 0xffff;
+ 
+   /* 68k bus source address */
+   uint32 source = ((reg[23] & 0x7f) << 17) | (dma_src << 1);
+ 
++#ifdef KEGAREFUSION_32X
++  /* 32X decodes its framebuffer above $800000 on the VDP's 68K bus too.
++   * All other internal addresses keep the original MD work-RAM behavior. */
++  if (kegarefusion_32x_attached && (source & 0xfc0000) == 0x840000)
++  {
++    const uint16 *framebuffer = kegarefusion_32x_vdp_dma_framebuffer(source, cycles);
++    if (framebuffer)
++    {
++      source_ram = (const uint8 *)framebuffer;
++      source_mask = 0x1ffff;
++    }
++  }
++#endif
++
+   do
+   {
+-    /* access Work-RAM by default  */
+-    data = *(uint16 *)(work_ram + (source & 0xFFFF));
++    data = *(const uint16 *)(source_ram + (source & source_mask));
+    
+     /* Increment source address */
+     source += 2;

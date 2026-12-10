@@ -13,6 +13,9 @@ const struct Kega32xPwmState *kegarefusion_32x_inspect_pwm(void);
 unsigned kegarefusion_32x_features(void);
 void kegarefusion_32x_invalidate_code(void);
 void kegarefusion_32x_cart_reads_changed(unsigned first, unsigned count);
+/* VDP DMA reads the CPU-side framebuffer bank (including its overwrite alias).
+   Null leaves GPX's normal internal-RAM decoding intact. No allocation. */
+const uint16_t *kegarefusion_32x_vdp_dma_framebuffer(unsigned source, unsigned cycles);
 int kegarefusion_32x_stats(uint64_t *, size_t);
 /* Direct SDRAM pointer is valid only while the 32X attachment is loaded. */
 void *kegarefusion_32x_sdram(void);

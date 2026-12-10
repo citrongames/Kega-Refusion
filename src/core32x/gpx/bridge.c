@@ -443,6 +443,16 @@ static unsigned fb_read16(unsigned a)
     if (UNLIKELY(kr_cov_read_mask & KR_DEBUG_M68K)) cover_md_framebuffer(KR_DEBUG_M68K,bus,a,2);
     return v;
 }
+const uint16_t *kegarefusion_32x_vdp_dma_framebuffer(unsigned source,unsigned cycles)
+{
+    if (!ctx || (source & 0xfc0000) != 0x840000) return NULL;
+    Kega32xBus *bus=kega32x_machine_bus(ctx->machine);
+    if (!(bus->s.regs[0] & 1)) return NULL;
+    /* GPX already parked the 68000 at DMA end. Synchronize at the transfer's
+       timestamp, not that future CPU clock, before sampling the selected bank. */
+    run_device(ctx->frame_base + cycles);
+    return bus->memory->framebuffer[(bus->s.vdp[5] & 1) ^ 1];
+}
 static void fb_write8(unsigned a,unsigned v)
 {
     Kega32xBus *b;sync_device();b=kega32x_machine_bus(ctx->machine);
