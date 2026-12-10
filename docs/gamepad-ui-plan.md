@@ -1551,3 +1551,8 @@ discStateChanged. Извлечение диска сохраняет меню д
   совпал со staging, а manifest не содержит скачанных паков.
 - На Windows первый импорт тестового набора занял 12.1 с в фоне подготовки;
   повторный — 699 мс. Локальный индекс заранее подготовлен для testbuild.
+
+### Library display names (2026-12-10)
+
+- Recent, library and favorites labels retain the ROM filename stem, including region/revision tags (or the cartridge member name inside an archive). Database titles remain in game information and search aliases; content-hash artwork/metadata matching is unchanged. No ROM files are renamed.
+- Verified: existing Linux library/workflow tests passed; visual recent-shelf check retains distinct Chaotix Japan/USA and Europe filenames and artwork. Windows build installed in testbuild and executable SHA-256 matched the package.

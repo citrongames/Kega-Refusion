@@ -216,7 +216,7 @@ QString GamepadLibrary::entryName(const GameLibrary::Entry& entry) const {
     }
     if(page_==Page::Folders)return entry.path;
     if(entry.directory){const auto name=QFileInfo(entry.path).fileName();return QStringLiteral("[ ")+(name.isEmpty()?entry.path:name)+QStringLiteral(" ]");}
-    const auto name=catalog_.media(entry.path).name;return filePicker_?QFileInfo(entry.path).fileName():name.isEmpty()?GameLibrary::title(entry):name;
+    return filePicker_?QFileInfo(entry.path).fileName():GameLibrary::title(entry);
 }
 bool GamepadLibrary::hasSearchClear()const{return !query_.isEmpty()&&(filePicker_||int(page_)<=int(Page::Favorites));}
 int GamepadLibrary::focused()const{if(actionsOpen_)return 400000+actionSelection_;return keyboard_?200000+key_:tabFocus_>=0?300000+tabFocus_:toolbar_>=0?100000+toolbar_:selection();}
@@ -574,7 +574,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     if(details_&&selection()<rows_.size()){
         const auto& entry=rows_[selection()];const auto metadata=catalog_.media(entry.path);
         font(20,true);box(QRect(margin,int(24*s),int(150*s),int(48*s)),300003,loc("Назад"),true);
-        font(24,true);label(QRect(margin,int(90*s),width()-2*margin,int(80*s)),entryName(entry),text,true);
+        font(24,true);label(QRect(margin,int(90*s),width()-2*margin,int(80*s)),metadata.name.isEmpty()?entryName(entry):metadata.name,text,true);
         const QRect frame(margin,int(190*s),int(width()*.38),int(280*s));
         if(const auto* image=catalog_.image(entry.path);image&&!image->isNull()){const auto size=image->size().scaled(frame.size(),Qt::KeepAspectRatio);p.drawImage(QRect(frame.center()-QPoint(size.width()/2,size.height()/2),size),*image);}
         font(18);const QRect body(frame.right()+int(30*s),frame.top(),width()-frame.right()-margin-int(30*s),height()-frame.top()-int(70*s));
