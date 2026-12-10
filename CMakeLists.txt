@@ -274,6 +274,8 @@ if(BUILD_TESTING)
     endif()
     add_test(NAME debug_menu_tests COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}")
     set_tests_properties(debug_menu_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    add_test(NAME fullscreen_persistence COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}" --fullscreen-persistence)
+    set_tests_properties(fullscreen_persistence PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     if(EXISTS "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}")
         add_test(NAME gamepad_ui_tests COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
             "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --gamepad-ui)

@@ -1338,9 +1338,9 @@ void testMenuTextScroll() {
     auto* animation=caption.findChild<QVariantAnimation*>("gamepadTextScroll");require(animation,"caption animation missing");
     require(animation->state()==QAbstractAnimation::Running,"selected overflow did not start scrolling");
     animation->setCurrentTime(400);require(animation->currentValue().toReal()==0,"caption skipped initial pause");
-    animation->setCurrentTime(animation->duration()/2);const auto far=caption.grab().toImage();
-    require(animation->currentValue().toReal()>0&&far!=initial,"caption did not reveal its ending");
-    require(far.pixelColor(5,40)==Qt::black&&far.pixelColor(235,40)==Qt::black,"caption escaped its clipping area");
+    animation->setCurrentTime(animation->duration()/2);const auto scrolled=caption.grab().toImage();
+    require(animation->currentValue().toReal()>0&&scrolled!=initial,"caption did not reveal its ending");
+    require(scrolled.pixelColor(5,40)==Qt::black&&scrolled.pixelColor(235,40)==Qt::black,"caption escaped its clipping area");
     animation->setCurrentTime(animation->duration()-1);require(animation->currentValue().toReal()<1,"caption did not scroll back");
     caption.key=2;caption.text="Short";caption.grab();require(animation->state()==QAbstractAnimation::Stopped,"fitting caption kept timer running");
     caption.key=1;caption.text=originalText;require(caption.grab().toImage()==initial,"returning selection did not restart from beginning");
@@ -1985,6 +1985,63 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     require(!window.isVisible(),"confirmed Exit did not close emulator window");
 }
 
+// Recreate the actual main window/session against the same temporary settings.
+// Closing fullscreen must retain the ordinary geometry for Alt+Enter next time.
+void testFullscreenPersistence() {
+    const auto settle = [] {
+        QElapsedTimer timer; timer.start();
+        while (timer.elapsed() < 80) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+    };
+    for (bool couch : {false, true}) {
+        QTemporaryDir data;
+        require(data.isValid(), "fullscreen settings directory unavailable");
+        const QString path = data.filePath(QStringLiteral("settings.ini"));
+        {
+            QSettings settings(path, QSettings::IniFormat);
+            settings.setValue("ui/startInGamepadMode", couch);
+            settings.setValue("achievements/enabled", false);
+        }
+        QSize normalSize;
+        {
+            EmulationSession session(QString(), data.path());
+            MainWindow window(session, data.path(), true);
+            window.resize(680, 480); window.show(); settle();
+            require(!window.isFullScreen(), "fresh settings unexpectedly start fullscreen");
+            normalSize = window.size();
+            window.setFullscreenMode(true); settle();
+            require(window.close(), "fullscreen close rejected");
+        }
+        require(QSettings(path, QSettings::IniFormat).value("window/fullscreen").toBool(),
+                "fullscreen preference was not saved on close");
+        {
+            EmulationSession session(QString(), data.path());
+            MainWindow window(session, data.path(), true);
+            window.show(); settle();
+            require(window.isFullScreen() && !window.isMainMenuVisible(),
+                    "restart did not restore fullscreen and hide desktop menu");
+            window.setFullscreenMode(false); settle();
+            require(!window.isFullScreen() && window.size() == normalSize,
+                    "fullscreen restart lost ordinary window dimensions");
+            require(window.isMainMenuVisible() == !couch,
+                    "leaving restored fullscreen broke the chosen menu mode");
+            require(window.close(), "windowed close rejected");
+        }
+        require(!QSettings(path, QSettings::IniFormat).value("window/fullscreen").toBool(),
+                "windowed preference was not saved on close");
+        {
+            EmulationSession session(QString(), data.path());
+            MainWindow window(session, data.path(), true);
+            window.show(); settle();
+            require(!window.isFullScreen() && window.size() == normalSize,
+                    "windowed restart restored stale fullscreen or dimensions");
+            window.close();
+        }
+    }
+}
+
 int main(int argc, char** argv) {
     PresentationTraceApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
@@ -2002,6 +2059,12 @@ int main(int argc, char** argv) {
         Localization::initialize(QString::fromLocal8Bit(argv[1]), data.path());
         require(Localization::currentLanguage() == QLatin1String("en"),
                 "English catalog did not load");
+
+        if (app.arguments().contains(QStringLiteral("--fullscreen-persistence"))) {
+            testFullscreenPersistence();
+            std::puts("Fullscreen/windowed restart and normal geometry: desktop and gamepad UI passed");
+            return 0;
+        }
 
         if (app.arguments().contains(QStringLiteral("--gamepad-ui"))) {
             require(argc==4,"gamepad UI test requires core path");

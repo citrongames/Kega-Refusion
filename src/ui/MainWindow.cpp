@@ -920,6 +920,8 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     inputTimer_->start();
     if (settings_.value(QStringLiteral("ui/startInGamepadMode"), false).toBool())
         QTimer::singleShot(0, this, [this] { setGamepadMode(true); });
+    if (settings_.value(QStringLiteral("window/fullscreen"), false).toBool())
+        QTimer::singleShot(0, this, [this] { setFullscreenMode(true); });
     qApp->installEventFilter(this);
 #ifdef Q_OS_WIN
     qApp->installNativeEventFilter(this);
@@ -4909,6 +4911,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     if (luaScriptsDialog_ && !luaScriptsDialog_->confirmDiscardEdits()) { event->ignore(); return; }
     if (volumeSaveTimer_ && volumeSaveTimer_->isActive()) flushVolumePreference();
+    settings_.setValue(QStringLiteral("window/fullscreen"), isFullScreen());
     settings_.setValue(QStringLiteral("window/geometry"),
                        isFullScreen() && !windowedGeometry_.isEmpty() ?
                            windowedGeometry_ : saveGeometry());
