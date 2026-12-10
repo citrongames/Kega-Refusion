@@ -2043,6 +2043,7 @@
     "Нажмите кнопку геймпада.": "Press a controller button.",
     "Ожидание ввода…": "Waiting for input…",
     "Подтвердить": "Confirm",
-    "Действие": "Action"
+    "Действие": "Action",
+    "Открытие интерфейса: Команды → Меню": "Open interface: Commands → Menu"
   }
 }

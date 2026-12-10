@@ -18,6 +18,7 @@ class QSlider;
 class QTableWidget;
 class QTabBar;
 class ControllerDiagram;
+class MenuControlsPage;
 
 class ControlsPage final : public QWidget {
     Q_OBJECT
@@ -26,6 +27,7 @@ public:
         int profile = 0;
         int player = 0;
         bool commands = false;
+        bool interfaceControls = false;
     };
     explicit ControlsPage(InputManager& input, QWidget* parent = nullptr);
     ~ControlsPage() override;
@@ -62,6 +64,8 @@ private:
     QVector<int> activeGameTargets();
     void refreshPlayerChoices();
     bool commandTabSelected() const;
+    bool menuTabSelected() const;
+    void updateTabPages();
     QString captureDeviceKey();
     void refreshDevices();
     void refreshContents();
@@ -115,6 +119,8 @@ private:
     QTabBar* tabs_ = nullptr;
     QWidget* gamePage_ = nullptr;
     QWidget* commandPage_ = nullptr;
+    MenuControlsPage* menuPage_ = nullptr;
+    QWidget* mappingActions_ = nullptr;
     QTableWidget* gameTable_ = nullptr;
     QTableWidget* commandTable_ = nullptr;
     ControllerDiagram* diagram_ = nullptr;

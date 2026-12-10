@@ -81,7 +81,7 @@ target_link_libraries(core_host PUBLIC Qt6::Core Qt6::Gui rom_archive localizati
 add_library(video_renderer STATIC
     src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h src/ui/GamepadTextScroll.h
     src/ui/GamepadControls.cpp src/ui/GamepadControls.h
-    src/ui/MenuControlsDialog.cpp src/ui/MenuControlsDialog.h
+    src/ui/MenuControlsPage.cpp src/ui/MenuControlsPage.h
     src/ui/GamepadForm.cpp src/ui/GamepadForm.h
     src/ui/GamepadDialogs.cpp src/ui/GamepadDialogs.h
     src/ui/GameLibrary.cpp src/ui/GameLibrary.h src/ui/GamepadLibrary.cpp src/ui/GamepadLibrary.h
@@ -259,7 +259,7 @@ if(BUILD_TESTING)
     if(WIN32)
         target_link_libraries(video_ui_tests PRIVATE iphlpapi ws2_32)
     endif()
-    add_executable(menu_controls_tests tests/menu_controls_tests.cpp)
+    add_executable(menu_controls_tests tests/menu_controls_tests.cpp src/ui/ControlsPage.cpp src/ui/ControlsPage.h src/ui/ControllerDiagram.cpp src/ui/ControllerDiagram.h assets/app.qrc)
     target_link_libraries(menu_controls_tests PRIVATE video_renderer)
     add_test(NAME menu_controls_tests COMMAND menu_controls_tests)
     set_tests_properties(menu_controls_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

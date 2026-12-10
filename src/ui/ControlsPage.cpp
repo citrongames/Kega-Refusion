@@ -1,6 +1,6 @@
 #include "i18n/Localization.h"
 #include "ControlsPage.h"
-#include "MenuControlsDialog.h"
+#include "MenuControlsPage.h"
 #include "input/BindingEditor.h"
 #include "input/ControllerChoices.h"
 
@@ -165,9 +165,6 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     inputOptions->addWidget(mouseCaptureBox_);
     inputOptions->addWidget(backgroundGamepadBox_);
     inputOptions->addStretch(1);
-    auto* menuControls=new QPushButton(Localization::text(QStringLiteral("Управление интерфейсом…")),this);
-    menuControls->setObjectName(QStringLiteral("menuControlsButton"));inputOptions->addWidget(menuControls);
-    connect(menuControls,&QPushButton::clicked,this,[this]{stopCapture();MenuControlsDialog dialog(input_,this);dialog.exec();});
     mainLayout->addLayout(inputOptions);
 
     tabs_ = new QTabBar(this);
@@ -289,7 +286,12 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     mainLayout->addWidget(commandPage_, 1);
     commandPage_->hide();
 
-    auto* actionRow = new QHBoxLayout;
+    menuPage_=new MenuControlsPage(input_,this);mainLayout->addWidget(menuPage_,1);menuPage_->hide();
+    connect(menuPage_,&MenuControlsPage::menuCommandRequested,this,[this]{
+        tabs_->setCurrentIndex(tabs_->count()-2);selectTarget(MenuCommand);
+    });
+    mappingActions_=new QWidget(this);
+    auto* actionRow = new QHBoxLayout(mappingActions_);actionRow->setContentsMargins(0,0,0,0);
     assignButton_ = new QPushButton(Localization::text(QStringLiteral("Назначить")), this);
     assignButton_->setObjectName(QStringLiteral("assignBinding"));
     sequenceButton_ = new QPushButton(Localization::text(QStringLiteral("Назначить всё")), this);
@@ -311,7 +313,7 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
     actionRow->addWidget(clearButton_);
     actionRow->addStretch(1);
     actionRow->addWidget(defaultsButton);
-    mainLayout->addLayout(actionRow);
+    mainLayout->addWidget(mappingActions_);
 
     feedback_ = new QLabel(this);
     feedback_->setWordWrap(true);
@@ -417,17 +419,17 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
         dirty_.insert(draftKey());
     });
     connect(tabs_, &QTabBar::currentChanged, this, [this](int index) {
-        stopCapture();
+        menuPage_->cancelCapture();stopCapture();
         if (index < 0) return;
-        if (!commandTabSelected()) {
+        if (!commandTabSelected() && !menuTabSelected()) {
             const int playerIndex = playerBox_->findData(tabs_->tabData(index).toInt());
             if (playerIndex >= 0 && playerIndex != playerBox_->currentIndex()) {
                 playerBox_->setCurrentIndex(playerIndex);
                 return;
             }
         }
-        gamePage_->setVisible(!commandTabSelected());
-        commandPage_->setVisible(commandTabSelected());
+        updateTabPages();
+        if(menuTabSelected())return;
         const auto& targets = commandTabSelected() ? commands : activeGameTargets();
         selectTarget(targets.isEmpty() ? -1 : targets.first());
     });
@@ -531,7 +533,7 @@ ControlsPage::~ControlsPage() {
 }
 
 ControlsPage::ViewState ControlsPage::viewState() const {
-    return {int(selectedProfile()), selectedPlayer(), commandTabSelected()};
+    return {int(selectedProfile()), selectedPlayer(), commandTabSelected(), menuTabSelected()};
 }
 
 void ControlsPage::setViewState(const ViewState& state) {
@@ -541,7 +543,7 @@ void ControlsPage::setViewState(const ViewState& state) {
     const int playerIndex = playerBox_->findData(state.player);
     if (playerIndex >= 0) playerBox_->setCurrentIndex(playerIndex);
     refreshContents();
-    tabs_->setCurrentIndex(state.commands ? tabs_->count() - 1 : playerBox_->currentIndex());
+    tabs_->setCurrentIndex(state.interfaceControls ? tabs_->count()-1 : state.commands ? tabs_->count()-2 : playerBox_->currentIndex());
 }
 
 void ControlsPage::setExternalFeedback(bool external) {
@@ -550,7 +552,7 @@ void ControlsPage::setExternalFeedback(bool external) {
 }
 
 void ControlsPage::cancelCapture() {
-    stopCapture();
+    menuPage_->cancelCapture();stopCapture();
 }
 
 ConsoleProfile ControlsPage::selectedProfile() const {
@@ -626,10 +628,19 @@ QVector<int> ControlsPage::activeGameTargets() {
 }
 
 bool ControlsPage::commandTabSelected() const {
-    return tabs_->count() > 0 && tabs_->currentIndex() == tabs_->count() - 1;
+    return tabs_->currentIndex()>=0 && tabs_->tabData(tabs_->currentIndex()).toInt()==-1;
 }
 
+bool ControlsPage::menuTabSelected() const {
+    return tabs_->currentIndex()>=0 && tabs_->tabData(tabs_->currentIndex()).toInt()==-2;
+}
+void ControlsPage::updateTabPages(){
+    const bool menu=menuTabSelected(),command=commandTabSelected();
+    gamePage_->setVisible(!menu&&!command);commandPage_->setVisible(command);menuPage_->setVisible(menu);
+    mappingActions_->setVisible(!menu);feedback_->setVisible(!menu&&!externalFeedback_);
+}
 void ControlsPage::refreshPlayerChoices() {
+    const bool wasMenu=menuTabSelected();
     const bool wasCommand = commandTabSelected();
     const int current = selectedPlayer();
     const ControllerAdapter adapter = selectedAdapter();
@@ -664,10 +675,10 @@ void ControlsPage::refreshPlayerChoices() {
         const int tab = tabs_->addTab(playerBox_->itemText(index));
         tabs_->setTabData(tab, playerBox_->itemData(index));
     }
-    tabs_->addTab(Localization::text(QStringLiteral("Команды")));
-    tabs_->setCurrentIndex(wasCommand ? tabs_->count() - 1 : playerBox_->currentIndex());
-    gamePage_->setVisible(!wasCommand);
-    commandPage_->setVisible(wasCommand);
+    tabs_->setTabData(tabs_->addTab(Localization::text(QStringLiteral("Команды"))),-1);
+    tabs_->setTabData(tabs_->addTab(Localization::text(QStringLiteral("Управление интерфейсом"))),-2);
+    tabs_->setCurrentIndex(wasMenu ? tabs_->count()-1 : wasCommand ? tabs_->count()-2 : playerBox_->currentIndex());
+    updateTabPages();
 }
 
 QString ControlsPage::captureDeviceKey() {
@@ -994,7 +1005,7 @@ void ControlsPage::updateActionButtons() {
 
 void ControlsPage::setFeedback(const QString& message, bool warning) {
     feedback_->setText(message);
-    feedback_->setVisible(!externalFeedback_);
+    feedback_->setVisible(!externalFeedback_ && !menuTabSelected());
     emit feedbackChanged(message, warning);
     const QColor color = warning
         ? (palette().color(QPalette::Base).lightness() < 128
@@ -1009,7 +1020,7 @@ void ControlsPage::selectFailure(int profile, int player, bool commandTab) {
     if (profileIndex >= 0) profileBox_->setCurrentIndex(profileIndex);
     const int playerIndex = playerBox_->findData(player);
     if (playerIndex >= 0) playerBox_->setCurrentIndex(playerIndex);
-    tabs_->setCurrentIndex(commandTab ? tabs_->count() - 1 : playerBox_->currentIndex());
+    tabs_->setCurrentIndex(commandTab ? tabs_->count() - 2 : playerBox_->currentIndex());
 }
 
 void ControlsPage::clearGameKeyConflicts(int key, int profileFilter,
@@ -1458,7 +1469,7 @@ void ControlsPage::setHardwareConfigurationLocked(bool locked) {
 }
 
 bool ControlsPage::validate() {
-    if (captureTarget_ >= 0 || !sequence_.isEmpty() || input_.capturing()) {
+    if (captureTarget_ >= 0 || !sequence_.isEmpty() || input_.capturing() || menuPage_->capturing()) {
         setFeedback(Localization::text(QStringLiteral("Завершите или отмените текущее назначение.")), true);
         return false;
     }
@@ -1481,6 +1492,7 @@ bool ControlsPage::apply() {
             commandKeyDrafts_[command] = {input_.commandKey(command), input_.commandKey(command, 1)};
         fillCommandTable();
     }
+    menuPage_->apply();
     input_.setBackgroundGamepadEnabled(backgroundGamepadBox_->isChecked());
     input_.setMouseCaptureEnabled(mouseCaptureBox_->isChecked());
     return true;

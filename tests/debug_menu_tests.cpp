@@ -722,7 +722,7 @@ void testControlsLayout(MainWindow& window) {
             QApplication::processEvents();
         };
         outerFits(QStringLiteral("default six-button pad"));
-        check(tabs->count() == 3 && tabs->currentIndex() == 0,
+        check(tabs->count() == 4 && tabs->currentIndex() == 0,
               QStringLiteral("port and command tabs are missing"));
         check(gameTable && gameTable->verticalScrollBar()->maximum() == 0,
               QStringLiteral("default six-button pad button table scrolls"));
@@ -829,7 +829,7 @@ void testControlsLayout(MainWindow& window) {
             sendKey(Qt::Key_X);
         }
 
-        tabs->setCurrentIndex(tabs->count() - 1);
+        tabs->setCurrentIndex(tabs->count() - 2);
         QApplication::processEvents();
         const int pauseRow = rowFor(commandTable, PauseCommand);
         const int fastRow = rowFor(commandTable, FastForwardCommand);
@@ -942,7 +942,7 @@ void testControlsLayout(MainWindow& window) {
             check(gameTable->item(second, 1)->text() == QStringLiteral("—"),
                   QStringLiteral("middle click did not clear gameplay keyboard binding"));
 
-            tabs->setCurrentIndex(tabs->count() - 1);
+            tabs->setCurrentIndex(tabs->count() - 2);
             QApplication::processEvents();
             clickCell(commandTable, fastRow, 1, Qt::MiddleButton, true);
             sendKey(Qt::Key_Q);
@@ -1015,7 +1015,7 @@ void testControlsLayout(MainWindow& window) {
             pad.button(10, false); input->poll();
             check(gameTable->item(second, 2)->text() != QStringLiteral("—"),
                   QStringLiteral("generic diagram capture rejected gamepad input"));
-            tabs->setCurrentIndex(tabs->count() - 1);
+            tabs->setCurrentIndex(tabs->count() - 2);
             QApplication::processEvents();
             check(player->isVisible() && player->currentData().toInt() == 1,
                   QStringLiteral("command pad source is unclear"));
@@ -1100,7 +1100,7 @@ void testControlsLayout(MainWindow& window) {
         outerFits(QStringLiteral("Justifier"));
         choose(type, int(ControllerType::Menacer), QStringLiteral("Menacer"));
         choose(adapter, int(ControllerAdapter::TeamPlayerPort1), QStringLiteral("Team Player port 1"));
-        check(tabs->count() == int(adapterPlayerCount(ControllerAdapter::TeamPlayerPort1)) + 1,
+        check(tabs->count() == int(adapterPlayerCount(ControllerAdapter::TeamPlayerPort1)) + 2,
               QStringLiteral("adapter did not expand port tabs"));
         choose(adapter, int(ControllerAdapter::None), QStringLiteral("no adapter"));
         choose(profile, 1, QStringLiteral("Master System"));
@@ -1127,7 +1127,7 @@ void testControlsLayout(MainWindow& window) {
               QStringLiteral("invalid controls did not show the sticky validation footer"));
         check(profile->currentData().toInt() == 0 && player->currentData().toInt() == 1,
               QStringLiteral("validation did not select the conflicting MD port"));
-        tabs->setCurrentIndex(tabs->count() - 1);
+        tabs->setCurrentIndex(tabs->count() - 2);
         QApplication::processEvents();
         finish();
     });

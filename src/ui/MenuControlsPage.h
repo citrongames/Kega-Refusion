@@ -1,18 +1,25 @@
 #pragma once
 #include "input/InputManager.h"
-#include <QDialog>
+#include <QWidget>
 #include <QMap>
 class QComboBox;
 class QTableWidget;
 class QLabel;
 class QTimer;
 // Edits UI-only bindings; game/command profiles are never part of these drafts.
-class MenuControlsDialog final : public QDialog {
+class MenuControlsPage final : public QWidget {
+    Q_OBJECT
 public:
-    explicit MenuControlsDialog(InputManager& input,QWidget* parent=nullptr);
-    ~MenuControlsDialog() override;
+    explicit MenuControlsPage(InputManager& input,QWidget* parent=nullptr);
+    ~MenuControlsPage() override;
+    void apply();
+    void cancelCapture();
+    bool capturing() const { return captureRow_>=0 || !sequence_.isEmpty(); }
+signals:
+    void menuCommandRequested();
 protected:
     bool eventFilter(QObject* watched,QEvent* event) override;
+    void hideEvent(QHideEvent* event) override;
 private:
     InputManager& input_;
     QComboBox* devices_;
@@ -32,5 +39,4 @@ private:
     void stop();
     void advance();
     void clear(int row,int column);
-    void apply();
 };
