@@ -65,9 +65,12 @@ int main(int argc,char** argv){QApplication app(argc,argv);try{
     check(db->resolve(original,"Game Gear",cancel).media.name.isEmpty(),"cross-system CRC match");
     write(renamed,"987654321");check(db->resolve(renamed,"Mega Drive",cancel).media.cover.isEmpty(),"stale cache / same-name different ROM");
     write(pack+"/signatures/Sega.dat","clrmamepro (\nname \"Sega - Mega Drive - Genesis\"\n)\ngame (\nname \"Catalog Game (USA)\"\nregion \"USA\"\nrom ( name \"irrelevant.md\" size 9 sha1 "+sha+" )\n)\n");
+    write(pack+"/Metadata.xml","<LaunchBox><Game><Name>Catalog Game</Name><Platform>Sega Genesis</Platform><DatabaseID>1</DatabaseID><Overview>   </Overview></Game></LaunchBox>");
+    db=LibraryMediaCatalog::load({pack},tmp.filePath("hashes"),"en",cancel,error);
+    check(db->resolve(original,"Mega Drive",cancel).media.description=="Good \"local\" description","empty LaunchBox overview erased pack description");
     write(pack+"/Metadata.xml","<LaunchBox><Game><Name>Catalog Game</Name><Platform>Sega Genesis</Platform><DatabaseID>1</DatabaseID><Overview>More detailed LaunchBox description</Overview><Publisher>Publisher</Publisher></Game></LaunchBox>");
     db=LibraryMediaCatalog::load({pack},tmp.filePath("hashes"),"en",cancel,error);a=db->resolve(original,"Mega Drive",cancel);
-    check(a.media.description=="Good \"local\" description"&&a.media.publisher=="Publisher"&&!a.media.cover.isEmpty(),"LaunchBox enrichment");
+    check(a.media.description=="More detailed LaunchBox description"&&a.media.publisher=="Publisher"&&!a.media.cover.isEmpty()&&!a.media.snapshot.isEmpty(),"LaunchBox description priority and artwork preservation");
     // CD identity uses actual data, not CUE text, file names, or directory layout.
     const auto cd=pack+"/docs/MegaCD/Artwork/";write(cd+"gameinfo.tsv",info);write(cd+"index.tsv","Catalog Game (USA)\t00000001\t1\tCatalog Game (USA)\n");cover.save(cd+"Catalog Game (USA).jpg");
     write(pack+"/signatures/CD.dat","clrmamepro (\nname \"Sega - Mega-CD - Sega CD\"\n)\ngame (\nname \"Catalog Game (USA)\"\nrom ( name \"track.bin\" size 10 sha1 "+QCryptographicHash::hash("disc bytes",QCryptographicHash::Sha1).toHex()+" )\n)\n");

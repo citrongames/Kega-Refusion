@@ -217,7 +217,12 @@ GameLibrary::Media LibraryMediaCatalog::lookup(const Fingerprint& hash,const QSt
     if(!canonical.isEmpty()){
         QString id=launchboxNames_.value(nameKey(resolvedSystem,canonical));
         if(id.isEmpty())for(const auto& alias:canonical.split(" ~ ")){const auto next=launchboxNames_.value(nameKey(resolvedSystem,alias));if(!next.isEmpty()){if(!id.isEmpty()&&id!=next){id.clear();break;}id=next;}}
-        if(!id.isEmpty())merge(result,launchbox_.value(id));
+        if(!id.isEmpty()){
+            const auto details=launchbox_.value(id);
+            merge(result,details);
+            // Prefer a full database overview; artwork packs remain the fallback.
+            if(!details.description.trimmed().isEmpty())result.description=details.description;
+        }
         if(result.name.isEmpty())result.name=canonical;
         QStringList names{canonical,result.name};names+=canonical.split(" ~ ");
         for(const auto& name:names){const auto candidates=artwork_.value(nameKey(resolvedSystem,name));

@@ -46,8 +46,9 @@ library-media/
 The extracted `docs` directory, a system directory, and the common root are all
 accepted. Artwork and screenshots are resolved independently. The selected
 language is preferred for descriptions, then English, then another available
-language. Missing fields are omitted. Pack text takes priority; LaunchBox can fill
-missing fields, including publisher and descriptions for Pico.
+language. Missing fields are omitted. A non-empty LaunchBox description takes
+priority over pack descriptions; the pack text is the fallback. LaunchBox also
+fills missing fields such as publisher. Manual edits take priority over both.
 
 ### Coverage checked on 2026-12-10
 

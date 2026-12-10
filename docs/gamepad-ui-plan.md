@@ -1566,3 +1566,8 @@ discStateChanged. Извлечение диска сохраняет меню д
 
 - At the user’s request, removed gamelist.xml controls, settings reads and the path-based import/parser, including automatic discovery inside packs. This supersedes earlier plan entries retaining that import. Local packs, LaunchBox metadata and manual overrides remain supported; no source files or user artwork are deleted.
 - Verified: library_media_tests, gamepad_workflows_tests and localization_tests passed, including ignored legacy XML, content identity, LaunchBox metadata and manual override persistence. Linux/Windows builds passed; testbuild executable and language files verified against package/source.
+
+### Description source priority (2026-12-10)
+
+- Prefer a non-empty matched LaunchBox overview over the artwork-pack synopsis for every game. Missing/blank LaunchBox descriptions fall back to the pack; explicit manual descriptions remain authoritative. Artwork, identity and filename labels are unchanged.
+- Verified: library_media_tests and gamepad_workflows_tests passed, including absent/blank database fallback and manual override persistence. Actual Contra: Hard Corps (USA, Korea), SHA-1 68ea84146105bda91f6056932ff4fb42aa3eb4a7, resolves to the LaunchBox overview with its existing MiSTer cover/screenshot. Linux/Windows builds passed; installed testbuild executable matches the package.
