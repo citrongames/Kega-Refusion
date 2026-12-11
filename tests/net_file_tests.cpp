@@ -268,8 +268,16 @@ int main(int argc, char** argv) {
     for (const auto* name : {"00.mp3", "3000.mp3", "00001.mp3", "music.mp3", "12.MP3", "13.mp3.bak"})
         put(directory.filePath(QStringLiteral("numbered/") + name), QByteArray(100, 'X'));
     put(directory.filePath("numbered/nested/02.mp3"), QByteArray(100, 'X'));
-    check(QFile::link(directory.filePath("media/track.bin"),
-                      directory.filePath("numbered/11.mp3")), "numbered soundtrack symlink fixture");
+    // QFile::link creates a Shell Link on Windows. It needs the .lnk suffix;
+    // naming its binary shortcut payload .mp3 creates an ordinary (invalid)
+    // audio file, not a filesystem link, so NoSymLinks cannot exclude it.
+#ifdef Q_OS_WIN
+    const auto linkPath=directory.filePath("numbered/11.mp3.lnk");
+#else
+    const auto linkPath=directory.filePath("numbered/11.mp3");
+#endif
+    check(QFile::link(directory.filePath("media/track.bin"),linkPath) &&
+          QFileInfo(linkPath).isSymLink(), "numbered soundtrack symlink fixture");
     auto numbered = NetFileTransfer::prepare(directory.filePath("numbered/renamed.GEN"), {}, &error);
     check(bool(numbered) && numbered->manifest.files.size() == 6,
           "structural YX5200 ROM includes only supported adjacent numbered tracks");
@@ -339,10 +347,16 @@ int main(int argc, char** argv) {
         "FILE \"track.bin\"\nTRACK 01 MODE1/2352\n");
     check(!NetFileTransfer::prepare(directory.filePath("media/malformed.cue"), {}, &error),
           "reject unparsed FILE line");
-    check(QFile::link(directory.filePath("media/track.bin"),
-                      directory.filePath("media/link.bin")), "create symlink fixture");
+#ifdef Q_OS_WIN
+    const QString linkedTrack=QStringLiteral("link.bin.lnk");
+#else
+    const QString linkedTrack=QStringLiteral("link.bin");
+#endif
+    const auto linkedPath=directory.filePath("media/"+linkedTrack);
+    check(QFile::link(directory.filePath("media/track.bin"),linkedPath) &&
+          QFileInfo(linkedPath).isSymLink(), "create symlink fixture");
     put(directory.filePath("media/symlink.cue"),
-        "FILE \"link.bin\" BINARY\nTRACK 01 MODE1/2352\n");
+        "FILE \""+linkedTrack.toUtf8()+"\" BINARY\nTRACK 01 MODE1/2352\n");
     check(!NetFileTransfer::prepare(directory.filePath("media/symlink.cue"), {}, &error),
           "reject symlink media");
 

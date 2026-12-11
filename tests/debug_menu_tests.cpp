@@ -1490,22 +1490,27 @@ void testControlsLayout(MainWindow& window) {
 }
 }
 
+// Pixel assertions use logical widget coordinates, including high-DPI screens.
+QImage logicalGrab(QWidget& widget) {
+    return widget.grab().toImage().scaled(widget.size(),Qt::IgnoreAspectRatio,Qt::FastTransformation);
+}
+
 void testMenuAppearance() {
     GamepadMenu menu;menu.resize(1280,720);menu.setGameTitle(QStringLiteral("Appearance"));
     QAction first(QStringLiteral("First"),&menu),second(QStringLiteral("Second"),&menu),third(QStringLiteral("Third"),&menu);
-    menu.addEntry(&first);menu.addEntry(&second);menu.addEntry(&third);menu.show();
+    menu.addEntry(&first);menu.addEntry(&second);menu.addEntry(&third);menu.show();menu.resize(1280,720);
     int activations=0;QAction* activated=nullptr;
     QObject::connect(&menu,&GamepadMenu::activated,[&](QAction* a){++activations;activated=a;});
     menu.setTheme(GamepadMenu::Theme::Dark);require(menu.darkTheme(),"forced dark theme ignored");
-    auto dark=menu.grab().toImage();
+    auto dark=logicalGrab(menu);
     require(dark.pixelColor(26,157)==OsdPalette::accent(),"menu accent differs from OSD");
     QMouseEvent move(QEvent::MouseMove,QPointF(100,245),QPointF(100,245),Qt::NoButton,Qt::NoButton,Qt::NoModifier);
     QApplication::sendEvent(&menu,&move);
     require(menu.selectedAction()==&second && activations==0,"mouse hover did not select without activation");
-    const auto hoverImage=menu.grab().toImage();
+    const auto hoverImage=logicalGrab(menu);
     QMouseEvent down(QEvent::MouseButtonPress,QPointF(100,245),QPointF(100,245),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
     QApplication::sendEvent(&menu,&down);
-    require(activations==0 && menu.grab().toImage()!=hoverImage,"mouse down did not paint a pressed state without executing");
+    require(activations==0 && logicalGrab(menu)!=hoverImage,"mouse down did not paint a pressed state without executing");
     QMouseEvent up(QEvent::MouseButtonRelease,QPointF(100,245),QPointF(100,245),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);
     QApplication::sendEvent(&menu,&up);require(activations==1&&activated==&second,"mouse release did not activate exactly once");
     require(menu.cursor().shape()!=Qt::BlankCursor,"mouse click hid cursor");
@@ -1525,12 +1530,12 @@ void testMenuAppearance() {
     require(menu.cursor().shape()==Qt::BlankCursor,"gamepad did not hide menu cursor");
     QApplication::sendEvent(&menu,&move);require(menu.cursor().shape()==Qt::ArrowCursor,"mouse move did not restore menu cursor");
     menu.navigate(MenuNavigation::Down);
-    const int beforePad=activations;const auto beforePadImage=menu.grab().toImage();
-    menu.setConfirmPressed(true);require(activations==beforePad&&menu.grab().toImage()!=beforePadImage,"gamepad press did not show held state");
+    const int beforePad=activations;const auto beforePadImage=logicalGrab(menu);
+    menu.setConfirmPressed(true);require(activations==beforePad&&logicalGrab(menu)!=beforePadImage,"gamepad press did not show held state");
     menu.setConfirmPressed(false);require(activations==beforePad+1&&activated==&third,"gamepad release did not activate selected row");
     menu.setConfirmPressed(true);menu.cancelPress();menu.setConfirmPressed(false);require(activations==beforePad+1,"cancelled confirmation still executed");
     menu.setTheme(GamepadMenu::Theme::Light);require(!menu.darkTheme(),"forced light theme ignored");
-    auto light=menu.grab().toImage();require(light.pixelColor(26,157)==OsdPalette::lightAccent(),"light theme lost its contrasting accent");
+    auto light=logicalGrab(menu);require(light.pixelColor(26,157)==OsdPalette::lightAccent(),"light theme lost its contrasting accent");
     require(light.pixelColor(10,300).lightness()>dark.pixelColor(10,300).lightness()+100,"light/dark panel did not change");
     menu.setTheme(GamepadMenu::Theme::Automatic);
     bool expected=menu.palette().color(QPalette::Window).lightness()<128;
@@ -1539,16 +1544,16 @@ void testMenuAppearance() {
         expected=QGuiApplication::styleHints()->colorScheme()==Qt::ColorScheme::Dark;
 #endif
     require(menu.darkTheme()==expected,"automatic theme did not follow system");
-    menu.setGameTitle({});const auto emptyTitle=menu.grab().toImage();
+    menu.setGameTitle({});const auto emptyTitle=logicalGrab(menu);
     menu.setGameTitle(Localization::text(QStringLiteral("Игра не загружена")));
-    require(emptyTitle.copy(30,60,450,40)==menu.grab().toImage().copy(30,60,450,40),"empty menu missing localized no-game caption");
+    require(emptyTitle.copy(30,60,450,40)==logicalGrab(menu).copy(30,60,450,40),"empty menu missing localized no-game caption");
 }
 
 void testMenuPages() {
     GamepadMenu menu;menu.resize(1280,720);menu.setGameTitle("Pages");
     QMenu page("Settings"),nested("Effects");
     QAction choice("Effect",&nested);choice.setCheckable(true);nested.addAction(&choice);
-    page.addMenu(&nested);menu.addEntry(page.menuAction());menu.show();
+    page.addMenu(&nested);menu.addEntry(page.menuAction());menu.show();menu.resize(1280,720);
     int calls=0;QObject::connect(&menu,&GamepadMenu::activated,[&](QAction* a){++calls;a->trigger();});
     menu.setConfirmPressed(true);menu.setConfirmPressed(false);
     require(menu.activePage()==&page && calls==0,"opening submenu triggered a desktop popup action");
@@ -1579,7 +1584,7 @@ void testMenuCascade() {
     QMenu first("Picture"),second("Shader"),third("Parameters");
     QAction alternative("Other setting",&first),leaf("Value",&third);
     first.addMenu(&second);first.addAction(&alternative);second.addMenu(&third);third.addAction(&leaf);
-    menu.addEntry(first.menuAction());menu.show();
+    menu.addEntry(first.menuAction());menu.show();menu.resize(1280,720);
     QAction* invoked=nullptr;QObject::connect(&menu,&GamepadMenu::activated,[&](QAction* a){invoked=a;});
     auto finish=[&]{auto* animation=menu.findChild<QVariantAnimation*>("gamepadMenuSlide");require(animation,"slide animation absent");animation->setCurrentTime(animation->duration());};
     auto click=[&](QPoint p){
@@ -1588,11 +1593,11 @@ void testMenuCascade() {
         QApplication::sendEvent(&menu,&down);QApplication::sendEvent(&menu,&up);
     };
     menu.navigate(MenuNavigation::Right);require(menu.activePage()==&first,"Right on root submenu changed section");
-    finish();auto frame=menu.grab().toImage();require(frame.pixelColor(550,400)==frame.pixelColor(100,400)&&frame.pixelColor(550,400)!=QColor(Qt::black),"submenu did not open on the right");
+    finish();auto frame=logicalGrab(menu);require(frame.pixelColor(550,400)==frame.pixelColor(100,400)&&frame.pixelColor(550,400)!=QColor(Qt::black),"submenu did not open on the right");
     require(frame.pixelColor(1150,400)==QColor(Qt::black),"cascade covered unused game area");
     menu.navigate(MenuNavigation::Up);require(menu.selectedAction()->text()=="Back","submenu return label is not Back");
     // Drawn arrow is geometry, independent of symbol font availability.
-    require(menu.grab().toImage().pixelColor(589,195)!=frame.pixelColor(550,400),"Back arrow missing");
+    require(logicalGrab(menu).pixelColor(589,195)!=frame.pixelColor(550,400),"Back arrow missing");
     menu.navigate(MenuNavigation::Down);menu.navigate(MenuNavigation::Right);
     require(menu.activePage()==&second,"second column failed to open");
     finish();click(QPoint(100,300));require(invoked==&alternative&&menu.activePage()==&first,"click in scrolled parent used child coordinates");
@@ -1606,7 +1611,7 @@ void testMenuCascade() {
     menu.resize(1280,720);menu.navigate(MenuNavigation::Back);require(menu.activePage()==&second,"deep Back did not restore parent");
     menu.navigate(MenuNavigation::Back);require(menu.activePage()==&first,"second Back did not restore parent");
     menu.navigate(MenuNavigation::Back);require(!menu.activePage(),"cascade did not realign to root");
-    finish();require(menu.grab().toImage().pixelColor(550,400)==QColor(Qt::black),"closed column remained on screen");
+    finish();require(logicalGrab(menu).pixelColor(550,400)==QColor(Qt::black),"closed column remained on screen");
 }
 
 void testPresentationTrace() {
@@ -1669,16 +1674,16 @@ void testMenuTextScroll() {
         }
     } caption;
     caption.resize(240,80);caption.show();QApplication::processEvents();
-    const auto originalText=caption.text;const auto initial=caption.grab().toImage();
+    const auto originalText=caption.text;const auto initial=logicalGrab(caption);
     auto* animation=caption.findChild<QVariantAnimation*>("gamepadTextScroll");require(animation,"caption animation missing");
     require(animation->state()==QAbstractAnimation::Running,"selected overflow did not start scrolling");
     animation->setCurrentTime(400);require(animation->currentValue().toReal()==0,"caption skipped initial pause");
-    animation->setCurrentTime(animation->duration()/2);const auto scrolled=caption.grab().toImage();
+    animation->setCurrentTime(animation->duration()/2);const auto scrolled=logicalGrab(caption);
     require(animation->currentValue().toReal()>0&&scrolled!=initial,"caption did not reveal its ending");
     require(scrolled.pixelColor(5,40)==Qt::black&&scrolled.pixelColor(235,40)==Qt::black,"caption escaped its clipping area");
     animation->setCurrentTime(animation->duration()-1);require(animation->currentValue().toReal()<1,"caption did not scroll back");
     caption.key=2;caption.text="Short";caption.grab();require(animation->state()==QAbstractAnimation::Stopped,"fitting caption kept timer running");
-    caption.key=1;caption.text=originalText;require(caption.grab().toImage()==initial,"returning selection did not restart from beginning");
+    caption.key=1;caption.text=originalText;require(logicalGrab(caption)==initial,"returning selection did not restart from beginning");
     caption.selected=false;caption.grab();require(animation->state()==QAbstractAnimation::Stopped,"unselected caption kept scrolling");
     caption.selected=true;caption.grab();caption.hide();require(animation->state()==QAbstractAnimation::Stopped,"hidden caption kept scrolling");
     caption.show();caption.grab();caption.resize(2000,80);QApplication::processEvents();caption.grab();
@@ -1716,12 +1721,12 @@ void testMenuSliding() {
     GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);
     QMenu first("Picture"),second("Shader"),third("Parameters");QAction value("Value",&third);
     first.addMenu(&second);second.addMenu(&third);third.addAction(&value);menu.addEntry(first.menuAction());
-    menu.show();QApplication::processEvents();
+    menu.show();menu.resize(1280,720);QApplication::processEvents();
     auto* slide=menu.findChild<QVariantAnimation*>("gamepadMenuSlide");require(slide,"slide absent");
     auto finish=[&]{slide->setCurrentTime(slide->duration());};
-    const auto initial=menu.grab().toImage();const auto children=menu.children().size();
+    const auto initial=logicalGrab(menu);const auto children=menu.children().size();
     menu.navigate(MenuNavigation::Right);require(slide->state()==QAbstractAnimation::Running,"opening did not slide");
-    slide->setCurrentTime(40);const auto middle=menu.grab().toImage();
+    slide->setCurrentTime(40);const auto middle=logicalGrab(menu);
     menu.navigate(MenuNavigation::Down);
     require(slide->state()==QAbstractAnimation::Running&&slide->currentTime()==40,"selection key abruptly finished slide");
     menu.navigate(MenuNavigation::Up);
@@ -1729,18 +1734,18 @@ void testMenuSliding() {
     require(slide->state()==QAbstractAnimation::Running&&slide->currentTime()==40,"confirm press abruptly finished slide");
     menu.cancelPress();
     menu.navigate(MenuNavigation::Right);
-    require(menu.grab().toImage().pixelColor(700,500)==middle.pixelColor(700,500),"next submenu snapped its moving parent to destination");
+    require(logicalGrab(menu).pixelColor(700,500)==middle.pixelColor(700,500),"next submenu snapped its moving parent to destination");
     menu.navigate(MenuNavigation::Back);
-    finish();const auto opened=menu.grab().toImage();
+    finish();const auto opened=logicalGrab(menu);
     require(initial!=middle&&middle!=opened,"opening jumped directly to final image");
     menu.navigate(MenuNavigation::Right);finish();menu.navigate(MenuNavigation::Right);
-    slide->setCurrentTime(40);const auto deepMiddle=menu.grab().toImage();
+    slide->setCurrentTime(40);const auto deepMiddle=logicalGrab(menu);
     if(const QString output=qEnvironmentVariable("KEGA_GAMEPAD_CASCADE_SCREENSHOT");!output.isEmpty()) require(deepMiddle.save(output+".sliding.png"),"slide screenshot failed");
     finish();
-    require(deepMiddle!=menu.grab().toImage()&&menu.selectedAction()==&value,"deep cascade did not slide into view");
+    require(deepMiddle!=logicalGrab(menu)&&menu.selectedAction()==&value,"deep cascade did not slide into view");
     menu.navigate(MenuNavigation::Back);require(slide->state()==QAbstractAnimation::Running,"Back did not slide");
-    slide->setCurrentTime(40);const auto backMiddle=menu.grab().toImage();finish();
-    require(backMiddle!=menu.grab().toImage()&&menu.activePage()==&second,"return did not realign");
+    slide->setCurrentTime(40);const auto backMiddle=logicalGrab(menu);finish();
+    require(backMiddle!=logicalGrab(menu)&&menu.activePage()==&second,"return did not realign");
     // Rapid input acts on the logical destination, never a delayed animation callback.
     for(int i=0;i<100;++i){menu.navigate(MenuNavigation::Right);menu.navigate(MenuNavigation::Back);}
     finish();require(menu.activePage()==&second&&menu.children().size()==children,"rapid transitions retained objects or changed page");
@@ -1748,7 +1753,7 @@ void testMenuSliding() {
     require(slide->state()==QAbstractAnimation::Stopped&&menu.selectedAction()==&value,"resize retained slide or lost selection");
     menu.navigate(MenuNavigation::Back);menu.hide();
     require(slide->state()==QAbstractAnimation::Stopped&&!menu.activePage(),"hidden menu retained transition");
-    menu.show();QApplication::processEvents();
+    menu.show();menu.resize(1280,720);QApplication::processEvents();
     require(slide->state()==QAbstractAnimation::Stopped,"idle menu restarted animation");
     struct PaintCounter : QObject {
         int paints=0;
@@ -1784,22 +1789,22 @@ void testMenuBottomEntry() {
 
 void testMenuBackdrop() {
     GamepadMenu menu;
-    menu.resize(1280,720);menu.show();
+    menu.resize(1280,720);menu.show();menu.resize(1280,720);
     QImage source(320,224,QImage::Format_RGB32);source.fill(Qt::red);
     for(int y=0;y<224;++y)for(int x=240;x<320;++x)source.setPixel(x,y,qRgb(0,0,255));
     const QImage original=source.copy();
     QElapsedTimer blurClock;blurClock.start();
     for(int i=0;i<20;++i)menu.setBackground(source,4.0/3.0,false);
     std::printf("Menu blur: %.3f ms/open (320x224, 20 runs)\n",blurClock.nsecsElapsed()/20000000.0);
-    auto frame=menu.grab().toImage();
+    auto frame=logicalGrab(menu);
     const QColor edge=frame.pixelColor(880,360);
     require(edge.red()>20 && edge.blue()>20,"background edge was not blurred");
     require(frame.pixelColor(1200,360)==QColor(Qt::black),"background aspect ratio lost");
     require(source==original,"blur changed shared game image");
     menu.setBackground(source,4.0/3.0,true);
-    require(menu.grab().toImage().pixelColor(1200,360).blue()>80,"stretched backdrop missing");
+    require(logicalGrab(menu).pixelColor(1200,360).blue()>80,"stretched backdrop missing");
     menu.clearBackground();
-    require(menu.grab().toImage().pixelColor(880,360)==QColor(Qt::black),"background retained after clear");
+    require(logicalGrab(menu).pixelColor(880,360)==QColor(Qt::black),"background retained after clear");
 }
 
 void testCouchControls(){
@@ -1811,7 +1816,10 @@ void testCouchControls(){
     input.setMenuNavigation(true,true);
     const auto settle=[&]{for(int i=0;i<5;++i){QApplication::processEvents();input.poll();QThread::msleep(2);}};
     settle();require(!input.devices().isEmpty(),"couch pad absent");
-    auto m=input.mapping(ConsoleProfile::MegaDrive,0);m.deviceKey=input.devices().first().key;
+    QString virtualKey;int virtualDeviceIndex=-1;const auto testDevices=input.devices();
+    for(int i=0;i<testDevices.size();++i)if(testDevices[i].instanceId==SDL_JoystickInstanceID(pad.joystick)){virtualKey=testDevices[i].key;virtualDeviceIndex=i;break;}
+    require(!virtualKey.isEmpty(),"virtual controls device missing");
+    auto m=input.mapping(ConsoleProfile::MegaDrive,0);m.deviceKey=virtualKey;
     m.pad.clear();m.padSecondary.clear();m.setPadBinding(1,0,{PadBinding::Button,8,0});input.setMapping(ConsoleProfile::MegaDrive,0,m);
     input.setAdapter(ConsoleProfile::MegaDrive,ControllerAdapter::TeamPlayerPort1);
     auto third=input.mapping(ConsoleProfile::MegaDrive,2);third.connected=true;input.setMapping(ConsoleProfile::MegaDrive,2,third);
@@ -1823,6 +1831,10 @@ void testCouchControls(){
     auto* devices=child<QMenu>(menu,"gamepadControlDevices");menu.openPage(devices);devices->actions()[1]->trigger();
     require(input.mapping(ConsoleProfile::MegaDrive,0).deviceKey=="none","device selection did not persist");
     devices->actions()[0]->trigger();require(!input.assignedDeviceKey(0).isEmpty(),"automatic pad selection failed");
+    // Auto may legitimately choose a connected physical pad. Capture from the
+    // test-owned virtual device, selected through the same device menu.
+    devices->actions()[virtualDeviceIndex+2]->trigger();
+    require(input.assignedDeviceKey(0)==virtualKey,"explicit virtual device selection failed");
     menu.navigate(MenuNavigation::Back);
     auto* buttons=child<QMenu>(menu,"gamepadControlButtons");menu.openPage(buttons);
     auto selectTarget=[&](QMenu* page,int target){
@@ -2478,6 +2490,8 @@ static void testNetworkRecent(const QString& corePath,const QString& dataPath) {
     std::puts("PASS recent network ROM: old entries removed, received ROM excluded, desktop/gamepad lists agree, local ROM history preserved");
 }
 
+#include "GamepadAcceptance.h"
+
 int main(int argc, char** argv) {
     PresentationTraceApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
@@ -2495,6 +2509,10 @@ int main(int argc, char** argv) {
         Localization::initialize(QString::fromLocal8Bit(argv[1]), data.path());
         require(Localization::currentLanguage() == QLatin1String("en"),
                 "English catalog did not load");
+
+        if (app.arguments().contains(QStringLiteral("--couch-acceptance"))) {
+            require(argc==4,"acceptance requires core");testCouchAcceptance(QString::fromLocal8Bit(argv[2]),data.path());return 0;
+        }
 
         if (app.arguments().contains(QStringLiteral("--couch-pad-routing"))) {
             require(argc==4,"couch pad routing test requires core");testCouchPadRouting(QString::fromLocal8Bit(argv[2]),data.path());return 0;

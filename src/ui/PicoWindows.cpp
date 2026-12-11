@@ -246,7 +246,10 @@ struct PicoWindows::Impl : PicoPanels {
     void send(){if(profile){input[0]=1;session.setPicoInput(input);input[1]=char(255);input[19]=0;}}
     QWidget* window(const QString& title){
         QWidget* w;
-        if(couch)w=new QWidget(main); // Never create native tool windows for the couch tree.
+        // Keep the couch tree under the video host from birth. Reparenting from
+        // the main HWND into its native video child promotes sibling widgets
+        // to HWNDs on Windows, splitting the menu from the shared GL surface.
+        if(couch)w=new QWidget(host);
         else {auto* dialog=new QDialog(main,Qt::Window|Qt::WindowTitleHint|Qt::WindowSystemMenuHint|Qt::WindowCloseButtonHint|Qt::CustomizeWindowHint);dialog->setModal(false);w=dialog;}
         w->setWindowTitle(title);w->hide();return w;
     }
@@ -406,7 +409,7 @@ struct PicoWindows::Impl : PicoPanels {
             workspace->hide();theme();
         }
         QWidget* windows[]={book,tablet,devices};
-        for(int i=0;i<3;++i){if(scrolls[i]->widget()==windows[i]){windows[i]->show();continue;}windows[i]->hide();windows[i]->setParent(scrolls[i],Qt::Widget);scrolls[i]->setWidget(windows[i]);windows[i]->show();}
+        for(int i=0;i<3;++i){if(scrolls[i]->widget()==windows[i]){windows[i]->show();continue;}windows[i]->hide();scrolls[i]->setWidget(windows[i]);windows[i]->show();}
         for(auto* child:workspace->findChildren<QWidget*>())child->setMouseTracking(true);
         workspace->setMouseTracking(true);
         for(auto* button:workspace->findChildren<QAbstractButton*>())button->setFocusPolicy(Qt::NoFocus);

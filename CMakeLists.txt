@@ -281,7 +281,7 @@ if(BUILD_TESTING)
         tests/UiPresentationTrace.cpp tests/UiPresentationTrace.h ${KEGA_DEBUG_UI_SOURCES})
     target_link_libraries(debug_menu_tests PRIVATE update_archive core_host input_backend video_renderer localization Qt6::Widgets Qt6::Multimedia Qt6::Network OpenSSL::Crypto)
     if(WIN32)
-        target_link_libraries(debug_menu_tests PRIVATE iphlpapi ws2_32)
+        target_link_libraries(debug_menu_tests PRIVATE iphlpapi ws2_32 psapi)
     endif()
     add_test(NAME debug_menu_tests COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}")
     set_tests_properties(debug_menu_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -294,6 +294,11 @@ if(BUILD_TESTING)
         add_test(NAME pico_workspace COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
             "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --pico-workspace)
         set_tests_properties(pico_workspace PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        add_test(NAME couch_pad_routing COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
+            "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --couch-pad-routing)
+        add_test(NAME couch_acceptance COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
+            "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --couch-acceptance)
+        set_tests_properties(couch_pad_routing couch_acceptance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
     add_executable(netplay_quality_ui_tests tests/netplay_quality_ui_tests.cpp
         src/ui/NetplayLobby.cpp src/ui/NetplayLobby.h)

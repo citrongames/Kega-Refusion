@@ -26,6 +26,8 @@ int main(int argc, char** argv) {
     assert(Localization::text(QStringLiteral("Достижения выключены")) ==
            QLatin1String("Achievements disabled"));
 
+    assert(Localization::text(QStringLiteral("Настройки…")) == QStringLiteral("Settings…"));
+
     QJsonObject partial;
     partial.insert(QStringLiteral("code"), QStringLiteral("xx"));
     partial.insert(QStringLiteral("name"), QStringLiteral("Test language"));
