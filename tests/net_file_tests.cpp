@@ -5,6 +5,9 @@
 #include <QDir>
 #include <QFile>
 #include <QTemporaryDir>
+#ifdef Q_OS_WIN
+#include <qt_windows.h>
+#endif
 #include <cstdlib>
 #include <cstdio>
 #include <utility>
@@ -90,6 +93,39 @@ QString transfer(NetFileTransfer::Prepared prepared, const QString& destination,
 }
 }
 
+static void checkTemporaryCleanup(const QTemporaryDir& directory) {
+    QString error;
+#ifdef Q_OS_WIN
+    {
+        auto blocked=NetFileTransfer::TemporaryArea::create(directory.path(),NetFileTransfer::TemporaryArea::Kind::Downloads,&error);
+        check(bool(blocked),"locked-file cleanup area");
+        const QString blockedRoot=blocked->directory(),payload=blockedRoot+"/game.md";
+        put(payload,"temporary ROM");
+        HANDLE file=CreateFileW(reinterpret_cast<LPCWSTR>(payload.utf16()),GENERIC_READ,FILE_SHARE_READ,nullptr,OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
+        check(file!=INVALID_HANDLE_VALUE,"lock downloaded ROM");
+        const bool removed=NetFileTransfer::TemporaryArea::cleanupOwned(blockedRoot,&error);
+        const bool retained=QFileInfo::exists(blockedRoot+"/.owned");
+        CloseHandle(file);
+        check(!removed&&retained,"failed cleanup lost ownership marker");
+        blocked.reset();NetFileTransfer::TemporaryArea::cleanupStale(directory.path());
+        check(!QFileInfo::exists(blockedRoot),"next launch did not retry locked-file cleanup");
+    }
+#endif
+    auto locked = NetFileTransfer::TemporaryArea::create(
+        directory.path(), NetFileTransfer::TemporaryArea::Kind::Downloads, &error);
+    check(bool(locked), "locked download area");
+    auto stale = NetFileTransfer::TemporaryArea::create(
+        directory.path(), NetFileTransfer::TemporaryArea::Kind::Downloads, &error);
+    check(bool(stale), "stale download area");
+    const QString stalePath = stale->directory();
+    stale.reset();
+    NetFileTransfer::TemporaryArea::cleanupStale(directory.path());
+    check(QFileInfo::exists(locked->directory()), "active instance download retained");
+    check(!QFileInfo::exists(stalePath), "stale download removed");
+    check(QFileInfo::exists(directory.filePath("media/game.md")), "user ROM retained");
+
+}
+
 int main(int argc, char** argv) {
     QCoreApplication application(argc, argv);
     QTemporaryDir directory;
@@ -100,6 +136,10 @@ int main(int argc, char** argv) {
 
     const QByteArray rom(150000, 'R');
     put(directory.filePath("media/game.md"), rom);
+    checkTemporaryCleanup(directory);
+    if(application.arguments().contains("--cleanup-only")) {
+        std::puts("PASS temporary cleanup: live session retained, stale session removed, user ROM preserved; Windows locked file retains marker and cleans on retry");return 0;
+    }
     {
         NetTransferWorker worker;
         bool succeeded=false,finished=false;
@@ -182,6 +222,7 @@ int main(int argc, char** argv) {
               cueFile.readAll().contains("game_track02.mp3"), "downloaded CUE references MP3");
         check(QFileInfo::exists(QFileInfo(receiver.completedPath()).absolutePath() +
                                 "/game_track02.mp3"), "downloaded MP3 present");
+        cueFile.close(); // Real core releases the disc before queued cleanup.
         check(NetFileTransfer::TemporaryArea::cleanupOwned(area->directory(), &error),
               "clean owned download area");
         check(!QFileInfo::exists(area->directory()), "temporary download removed");
@@ -304,18 +345,6 @@ int main(int argc, char** argv) {
         "FILE \"link.bin\" BINARY\nTRACK 01 MODE1/2352\n");
     check(!NetFileTransfer::prepare(directory.filePath("media/symlink.cue"), {}, &error),
           "reject symlink media");
-    auto locked = NetFileTransfer::TemporaryArea::create(
-        directory.path(), NetFileTransfer::TemporaryArea::Kind::Downloads, &error);
-    check(bool(locked), "locked download area");
-    auto stale = NetFileTransfer::TemporaryArea::create(
-        directory.path(), NetFileTransfer::TemporaryArea::Kind::Downloads, &error);
-    check(bool(stale), "stale download area");
-    const QString stalePath = stale->directory();
-    stale.reset();
-    NetFileTransfer::TemporaryArea::cleanupStale(directory.path());
-    check(QFileInfo::exists(locked->directory()), "active instance download retained");
-    check(!QFileInfo::exists(stalePath), "stale download removed");
-    check(QFileInfo::exists(directory.filePath("media/game.md")), "user ROM retained");
 
     const QString scope = "0123456789abcdef0123456789abcdef";
     check(root.mkpath("netplay/sessions/" + scope + "/saves") &&

@@ -98,6 +98,10 @@ bool validPath(const QString& value) {
 }
 }
 
+bool DataFolders::isSessionTemporaryPath(const QString& dataRoot, const QString& path) {
+    return !path.isEmpty() && sessionTemporaryPath(QDir(dataRoot).absolutePath(), QFileInfo(path).absoluteFilePath());
+}
+
 QStringList DataFolders::categories() {
     return {QStringLiteral("bios"), QStringLiteral("cheats"), QStringLiteral("movies"),
             QStringLiteral("patches"), QStringLiteral("saves"), QStringLiteral("screenshots"),

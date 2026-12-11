@@ -869,9 +869,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         clearDebugProjectForGame(path, contentName);
         setWindowTitle(QStringLiteral("%1 — Kega Refusion").arg(currentGameName_));
         recentPaths_.removeAll(path);
-        recentPaths_.prepend(path);
-        while (recentPaths_.size() > 10) recentPaths_.removeLast();
-        settings_.setValue(QStringLiteral("recent/files"), recentPaths_);
+        if (!DataFolders::isSessionTemporaryPath(dataPath_, path)) {
+            recentPaths_.prepend(path);
+            while (recentPaths_.size() > 10) recentPaths_.removeLast();
+        }
         updateRecentMenu();
         if (gamepadMode_) showGamepadMenu(false);
         refreshGamepadMenu();
@@ -2603,7 +2604,7 @@ void MainWindow::updateRecentMenu() {
     recentMenu_->clear();
     QStringList existing;
     for (const QString& path : recentPaths_) {
-        if (!QFileInfo::exists(path)) continue;
+        if (DataFolders::isSessionTemporaryPath(dataPath_, path) || !QFileInfo::exists(path)) continue;
         existing.append(path);
         QAction* action = recentMenu_->addAction(QFileInfo(path).fileName());
         action->setToolTip(path);

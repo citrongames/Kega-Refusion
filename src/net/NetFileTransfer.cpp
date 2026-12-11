@@ -5,6 +5,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QSaveFile>
 #include <QFileInfo>
 #include <QDirIterator>
 #include <QLockFile>
@@ -394,7 +395,26 @@ bool safelyRemoveOwned(const QString& directory, QString* error) {
             fail(error, "Unsafe temporary directory contents"); return false;
         }
     }
-    if (!QDir(directory).removeRecursively()) {
+    // Keep ownership evidence until every payload file is gone. On Windows a
+    // locked ROM can make recursive removal fail after deleting .owned, leaving
+    // an orphan that cleanupStale can never recognize on the next launch.
+    QDir dir(directory);
+    const auto children=dir.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
+    for (const auto& child:children) {
+        if (child.fileName()==QLatin1String(".owned")) continue;
+        if (!(child.isDir()?QDir(child.absoluteFilePath()).removeRecursively():QFile::remove(child.absoluteFilePath()))) {
+            fail(error, "Cannot remove temporary netplay contents"); return false;
+        }
+    }
+    if (!QFile::remove(dir.filePath(".owned"))) {
+        fail(error, "Cannot remove temporary netplay marker"); return false;
+    }
+    if (!QDir().rmdir(directory)) {
+        // A directory lock or a newly created file can also prevent the last step.
+        QSaveFile marker(dir.filePath(".owned"));
+        if (marker.open(QIODevice::WriteOnly)) {
+            if (marker.write(OwnerMarker)==qint64(sizeof(OwnerMarker)-1)) marker.commit();
+        }
         fail(error, "Cannot remove temporary netplay directory"); return false;
     }
     return true;

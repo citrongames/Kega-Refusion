@@ -2406,6 +2406,36 @@ void testFullscreenPersistence() {
     }
 }
 
+static void testNetworkRecent(const QString& corePath,const QString& dataPath) {
+    QSettings settings(QDir(dataPath).filePath("settings.ini"),QSettings::IniFormat);
+    settings.setValue("achievements/enabled",false);settings.setValue("updates/checkOnStartup",false);
+    const QString ordinary=QDir(dataPath).filePath("ordinary.md");
+    const QString network=QDir(dataPath).filePath("netplay/downloads/v2-0123456789abcdef0123456789abcdef/game/game.md");
+    const QString stale=QDir(dataPath).filePath("netplay/downloads/v2-abcdef0123456789abcdef0123456789/gone.md");
+    const QString similar=QDir(dataPath).filePath("netplay/downloads-backup/local.md");
+    auto rom=picoFixture();rom.replace(0x100,16,QByteArray("SEGA MEGA DRIVE  ",16));
+    for(const auto& path:{ordinary,network,similar}){QDir().mkpath(QFileInfo(path).absolutePath());QFile f(path);require(f.open(QIODevice::WriteOnly)&&f.write(rom)==rom.size(),"recent ROM fixture");}
+    settings.setValue("recent/files",QStringList{network,stale,ordinary,similar});settings.sync();
+    EmulationSession session(corePath,dataPath);MainWindow window(session,dataPath,true);window.show();
+    auto recent=[&]{settings.sync();return settings.value("recent/files").toStringList();};
+    require(recent()==QStringList{ordinary,similar},"old network ROM entries survived recent-list migration");
+    auto* menu=window.findChild<GamepadMenu*>();auto* library=menu->library();
+    auto verifyShelf=[&]{menu->showLibrary();library->selectPage(GamepadLibrary::Page::Recent);QApplication::processEvents();require(library->rows().size()==2,"network ROM appeared on recent shelf");for(const auto& row:library->rows())require(row.path!=network,"temporary ROM on shelf");menu->hide();};
+    verifyShelf();
+    QString loaded;QObject::connect(&session,&EmulationSession::gameLoaded,&window,[&](const QString& path){loaded=path;});
+    auto open=[&](const QString& path){loaded.clear();window.openRom(path);QElapsedTimer timer;timer.start();while(loaded!=path&&timer.elapsed()<10000){QApplication::processEvents();QThread::msleep(1);}require(loaded==path&&session.hasGame(),"recent fixture failed to load");};
+    open(network);require(recent()==QStringList{ordinary,similar},"received ROM added to recents");verifyShelf();
+    open(similar);require(recent()==QStringList{similar,ordinary},"ordinary ROM incorrectly excluded by folder prefix");
+    open(ordinary);require(recent()==QStringList{ordinary,similar},"ordinary ROM ordering changed");
+    require(DataFolders::isSessionTemporaryPath(dataPath,stale),"removed network path not recognized");
+    require(!DataFolders::isSessionTemporaryPath(dataPath,similar),"sibling folder classified as temporary");
+#ifdef Q_OS_WIN
+    require(DataFolders::isSessionTemporaryPath(dataPath,QDir::toNativeSeparators(network).toUpper()),"Windows path separators/case not recognized");
+#endif
+    session.closeGame();session.shutdown();
+    std::puts("PASS recent network ROM: old entries removed, received ROM excluded, desktop/gamepad lists agree, local ROM history preserved");
+}
+
 int main(int argc, char** argv) {
     PresentationTraceApplication app(argc, argv);
     app.setQuitOnLastWindowClosed(false);
@@ -2423,6 +2453,10 @@ int main(int argc, char** argv) {
         Localization::initialize(QString::fromLocal8Bit(argv[1]), data.path());
         require(Localization::currentLanguage() == QLatin1String("en"),
                 "English catalog did not load");
+
+        if (app.arguments().contains(QStringLiteral("--netplay-recent"))) {
+            require(argc==4,"recent network ROM test requires core");testNetworkRecent(QString::fromLocal8Bit(argv[2]),data.path());return 0;
+        }
 
         if (app.arguments().contains(QStringLiteral("--fullscreen-persistence"))) {
             testFullscreenPersistence();
