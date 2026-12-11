@@ -2,6 +2,10 @@
 
 [← Building and packaging](building.md)
 
+## Approval and publication
+
+Agree the exact English release notes with the user. Build, validate and upload the release as a **draft**. Approval of the notes, approval to prepare a release, and completed checks do not authorize publication. Keep the finished release unpublished until the user gives a **separate explicit command to publish**. Do not change the public latest release during preparation. Record any notes changes and obtain approval again before finalizing them.
+
 ## Version and files
 
 `project(KegaRefusion VERSION X.Y.Z ...)` in `CMakeLists.txt` is the single source of the application version. Before building a release, set its final numeric version there; use the same checkout and version for Windows, Linux and corresponding sources. Do not rename an old build to claim a new version. The Git tag is `vX.Y.Z`, and the release title is `Kega Refusion X.Y.Z`.
@@ -71,7 +75,7 @@ gh release upload vX.Y.Z build/release-X.Y.Z/update.json \
 
 The generator reads the authenticated draft by ID. It validates the numeric tag, stable status, exact uploaded filenames, binary sizes, download URLs and GitHub SHA-256 digests. If a digest is missing, wait for GitHub to expose it and retry; do not invent a digest or bypass the check. It copies the authored `body` exactly, includes only the two platform archives in `assets`, and records the eventual `draft:false` and `prerelease:false` state as compact UTF-8 JSON. A draft asset may have a temporary same-repository `untagged-...` download URL; the generator accepts that draft-only placeholder and always writes the canonical URL for the validated final numeric tag.
 
-Regenerate and replace `update.json` on the draft after any body or binary change. Publish only when all five assets and the final body have been reviewed. Keep the exact filenames and a stable, non-draft final release. After publication, check the latest-tag redirect and public `update.json`, confirm the body and package metadata match, and verify the binary downloads and archive checksums.
+Regenerate and replace `update.json` on the draft after any body or binary change. Publish only after all five assets and the approved final body have been reviewed **and the user separately commands publication**. Keep the exact filenames and a stable, non-draft final release. After publication, check the latest-tag redirect and public `update.json`, confirm the body and package metadata match, and verify the binary downloads and archive checksums.
 
 ## Release body
 
