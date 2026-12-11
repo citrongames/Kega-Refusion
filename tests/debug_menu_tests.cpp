@@ -353,6 +353,38 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
             pico->navigate(MenuNavigation::Down);expectSelected("picoAccessory12");
             pico->navigate(MenuNavigation::Up);expectSelected("picoAccessory0");
         }
+#ifdef Q_OS_WIN
+        if(QString::fromLatin1(description)=="phone" && QGuiApplication::platformName()=="windows") {
+            // Go through Windows child-window hit testing, not QWidget::childAt
+            // plus direct events: native transparent overlays can differ here.
+            auto nativeHover=[&](QWidget* target) {
+                HWND hwnd=reinterpret_cast<HWND>(window.winId());
+                const QPoint local=target->mapTo(&window,target->rect().center());
+                POINT point{LONG(local.x()*window.devicePixelRatioF()),LONG(local.y()*window.devicePixelRatioF())};
+                ClientToScreen(hwnd,&point);
+                for(int depth=0;depth<32;++depth) {
+                    POINT childPoint=point;ScreenToClient(hwnd,&childPoint);
+                    HWND next=ChildWindowFromPointEx(hwnd,childPoint,CWP_SKIPINVISIBLE|CWP_SKIPDISABLED|CWP_SKIPTRANSPARENT);
+                    if(!next||next==hwnd)break;hwnd=next;
+                }
+                POINT client=point;ScreenToClient(hwnd,&client);
+                SendMessageW(hwnd,WM_MOUSEMOVE,0,MAKELPARAM(client.x,client.y));settle(30);
+            };
+            auto toggleFullscreen=[&]{press(*view,Qt::Key_Return,Qt::AltModifier);QKeyEvent up(QEvent::KeyRelease,Qt::Key_Return,Qt::AltModifier);QApplication::sendEvent(view,&up);settle(150);};
+            for(bool fullscreen:{false,true}) {
+                if(fullscreen)toggleFullscreen();
+                require(window.isFullScreen()==fullscreen,"native hover fullscreen setup");
+                for(const char* name:{"picoAccessory9","picoAccessory1","picoAccessory0","picoDirection4","picoAccessory9","picoPanelTab0"}) {
+                auto* target=child<QPushButton>(window,name);nativeHover(target);
+                if(target->objectName().startsWith("picoPanelTab")) {
+                    pico->confirm(true);pico->confirm(false);settle();require(target->isChecked(),"native pointer cannot leave phone for tab");pico->showDevices();settle();
+                } else expectSelected(name);
+                }
+                std::printf("PASS Windows native hover (%s): phone 9 -> controls -> tab\n",fullscreen?"fullscreen":"windowed");
+            }
+            toggleFullscreen();require(!window.isFullScreen(),"native hover fullscreen restore");
+        }
+#endif
         QSet<QAbstractButton*> reached;QList<QList<MenuNavigation>> paths{{}};
         for(int i=0;i<paths.size();++i){
             pico->showDevices();pico->navigate(MenuNavigation::Down);
@@ -360,8 +392,7 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
             chosen=nullptr;pico->confirm(true);pico->cancelWorkspaceInput();
             if(!chosen||reached.contains(chosen))continue;
             reached.insert(chosen);
-            auto* ring=child<QWidget>(window,"picoFocusRing");
-            require(ring->geometry()==panel->rect()&&!ring->testAttribute(Qt::WA_NoSystemBackground),"focus overlay moved/copies stale button pixels");
+            require(!window.findChild<QWidget*>("picoFocusRing"),"selection overlay must not cover Pico controls");
             for(auto nav:{MenuNavigation::Left,MenuNavigation::Right,MenuNavigation::Up,MenuNavigation::Down}){auto path=paths[i];path.append(nav);paths.append(path);}
         }
         for(const auto& c:connections)QObject::disconnect(c);
