@@ -761,7 +761,7 @@ void GameView::paintOverlays(QPainter& painter, const QRectF& presentedVideo) {
         const bool input = inputDisplayEnabled_ && !frame_.isNull() && !loading_ && !capturingImage_;
         if (status || metrics || input || !achievementPixmap_.isNull() || loading_) {
             const qreal scale = osdScale();
-            const QSize canvas(qRound(width() / scale), qRound(height() / scale));
+            const QSize canvas(qRound(std::max(1,width()-picoPanelWidth_) / scale), qRound(height() / scale));
             painter.save();
             painter.scale(scale, scale);
             if (input) paintInputDisplay(painter, canvas);
@@ -1505,15 +1505,22 @@ GameView::~GameView() {
     delete shaderView_;
 }
 
+void GameView::setPicoPanelWidth(int width) {
+    width = std::max(0, width);
+    if(picoPanelWidth_ == width)return;
+    releaseMouseCapture();picoPanelWidth_=width;repaintView();
+}
+
 QRectF GameView::gameRect() const {
     if (frame_.isNull()) return {};
+    const int gameWidth = std::max(1, width() - picoPanelWidth_);
         const QSize native = VideoFrameGeometry::nativeSize(frame_);
         const double desiredAspect =
-            aspectMode_ == AspectMode::Stretch ? double(width()) / qMax(1, height()) :
+            aspectMode_ == AspectMode::Stretch ? double(gameWidth) / qMax(1, height()) :
             aspectMode_ == AspectMode::SquarePixels
                 ? double(native.width()) / qMax(1, native.height()) : aspectRatio_;
 
-        double targetWidth = width();
+        double targetWidth = gameWidth;
         double targetHeight = targetWidth / desiredAspect;
         if (targetHeight > height()) {
             targetHeight = height();
@@ -1523,7 +1530,7 @@ QRectF GameView::gameRect() const {
         if (integerScaling_ && aspectMode_ != AspectMode::Stretch) {
             const double baseWidth = native.height() * desiredAspect;
             const double baseHeight = native.height();
-            const int factor = qFloor(qMin(double(width()) / baseWidth,
+            const int factor = qFloor(qMin(double(gameWidth) / baseWidth,
                                            double(height()) / baseHeight));
             if (factor >= 1) {
                 targetWidth = baseWidth * factor;
@@ -1531,7 +1538,7 @@ QRectF GameView::gameRect() const {
             }
         }
 
-        return QRectF((width() - targetWidth) / 2.0,
+        return QRectF((gameWidth - targetWidth) / 2.0,
                             (height() - targetHeight) / 2.0,
                             targetWidth, targetHeight);
 

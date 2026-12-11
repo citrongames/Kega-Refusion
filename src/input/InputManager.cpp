@@ -348,6 +348,7 @@ struct InputManager::Impl {
     bool capture = false;
     int captureInstance = -1, capturePlayer = -1;
     QElapsedTimer captureTimer;
+    bool picoPenEnabled=false;
     QElapsedTimer aimTimer;
     std::array<int, playerCount> paddlePositions{};
     std::array<bool, playerCount> paddlePositionValid{};
@@ -706,7 +707,9 @@ struct InputManager::Impl {
         // Only poll() advances analog input. Key events and settings changes
         // cannot multiply motion. Use the same device assignment as pad input.
         const bool allowed = (enabled || backgroundGamepadActive) && !capture && !menuActive;
-        bool timedMotionNeeded = false;
+        const bool picoStick = picoPenEnabled && profile == ConsoleProfile::Pico && allowed &&
+            inputSourceConnected(0) && assigned[0] && !assigned[0]->menuReleaseGate;
+        bool timedMotionNeeded = picoStick;
         for (int player = 0; player < playerCount; ++player) {
             const auto type = inputSourceType(player);
             const auto& mapping = effective(player);
@@ -742,6 +745,23 @@ struct InputManager::Impl {
         if (!aimTimer.isValid()) { aimTimer.start(); return; }
         const double seconds = std::min(aimTimer.nsecsElapsed() * 1e-9, 0.032);
         aimTimer.restart();
+        if(picoStick) {
+            const auto* device=assigned[0];const auto& mapping=effective(0);
+            double x=0,y=0;
+            if(device->controller) {
+                x=SDL_GameControllerGetAxis(device->controller,SDL_CONTROLLER_AXIS_RIGHTX)/32768.0;
+                y=SDL_GameControllerGetAxis(device->controller,SDL_CONTROLLER_AXIS_RIGHTY)/32768.0;
+            } else if(SDL_JoystickNumAxes(device->joystick)>=4) {
+                x=SDL_JoystickGetAxis(device->joystick,2)/32768.0;
+                y=SDL_JoystickGetAxis(device->joystick,3)/32768.0;
+            }
+            const double length=std::hypot(x,y),deadzone=mapping.deadzonePercent/100.0;
+            if(length>deadzone) {
+                const double strength=(std::min(length,1.0)-deadzone)/(1.0-deadzone);
+                const double distance=strength*strength*0.8*seconds*mapping.mouseSensitivity/100.0;
+                emit owner->picoPenMoved(x/length*distance,y/length*distance);
+            }
+        }
         for (int player = 0; player < playerCount; ++player) {
             const auto type = inputSourceType(player);
             if (!isLightgun(type) && !isRelativeController(type)) continue;
@@ -1709,6 +1729,10 @@ void InputManager::setNetworkInputSourceEnabled(bool enabled) {
     d->aimTimer.invalidate();
     d->paddlePositionValid.fill(false);
     d->recompute();
+}
+void InputManager::setPicoPenEnabled(bool enabled) {
+    if(d->picoPenEnabled==enabled)return;
+    d->picoPenEnabled=enabled;d->aimTimer.invalidate();
 }
 void InputManager::setEnabled(bool enabled) {
     if (d->enabled == enabled) return;

@@ -291,6 +291,9 @@ if(BUILD_TESTING)
         add_test(NAME gamepad_ui_tests COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
             "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --gamepad-ui)
         set_tests_properties(gamepad_ui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+        add_test(NAME pico_workspace COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
+            "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --pico-workspace)
+        set_tests_properties(pico_workspace PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     endif()
     add_executable(netplay_quality_ui_tests tests/netplay_quality_ui_tests.cpp
         src/ui/NetplayLobby.cpp src/ui/NetplayLobby.h)

@@ -4,6 +4,8 @@
 #include "UiPresentationTrace.h"
 #include "core/EmulationSession.h"
 #include "PicoFixture.h"
+#include "core/MovieTape.h"
+#include "pico/accessory_port.h"
 #include "ui/PicoWindows.h"
 #include "i18n/Localization.h"
 #include "ui/DebugDialogs.h"
@@ -286,6 +288,95 @@ void press(QWidget& target, int key, Qt::KeyboardModifiers modifiers = Qt::NoMod
            bool repeat = false) {
     QKeyEvent event(QEvent::KeyPress, key, modifiers, QString(), repeat);
     QApplication::sendEvent(&target, &event);
+}
+
+void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
+    QSettings settings(QDir(dataPath).filePath("settings.ini"),QSettings::IniFormat);
+    if(qEnvironmentVariableIsSet("KEGA_PICO_TEST_RU")){settings.setValue("ui/language","ru");settings.sync();Localization::initialize(QCoreApplication::arguments().value(1),dataPath);require(Localization::currentLanguage()=="ru","Pico Russian catalog");}
+    settings.setValue("achievements/enabled",false);settings.setValue("ui/startInGamepadMode",true);settings.sync();
+    const auto rom=picoFixture();const auto hash=QCryptographicHash::hash(rom,QCryptographicHash::Sha256);
+    const QString path=QDir(dataPath).filePath("workspace.pco");
+    QFile file(path);require(file.open(QIODevice::WriteOnly)&&file.write(rom)==rom.size(),"workspace fixture");file.close();
+    const auto zones=DataFolders::path(dataPath,"pico-zones");QDir().mkpath(zones);
+    QFile zoneFile(QDir(zones).filePath(hash.toHex()+".pico-zones.json"));require(zoneFile.open(QIODevice::WriteOnly),"zone file");
+    zoneFile.write(R"({"version":1,"coordinate_space":"raw-pen-10bit","book":{"bounds":[60,760,413,1011],"last_page":2},"pages":[{"page":0,"rectangles":[{"id":1,"bounds":[100,800,200,900]}]},{"page":1,"hardware_page":2,"rectangles":[]}]})");zoneFile.close();
+    EmulationSession session(corePath,dataPath);MainWindow window(session,dataPath,true);window.resize(1280,800);window.show();window.activateWindow();
+    auto* pico=window.findChild<PicoWindows*>();auto* input=window.findChild<InputManager*>();auto* view=window.findChild<GameView*>();auto* menu=window.findChild<GamepadMenu*>();
+    auto settle=[](int ms=80){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(1);}};
+    auto wait=[&](auto condition,const char* why){QElapsedTimer t;t.start();while(!condition()&&t.elapsed()<6000)settle(5);require(condition(),why);};
+    auto tap=[&](int key){press(*view,key);QKeyEvent up(QEvent::KeyRelease,key,Qt::NoModifier);QApplication::sendEvent(view,&up);settle();};
+    window.openRom(path);wait([&]{return session.hasGame()&&pico->workspaceVisible();},"Pico workspace missing");settle();
+    require(!menu->isVisible(),"ordinary menu covers Pico workspace");
+    for(auto* dialog:window.findChildren<QDialog*>())if(dialog->windowTitle().contains("Pico"))require(!dialog->isWindow(),"Pico opened a native tool window in couch mode");
+    require(view->gameRect().right()<=view->width()-pico->workspaceWidth()+1,"Pico panel covers game viewport");
+    auto* next=child<QPushButton>(window,"picoNextPage");wait([&]{return next->isEnabled();},"Pico zones not loaded");
+    auto* panel=child<QWidget>(window,"picoWorkspace");
+    QDir().mkpath("build/pico-couch");window.grab().save("build/pico-couch/book.png");
+    input->setBackgroundGamepadEnabled(true);bool navigationLeak=false;
+    unsigned mask=0;QObject::connect(input,&InputManager::maskChanged,&window,[&](unsigned player,unsigned value){if(!player){mask=value;if(pico->workspaceNavigating()&&value)navigationLeak=true;}});
+    tap(Qt::Key_Down);require(mask==0,"panel navigation leaked into game");
+    int movieMode=0;QObject::connect(&session,&EmulationSession::movieStatusChanged,&window,[&](int mode,const QString&,quint64,quint64,double){movieMode=mode;});
+    const auto movie=QDir(dataPath).filePath("workspace.krm");session.startMovieRecording(movie);wait([&]{return movieMode==1;},"movie start");
+    next->click();wait([&]{return session.picoPage()==2;},"page not reaching running core");settle(100);
+    child<QPushButton>(window,"picoControlPen")->click();settle();require(pico->workspacePenActive(),"pen focus");
+    auto mapping=input->mapping(ConsoleProfile::Pico,0);mapping.setKeyboardBinding(8,0,Qt::Key_J);input->setMapping(ConsoleProfile::Pico,0,mapping);
+    pico->movePen(.1,-.1);press(*view,Qt::Key_J);settle(150);require(mask&(1u<<8),"existing pen binding not honored");
+    QKeyEvent up(QEvent::KeyRelease,Qt::Key_J,Qt::NoModifier);QApplication::sendEvent(view,&up);settle();require(!(mask&(1u<<8)),"pen binding stuck");
+    const int joyIndex=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,6,16,1);
+    require(joyIndex>=0,"virtual pen controller");auto* joy=SDL_JoystickOpen(joyIndex);settle(200);
+    int movements=0;QObject::connect(input,&InputManager::picoPenMoved,&window,[&](double,double){++movements;});
+    SDL_JoystickSetVirtualAxis(joy,2,26000);settle(150);require(movements>2,"right stick did not move Pico pen");
+    SDL_JoystickSetVirtualAxis(joy,2,0);settle();
+    session.stopMovie();wait([&]{return movieMode==0&&!session.movieFileOperationPending()&&QFileInfo::exists(movie);},"movie save");
+    MovieTape tape;QString error;require(tape.load(movie,error),qPrintable(error));bool gotPage=false,gotPen=false;int nearFrames=0;
+    for(quint64 frame=0;frame<tape.size();++frame){MovieInput in;require(tape.inputAt(frame,in),"read Pico movie");gotPage|=in.pico[1]==2;gotPen|=(in.pico[2]&3)==3;if(in.pico[2]&2)++nearFrames;}
+    require(gotPage&&gotPen&&nearFrames>5,"page/pen absent from canonical recording");
+    session.playMovie(movie);wait([&]{return movieMode==2;},"Pico playback start");settle(200);session.stopMovie();wait([&]{return movieMode==0;},"Pico playback stop");
+    // Menu pauses normally; returning preserves the panel but releases contact.
+    tap(Qt::Key_Escape);require(menu->isVisible()&&!pico->workspaceVisible(),"main menu did not suspend Pico workspace");
+    const int before=movements;SDL_JoystickSetVirtualAxis(joy,2,26000);settle(120);require(movements==before,"pen moved through menu");SDL_JoystickSetVirtualAxis(joy,2,0);
+    tap(Qt::Key_Escape);require(!menu->isVisible()&&pico->workspaceVisible(),"Pico workspace not restored");
+    const auto devicesMovie=QDir(dataPath).filePath("devices.krm");session.startMovieRecording(devicesMovie);wait([&]{return movieMode==1;},"device movie start");
+    pico->showDevices();require(pico->workspaceNavigating(),"device navigation");
+    pico->setGame(hash,0x80000100u);pico->showDevices();settle();window.grab().save("build/pico-couch/keyboard.png");
+    auto* shift=child<QPushButton>(window,"picoKey12");shift->click();require(shift->isChecked(),"virtual shift latch");
+    auto* key=child<QPushButton>(window,"picoKey1c");int releases=0;QObject::connect(key,&QPushButton::released,&window,[&]{++releases;});
+    QMouseEvent down(QEvent::MouseButtonPress,QPointF(key->rect().center()),QPointF(key->mapToGlobal(key->rect().center())),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(key,&down);require(shift->isChecked(),"mouse navigation cleared virtual Shift");
+    QMouseEvent release(QEvent::MouseButtonRelease,QPointF(key->rect().center()),QPointF(key->mapToGlobal(key->rect().center())),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(key,&release);
+    pico->confirm(true);settle(120);require(key->isDown(),"controller did not hold virtual key");pico->setWorkspaceSuspended(true);require(!key->isDown()&&releases>=2,"virtual key stuck when closing panel");pico->setWorkspaceSuspended(false);
+    pico->setGame(hash,0x80000000u|SPE_ACCESSORY_PHONE_KEYPAD13);pico->showDevices();settle();window.grab().save("build/pico-couch/phone.png");
+    require(child<QPushButton>(window,"picoAccessory0")->text()=="0", "phone numbering");
+    auto* phoneKey=child<QPushButton>(window,"picoAccessory0");phoneKey->pressed();settle(100);phoneKey->released();settle();
+    session.stopMovie();wait([&]{return movieMode==0&&!session.movieFileOperationPending()&&QFileInfo::exists(devicesMovie);},"device movie save");
+    MovieTape deviceTape;require(deviceTape.load(devicesMovie,error),qPrintable(error));bool keyboardRecorded=false,phoneRecorded=false;
+    for(quint64 frame=0;frame<deviceTape.size();++frame){MovieInput in;deviceTape.inputAt(frame,in);keyboardRecorded|=in.pico[17]==0x1c&&in.pico[20]==1&&in.pico[18]==0x12;phoneRecorded|=in.pico[8]&1;}
+    require(keyboardRecorded&&phoneRecorded,"virtual keyboard/phone not recorded");
+    pico->setGame(hash,0x80000400u);pico->showDevices();settle();
+    double mouseX=0;unsigned mouseButtons=0;
+    QObject::connect(pico,&PicoWindows::mouseMotion,&window,[&](double dx,double){mouseX+=dx;});
+    QObject::connect(pico,&PicoWindows::mouseButtonsChanged,&window,[&](unsigned bits){mouseButtons=bits;});
+    child<QPushButton>(window,"picoControlMouse")->click();settle();require(pico->workspaceMouseActive(),"Pico mouse mode missing");pico->movePen(.1,0);require(mouseX==40,"Pico mouse relative routing");
+    pico->showDevices();child<QPushButton>(window,"picoMouseButton0")->pressed();require(mouseButtons==1,"Pico mouse button");pico->cancelWorkspaceInput();require(mouseButtons==0,"Pico mouse release");
+    pico->showTablet();settle();window.grab().save("build/pico-couch/tablet.png");
+    const int widgetCount=window.findChildren<QWidget*>().size();QElapsedTimer timing;timing.start();
+    for(int i=0;i<100;++i){pico->showDevices();pico->showTablet();pico->showBook();}
+    const double ms=timing.nsecsElapsed()/1e6;settle();require(window.findChildren<QWidget*>().size()==widgetCount,"workspace widgets accumulate");
+    pico->setWorkspaceTheme(false);settle();window.grab().save("build/pico-couch/light.png");
+    for(const QSize size:{QSize(1280,720),QSize(1280,800),QSize(1920,1080),QSize(3840,2160)}){window.resize(size);settle();require(panel->geometry().right()<view->width(),"panel exceeds viewport");}
+    child<QPushButton>(window,"picoHidePanels")->click();settle();require(pico->workspaceWidth()==0,"hidden panel reserves space");
+    pico->setWorkspaceTheme(true);
+    child<QAction>(window,"gamepadModeAction")->trigger();settle();require(!pico->workspaceVisible(),"desktop left couch panel visible");
+    for(auto* dialog:window.findChildren<QDialog*>())if(pico->ownsWindow(dialog))require(dialog->palette().color(QPalette::Window)==window.palette().color(QPalette::Window),"couch palette leaked into desktop");
+    child<QAction>(window,"gamepadModeAction")->trigger();tap(Qt::Key_Escape);pico->showBook();settle();
+    SDL_JoystickClose(joy);SDL_JoystickDetachVirtual(joyIndex);
+    if(!qEnvironmentVariable("KEGA_PICO_COUCH_ROM").isEmpty()) {
+        QString folderError;require(DataFolders::save(dataPath,{{"pico-zones",qEnvironmentVariable("KEGA_PICO_COUCH_ZONES")},{"pico-pages",qEnvironmentVariable("KEGA_PICO_COUCH_PAGES")}},folderError),qPrintable(folderError));
+        window.resize(1280,800);window.openRom(qEnvironmentVariable("KEGA_PICO_COUCH_ROM"));settle(3000);pico->showBook();settle(1000);window.grab().save("build/pico-couch/real-game.png");
+    }
+    session.closeGame();wait([&]{return !pico->active();},"Pico unload");require(!pico->workspaceVisible()&&pico->workspaceWidth()==0,"unload retained panel");
+    require(!navigationLeak,"background gamepad leaked through panel navigation");
+    std::printf("PASS Pico workspace: page/pen movie (%llu frames), replay, right stick, held keys, navigation isolation, resize/themes, 300 switches %.2f ms, %d widgets stable\n",(unsigned long long)tape.size(),ms,widgetCount);
+    session.shutdown();
 }
 
 void testPicoWindowInput(const QString& corePath, const QString& dataPath) {
@@ -2155,6 +2246,9 @@ int main(int argc, char** argv) {
             return 0;
         }
 
+        if (app.arguments().contains(QStringLiteral("--pico-workspace"))) {
+            require(argc==4,"Pico workspace test requires core");testPicoWorkspace(QString::fromLocal8Bit(argv[2]),data.path());return 0;
+        }
         if (app.arguments().contains(QStringLiteral("--pico-input"))) {
             require(argc == 4, "Pico input test requires a core library");
             testPicoWindowInput(QString::fromLocal8Bit(argv[2]), data.path());

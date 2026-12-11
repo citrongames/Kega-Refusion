@@ -168,6 +168,7 @@ private:
     void setFrameBackSource(bool keyboard, bool pressed);
     QString chooseMovieSavePath(bool branch);
     void updateInputEnabled();
+    void updatePicoHints();
     void cancelOppositeSpeedMode(int command);
     void updateFastForward();
     void updateRewind();

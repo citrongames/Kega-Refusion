@@ -91,6 +91,7 @@ public:
     int mouseSensitivity(unsigned player) const;
     unsigned mouseButtonMask(unsigned player, unsigned qtButtons) const;
     void setNetworkInputSourceEnabled(bool enabled); // transient local P1 pad source for online pad roles
+    void setPicoPenEnabled(bool enabled); // right stick; contact keeps the existing Pico target 8 binding
     void setEnabled(bool enabled); // foreground keyboard, pad commands, and mouse input
     bool backgroundGamepadEnabled() const;
     void setBackgroundGamepadEnabled(bool enabled); // persistent preference
@@ -148,6 +149,7 @@ signals:
     void mouseCaptureChanged(bool enabled);
     void mouseMotion(unsigned player, double dx, double dy); // relative core pixels from a stick
     void paddleMoved(unsigned player, int position); // signed absolute X, -32768..32767
+    void picoPenMoved(double dx, double dy); // normalized tablet/page fractions
     void aimMoved(unsigned player, double dx, double dy); // screen fractions, includes elapsed time
     void commandChanged(int command, bool pressed);
     void commandKeysChanged();

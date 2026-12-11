@@ -33,6 +33,38 @@ Voice buttons send explicit activity/recognized-word events. They are **not spee
 recognition**, and do not record a real microphone. Motor feedback and sounds made
 inside external toys are not reproduced.
 
+## Gamepad interface
+
+In gamepad mode, Pico opens a live workspace inside the main window: the game
+on the left, **Book / Tablet / Devices** on the right. **Console → Sega Pico**
+reopens or selects a panel. The minus button hides the panels; the width slider
+reserves more or less room while keeping the game's aspect ratio.
+
+Use the existing menu bindings to select controls. Previous/next section switches
+tabs; Back returns to the current tab, then hides the panels. Select **Control pen**
+to give the controls back to the game. The right stick moves the pen with the Pico
+sensitivity/deadzone settings. Contact uses the existing **Pen contact** binding
+in Controls → Pico, including its keyboard/gamepad alternatives. The usual Pico
+red button and directions continue to work. Open the normal menu with its assigned
+button to return to panel navigation through Console → Sega Pico.
+
+The small zone arrows move the pen to the previous/next known touch zone without
+pressing it. Use the existing contact binding to touch. These are navigation hints,
+not replacements for the game's own hit detection. Mouse interaction and page
+zoom/panning remain available.
+
+Devices show only the identified cartridge's accessories. Keyboard and telephone
+buttons support holding and release on a panel switch, loss of focus or closing.
+For mouse accessories, **Control mouse** uses the right stick for relative movement;
+the pen-contact binding becomes the left mouse button and the red button remains
+the right mouse button. There are also on-screen left/right/middle mouse buttons.
+Physical mouse capture still uses the game's existing capture setting and Esc.
+
+The game runs while these controller panels are used. The ordinary menu retains
+its existing pause policy. Panels use the same input stream as desktop controls:
+page turns, contact, keyboard and accessory events are included in input movies,
+TAS and netplay. They are not added to native-resolution game screenshots or video.
+
 ## Local pages and zones
 
 Under **Settings → Folders**, configure **Pico pages** and **Pico zones**.

@@ -266,6 +266,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         qWarning("%s", qPrintable(text));
     });
     connect(input_, &InputManager::maskChanged, this, [this](unsigned port, unsigned mask) {
+        if(port==0 && picoWindows_){
+            picoWindows_->setPenPressed(mask&(1u<<8));
+            if(picoWindows_->workspaceMouseActive())mask=(mask&~256u)|((mask&256u)?2u:0u);
+        }
         if (port < padMasks_.size()) { padMasks_[port] = mask; session_.setButtons(port,mask | (port < gunMasks_.size() ? gunMasks_[port] : 0)); }
     });
     connect(input_, &InputManager::connectionChanged, this, [this](unsigned port, bool connected) {
@@ -283,6 +287,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         session_.setControllerSixButton(port, input_->sixButton(port));
     }
     connect(input_, &InputManager::configurationChanged, this, &MainWindow::updateGunConfiguration);
+    connect(input_, &InputManager::configurationChanged, this, &MainWindow::updatePicoHints);
+    connect(input_, &InputManager::menuBindingsChanged, this, &MainWindow::updatePicoHints);
+    connect(input_, &InputManager::devicesChanged, this, &MainWindow::updatePicoHints);
+    connect(input_, &InputManager::commandKeysChanged, this, &MainWindow::updatePicoHints);
     connect(&session_, &EmulationSession::jcartChanged, input_, &InputManager::setJCart);
     view_->setMouseCaptureEnabled(input_->mouseCaptureEnabled());
     connect(input_, &InputManager::mouseCaptureChanged, view_, &GameView::setMouseCaptureEnabled);
@@ -825,6 +833,18 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::audioReset, audio_, &AudioOutput::clear, Qt::DirectConnection);
     connect(audio_, &AudioOutput::clockFeedback, &session_, &EmulationSession::updateAudioClock, Qt::DirectConnection);
     picoWindows_=new PicoWindows(session_,dataPath_,this);
+    connect(input_, &InputManager::picoPenMoved,picoWindows_,&PicoWindows::movePen);
+    connect(picoWindows_,&PicoWindows::mouseMotion,this,[this](double dx,double dy){deliverMouseMotion(0,dx,dy);});
+    connect(picoWindows_,&PicoWindows::mouseButtonsChanged,this,[this](unsigned buttons){
+        gunMasks_[0]=((buttons&1)?2u:0u)|((buttons&2)?1u:0u)|((buttons&4)?256u:0u);
+        session_.setButtons(0,padMasks_[0]|gunMasks_[0]);
+    });
+    connect(picoWindows_, &PicoWindows::workspaceChanged,this,[this]{
+        view_->setPicoPanelWidth(picoWindows_->workspaceWidth());
+        updatePicoHints();
+        if(!gamepadMenuVisible_)restoreInputFocus();
+        updateInputEnabled();
+    });
     connect(picoWindows_, &PicoWindows::keyboardCaptureChanged, this, [this] {
         // Switching the keyboard between pad bindings and the Pico accessory
         // must release the old keyboard source without releasing the gamepad.
@@ -1018,6 +1038,7 @@ void MainWindow::createGamepadMenu() {
     gamepadSlotsMenu_->addAction(saveFileAction_);gamepadSlotsMenu_->addAction(loadFileAction_);
     auto* console=new QMenu(Localization::text(QStringLiteral("Консоль")),this);
     console->addMenu(discDriveMenu_);
+    console->addMenu(picoMenu_);
     console->addAction(pauseAction_);console->addAction(resetAction_);console->addAction(hardResetAction_);
     console->addMenu(regionMenu_);console->addMenu(gameSpeedMenu_);
     console->addAction(fastForwardAction_);console->addAction(rewindAction_);
@@ -1151,10 +1172,21 @@ void MainWindow::createGamepadMenu() {
         else showGamepadMenu(!gamepadMenuVisible_);
         if(gamepadMenuVisible_){if(gamepadExportPage_)gamepadMenu_->openPage(gamepadExportPage_);gamepadMenu_->useNavigation();}
     });
-    connect(input_, &InputManager::menuNavigated, gamepadMenu_, [this](MenuNavigation navigation){gamepadMenu_->useGamepad();gamepadMenu_->navigate(navigation);});
-    connect(input_, &InputManager::menuConfirmChanged, gamepadMenu_, [this](bool pressed){if(pressed)gamepadMenu_->useGamepad();gamepadMenu_->setConfirmPressed(pressed);});
+    connect(input_, &InputManager::menuNavigated, gamepadMenu_, [this](MenuNavigation navigation){
+        gamepadMenu_->useGamepad();updatePicoHints();
+        if(!gamepadMenuVisible_&&picoWindows_->workspaceNavigating())picoWindows_->navigate(navigation);
+        else gamepadMenu_->navigate(navigation);
+    });
+    connect(input_, &InputManager::menuConfirmChanged, gamepadMenu_, [this](bool pressed){
+        if(pressed)gamepadMenu_->useGamepad();
+        updatePicoHints();
+        if(!gamepadMenuVisible_&&picoWindows_->workspaceNavigating())picoWindows_->confirm(pressed);
+        else gamepadMenu_->setConfirmPressed(pressed);
+    });
     connect(input_, &InputManager::menuNavigationCancelled, gamepadMenu_, &GamepadMenu::cancelPress);
+    connect(input_, &InputManager::menuNavigationCancelled,this,[this]{if(picoWindows_)picoWindows_->cancelWorkspaceInput();});
     connect(input_, &InputManager::menuDeviceChanged, gamepadMenu_, &GamepadMenu::setDeviceHints);
+    connect(input_, &InputManager::menuDeviceChanged, this, &MainWindow::updatePicoHints);
     refreshGamepadMenu();
 }
 void MainWindow::setAudioLatency(int value) {
@@ -1201,10 +1233,12 @@ void MainWindow::setGamepadTheme(int theme) {
     theme=std::clamp(theme,0,2);
     gamepadMenu_->setTheme(GamepadMenu::Theme(theme));
     settings_.setValue(QStringLiteral("ui/gamepadTheme"),theme);
+    picoWindows_->setWorkspaceTheme(gamepadMenu_->darkTheme());
     refreshGamepadMenu();
 }
 void MainWindow::refreshGamepadMenu() {
     if (!gamepadResumeAction_) return;
+    if(picoWindows_)picoWindows_->setWorkspaceTheme(gamepadMenu_->darkTheme());
     QString disabledReason;
     if(!session_.hasGame())disabledReason=Localization::text(QStringLiteral("Сначала откройте игру"));
     else if(loading_ || moviePending_ || videoExporting_)disabledReason=Localization::text(QStringLiteral("Дождитесь завершения операции"));
@@ -1227,6 +1261,7 @@ void MainWindow::refreshGamepadMenu() {
 void MainWindow::setGamepadMode(bool enabled) {
     if (gamepadMode_ == enabled) return;
     gamepadMode_ = enabled;
+    picoWindows_->setGamepadMode(enabled,view_);
     settings_.setValue(QStringLiteral("ui/startInGamepadMode"),enabled);
     const QSignalBlocker blocker(gamepadModeAction_);
     gamepadModeAction_->setChecked(enabled);
@@ -1244,6 +1279,7 @@ void MainWindow::showGamepadMenu(bool visible) {
     visible = visible && gamepadMode_;
     if (gamepadMenuVisible_ == visible) return;
     gamepadMenuVisible_ = visible;
+    picoWindows_->setWorkspaceSuspended(visible);
     input_->setMenuNavigation(visible, isActiveWindow());
     releaseInput(true);
     if (visible) {
@@ -1754,9 +1790,9 @@ void MainWindow::buildMenus() {
     session_.setRunTimerEnabled(osdAction_->isChecked() && runTimerMode_ != 0);
     picoSeparator_=viewMenu->addSeparator();picoSeparator_->setVisible(false);
     picoMenu_=viewMenu->addMenu(QStringLiteral("Sega Pico"));picoMenu_->menuAction()->setVisible(false);
-    picoMenu_->addAction(Localization::text(QStringLiteral("Книга")),this,[this]{picoWindows_->showBook();});
-    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет")),this,[this]{picoWindows_->showTablet();});
-    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства")),this,[this]{picoWindows_->showDevices();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Книга")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->showBook();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->showTablet();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->showDevices();});
     viewMenu->addSeparator();
     fullscreenAction_ = viewMenu->addAction(Localization::text(QStringLiteral("Полный экран")));
     fullscreenAction_->setAutoRepeat(false);
@@ -4364,6 +4400,19 @@ void MainWindow::releaseInput(bool preserveMenuModes) {
     updateFastForward();
 }
 
+void MainWindow::updatePicoHints() {
+    if(picoWindows_ && picoWindows_->workspaceVisible()) {
+        const auto mapping=input_->mapping(ConsoleProfile::Pico,0);
+        auto label=[&](int target,int key){
+            QStringList parts;
+            if(key)parts<<QKeySequence(key).toString(QKeySequence::NativeText);
+            for(int slot=0;slot<2;++slot){const auto b=mapping.padBinding(target,slot);if(b.kind!=PadBinding::None)parts<<input_->bindingName(ConsoleProfile::Pico,mapping.deviceKey,target,b);}
+            parts.removeDuplicates();return parts.isEmpty()?Localization::text(QStringLiteral("Не назначено")):parts.join(QStringLiteral(" / "));
+        };
+        picoWindows_->setWorkspaceHints(gamepadMenu_->confirmLabel(),gamepadMenu_->backLabel(),label(MenuCommand,input_->commandKey(MenuCommand)),label(8,mapping.keyboardBinding(8,0)));
+    }
+}
+
 void MainWindow::updateInputEnabled() {
     if (gamepadMenuVisible_) {
         // A disabled desktop menu (e.g. during video export) also gates the
@@ -4395,7 +4444,9 @@ void MainWindow::updateInputEnabled() {
         (gamepadMenuVisible_ || modalActive || popupActive || (pauseOnFocusLoss_ &&
         ((!isActiveWindow() && !debugWindowActive) ||
          QApplication::applicationState() != Qt::ApplicationActive))));
-    const bool gameViewFocused = isActiveWindow() && view_->hasFocus();
+    const bool picoWorkspace = picoWindows_ && picoWindows_->workspaceVisible();
+    const bool picoNavigation = picoWorkspace && picoWindows_->workspaceNavigating();
+    const bool gameViewFocused = isActiveWindow() && !picoNavigation && (view_->hasFocus() || picoWorkspace);
     const bool picoFocused = picoWindows_ && picoWindows_->active() &&
         picoWindows_->ownsWindow(QApplication::activeWindow());
     const bool enabled = (gameViewFocused || picoFocused) && session_.hasGame() &&
@@ -4404,9 +4455,10 @@ void MainWindow::updateInputEnabled() {
     input_->setEnabled(enabled);
     input_->setBackgroundGamepadActive(input_->backgroundGamepadEnabled() &&
         session_.hasGame() && !loading_ && !moviePending_ && !videoExporting_ &&
-        !modalActive && !popupActive && !gamepadMenuVisible_ && !enabled);
+        !modalActive && !popupActive && !gamepadMenuVisible_ && !picoNavigation && !enabled);
     input_->setSystemMenuAvailable(isActiveWindow() && !modalActive && !popupActive && !videoExporting_);
-    input_->setMenuNavigation(gamepadMenuVisible_, isActiveWindow() && !modalActive && !popupActive);
+    input_->setPicoPenEnabled(enabled && picoWindows_ && picoWindows_->workspacePenActive());
+    input_->setMenuNavigation(gamepadMenuVisible_ || picoNavigation, isActiveWindow() && !modalActive && !popupActive);
     input_->poll();
 }
 
@@ -4736,7 +4788,7 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (QApplication::activeModalWidget() || QApplication::activePopupWidget() ||
         (!isActiveWindow() && !picoFocused))
         return QMainWindow::eventFilter(watched, event);
-    const bool gameplayFocused = (isActiveWindow() && view_->hasFocus()) || picoFocused;
+    const bool gameplayFocused = (isActiveWindow() && (view_->hasFocus() || (picoWindows_ && picoWindows_->workspaceVisible()))) || picoFocused;
     auto* keyEvent = static_cast<QKeyEvent*>(event);
     if (gamepadMenuVisible_ && isActiveWindow()) {
         if (gamepadMenu_->interceptKey(keyEvent)) return true;
@@ -4748,6 +4800,16 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             }
         }
         return gamepadMenu_->handleKey(keyEvent);
+    }
+    if(picoWindows_ && picoWindows_->workspaceNavigating() && isActiveWindow()) {
+        if(event->type()==QEvent::ShortcutOverride){event->accept();return true;}
+        const bool down=event->type()==QEvent::KeyPress;
+        const int command=keyboardCommand(InputManager::keyboardChord(*keyEvent),InputManager::keyboardKey(*keyEvent),keyEvent->modifiers());
+        if(down&&!keyEvent->isAutoRepeat()&&(command==MenuCommand||command==FullscreenCommand)){handleInputCommand(command,true,true);return true;}
+        const int nav=input_->menuKeyAction(*keyEvent);gamepadMenu_->useKeyboard();updatePicoHints();
+        if(nav>=0){if(nav==int(MenuNavigation::Confirm)){if(!keyEvent->isAutoRepeat())picoWindows_->confirm(down);}
+            else if(down)picoWindows_->navigate(MenuNavigation(nav));}
+        return true;
     }
     const bool pressed = event->type() == QEvent::KeyPress;
     const bool shortcutOverride = event->type() == QEvent::ShortcutOverride;

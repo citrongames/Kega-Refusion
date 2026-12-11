@@ -2048,6 +2048,18 @@
     "Качество связи": "Connection quality",
     "Выйти из сеанса?": "Leave the session?",
     "Вставить приглашение": "Paste invitation",
-    "Игры (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.sms *.gg *.sg *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;Все файлы (*)": "Games (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.sms *.gg *.sg *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;All files (*)"
+    "Игры (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.sms *.gg *.sg *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;Все файлы (*)": "Games (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.sms *.gg *.sg *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;All files (*)",
+    "Скрыть панели": "Hide panels",
+    "Управлять пером": "Control pen",
+    "Предыдущая зона": "Previous zone",
+    "Следующая зона": "Next zone",
+    "Ширина панели": "Panel width",
+    "%1 — выбрать · %2 — назад": "%1 — select · %2 — back",
+    "Правый стик — перо · %1 — нажатие пера · %2 — меню": "Right stick — pen · %1 — pen contact · %2 — menu",
+    "Управлять мышью": "Control mouse",
+    "Левая кнопка мыши": "Left mouse button",
+    "Правая кнопка мыши": "Right mouse button",
+    "Средняя кнопка мыши": "Middle mouse button",
+    "Правый стик — мышь · %1 — левая кнопка · %2 — меню": "Right stick — mouse · %1 — left button · %2 — menu"
   }
 }

@@ -46,6 +46,7 @@ public:
     QImage captureImage();
     QImage captureGameImage();
     QRectF gameRect() const;
+    void setPicoPanelWidth(int width);
     void setAspectMode(AspectMode mode);
     AspectMode aspectMode() const { return aspectMode_; }
     void setIntegerScaling(bool enabled);
@@ -222,6 +223,7 @@ private:
     GunState guns_[kGunSlots];
     int mouseGunPlayer_ = -1;
     unsigned mouseGunButtons_ = 0;
+    int picoPanelWidth_ = 0;
     int analogMousePlayer_ = -1;
     ControllerType analogMouseType_ = ControllerType::Pad;
     unsigned analogMouseButtons_ = 0;

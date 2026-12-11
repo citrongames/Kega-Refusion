@@ -1,5 +1,6 @@
 #include "PicoWindows.h"
 #include "UiSymbol.h"
+#include "OsdPalette.h"
 #include "core/EmulationSession.h"
 #include "core/DataFolders.h"
 #include "pico/Book.h"
@@ -28,6 +29,12 @@
 #include <QSignalBlocker>
 #include <QTimer>
 #include <QScreen>
+#include <QStackedWidget>
+#include <QScrollArea>
+#include <QScrollBar>
+#include <QSlider>
+#include <QPointer>
+#include <QFrame>
 #include <QtEndian>
 #include <functional>
 #include <algorithm>
@@ -36,6 +43,8 @@ QString trp(const char* text){return Localization::text(QString::fromUtf8(text))
 class Surface final:public QWidget {
 public:
     PicoBook::Page page;QImage image,tabletArt;bool zones=true,pad=false;bool loading=false;
+    bool cursorVisible=false,contact=false;QPointF cursor{0.5,0.5};
+    std::function<void()> activated;
     double zoom=1;QPointF pan,lastPan;bool dragging=false;
     std::function<void(QPointF,bool,bool,bool)> input;
     explicit Surface(QWidget* parent=nullptr):QWidget(parent){setMinimumSize(240,170);setMouseTracking(true);setFocusPolicy(Qt::StrongFocus);}
@@ -58,7 +67,12 @@ public:
         if(size.width()/size.height()>aspect)size.setWidth(size.height()*aspect);else size.setHeight(size.width()/aspect);
         size*=zoom;return QRectF(QPointF(width()/2.0-size.width()/2+pan.x(),height()/2.0-size.height()/2+pan.y()),size);
     }
-    void release(){if(input)input({},false,false,false);}
+    void moveCursor(double dx,double dy) {
+        cursor.setX(std::clamp(cursor.x()+dx,0.0,1.0));cursor.setY(std::clamp(cursor.y()+dy,0.0,1.0));
+        cursorVisible=true;update();
+        if(input)input(QPointF(page.bounds.x()+cursor.x()*page.bounds.width(),page.bounds.y()+cursor.y()*page.bounds.height()),true,false,false);
+    }
+    void release(){contact=false;if(input)input({},false,false,false);}
 protected:
     void paintEvent(QPaintEvent*) override {
         QPainter p(this);p.fillRect(rect(),palette().window());const QRectF a=area();
@@ -83,16 +97,32 @@ protected:
                 p.setPen(QColor(55,55,55));p.drawText(label,Qt::AlignCenter|Qt::TextWordWrap,text);
             }
         }
+        drawCursor(p);
+    }
+    void drawCursor(QPainter& p) {
+        if(!cursorVisible)return;
+        const QRectF a=area();const QPointF pos(a.x()+cursor.x()*a.width(),a.y()+cursor.y()*a.height());
+        p.setRenderHint(QPainter::Antialiasing);p.setPen(QPen(Qt::black,4));p.setBrush(contact?QColor(245,80,70,200):QColor(255,255,255,80));p.drawEllipse(pos,7,7);
+        p.setPen(QPen(contact?QColor(255,120,100):QColor(100,245,255),2));p.drawEllipse(pos,7,7);
+        p.drawLine(pos+QPointF(-12,0),pos+QPointF(-4,0));p.drawLine(pos+QPointF(4,0),pos+QPointF(12,0));
+        p.drawLine(pos+QPointF(0,-12),pos+QPointF(0,-4));p.drawLine(pos+QPointF(0,4),pos+QPointF(0,12));
     }
     void pointer(QMouseEvent* e){const QRectF a=area();bool inside=a.contains(e->position())&&rect().contains(e->position().toPoint());
         QPointF raw(page.bounds.x()+(e->position().x()-a.x())*page.bounds.width()/a.width(),page.bounds.y()+(e->position().y()-a.y())*page.bounds.height()/a.height());
         if(input)input(raw,inside,inside&&(e->buttons()&Qt::LeftButton),inside&&(e->buttons()&Qt::RightButton));}
-    void mousePressEvent(QMouseEvent* e) override {setFocus();if(e->button()==Qt::MiddleButton){dragging=true;lastPan=e->position();release();}else pointer(e);}
-    void mouseMoveEvent(QMouseEvent* e) override {if(dragging){pan+=e->position()-lastPan;lastPan=e->position();update();}else pointer(e);}
+    void mousePressEvent(QMouseEvent* e) override {if(activated)activated();setFocus();cursorVisible=false;if(e->button()==Qt::MiddleButton){dragging=true;lastPan=e->position();release();}else pointer(e);}
+    void mouseMoveEvent(QMouseEvent* e) override {cursorVisible=false;if(dragging){pan+=e->position()-lastPan;lastPan=e->position();update();}else pointer(e);}
     void mouseReleaseEvent(QMouseEvent* e) override {if(e->button()==Qt::MiddleButton)dragging=false;else pointer(e);}
     void leaveEvent(QEvent*) override {if(!dragging)release();}
     void hideEvent(QHideEvent*) override {release();dragging=false;}
     void wheelEvent(QWheelEvent* e) override {zoom=std::clamp(zoom*(e->angleDelta().y()>0?1.15:1/1.15),1.0,4.0);if(zoom==1)pan={};release();update();e->accept();}
+};
+// A paint-only focus border: no per-navigation style/font reconstruction.
+class FocusRing final:public QWidget {
+public:
+    QColor color=OsdPalette::accent();
+    explicit FocusRing(QWidget* parent):QWidget(parent){setAttribute(Qt::WA_TransparentForMouseEvents);setAttribute(Qt::WA_NoSystemBackground);hide();}
+    void paintEvent(QPaintEvent*)override{QPainter p(this);p.setPen(QPen(color,3));p.setBrush(Qt::NoBrush);p.drawRoundedRect(rect().adjusted(2,2,-2,-2),5,5);}
 };
 struct Key {const char* label;int qt;unsigned scan;};
 const Key keys[]={
@@ -114,7 +144,16 @@ template<typename T,typename Work>QFuture<T> background(Work work) {
 }
 struct PicoWindows::Impl {
     PicoWindows* owner;EmulationSession& session;QString root;QWidget* main;
-    QDialog *book=nullptr,*tablet=nullptr,*devices=nullptr;Surface *bookSurface=nullptr,*padSurface=nullptr;
+    QWidget *host=nullptr;QPointer<QWidget> workspace;QStackedWidget* stack=nullptr;
+    std::array<QScrollArea*,3> scrolls{};std::array<QPushButton*,3> tabs{};
+    QPushButton *penControl=nullptr,*zonePrevious=nullptr,*zoneNext=nullptr;
+    QWidget* mouseBox=nullptr;bool mouseControl=false;unsigned mouseButtons=0;
+    QLabel* workspaceHint=nullptr;QSlider* panelSize=nullptr;FocusRing* focusRing=nullptr;
+    QPointer<QWidget> selected;QPointer<QAbstractButton> pressedButton;
+    bool couch=false,suspended=false,wanted=true,navigating=true,dark=true,themeApplied=false;
+    QString confirmHint,backHint,menuHint,penHint;
+    int tab=0,zone=-1,fontPixels=0;std::array<int,3> panelWidths{50,50,65};
+    QPointer<QDialog> book,tablet,devices;Surface *bookSurface=nullptr,*padSurface=nullptr;
     QLabel* pageLabel=nullptr;QPushButton *previousPage=nullptr,*nextPage=nullptr;QLabel* message=nullptr;QCheckBox* physical=nullptr;QWidget* accessoryBox=nullptr;
     QWidget *keyboardBox=nullptr,*voiceBox=nullptr;QPushButton* microphone=nullptr;QPushButton* shiftButton=nullptr;QLabel* deviceHint=nullptr;
     std::array<QPushButton*,24> accessoryButtons{};
@@ -153,7 +192,175 @@ struct PicoWindows::Impl {
         heldKeys.removeAll(scan);if(pressed)heldKeys.append(scan);
         input[17]=heldKeys.isEmpty()?0:char(heldKeys.back());send();
     }
-    void release(){redButton=penRed=false;if(shiftButton){QSignalBlocker block(shiftButton);shiftButton->setChecked(false);}heldKeys.clear();input[2]=0;input[3]=0;for(int i=8;i<=19;++i)input[i]=0;send();}
+    void release(){if(mouseButtons){mouseButtons=0;emit owner->mouseButtonsChanged(0);}redButton=penRed=false;if(shiftButton){QSignalBlocker block(shiftButton);shiftButton->setChecked(false);}heldKeys.clear();input[2]=0;input[3]=0;for(int i=8;i<=19;++i)input[i]=0;send();}
+    void endPress() {
+        if(pressedButton){auto b=pressedButton;pressedButton=nullptr;b->setDown(false);emit b->released();}
+    }
+    Surface* surface()const{return tab==0?bookSurface:tab==1?padSurface:nullptr;}
+    bool visible()const{return couch&&profile&&workspace&&workspace->isVisible();}
+    void hints() {
+        if(!workspaceHint)return;
+        workspaceHint->setText(navigating
+            ? trp("%1 — выбрать · %2 — назад").arg(confirmHint,backHint)
+            : mouseControl ? trp("Правый стик — мышь · %1 — левая кнопка · %2 — меню").arg(penHint,menuHint)
+            : trp("Правый стик — перо · %1 — нажатие пера · %2 — меню").arg(penHint,menuHint));
+    }
+    void select(QWidget* widget) {
+        if(!widget || !visible())return;
+        selected=widget;
+        for(auto* scroll:scrolls)if(scroll->isAncestorOf(widget))scroll->ensureWidgetVisible(widget,8,8);
+        ring();
+    }
+    void ring() {
+        if(!focusRing)return;
+        if(!visible()||!navigating||!selected||!selected->isVisibleTo(workspace)){focusRing->hide();return;}
+        QRect bounds(selected->mapTo(workspace,QPoint()),selected->size());
+        for(auto* scroll:scrolls)if(scroll->isAncestorOf(selected))bounds=bounds.intersected(QRect(scroll->viewport()->mapTo(workspace,QPoint()),scroll->viewport()->size()));
+        focusRing->setGeometry(bounds.adjusted(-2,-2,2,2));focusRing->show();focusRing->raise();
+    }
+    void mode(bool navigation) {
+        if(navigating==navigation){endPress();return;}
+        endPress();release();navigating=navigation;
+        if(bookSurface)bookSurface->cursorVisible=false;
+        if(padSurface)padSurface->cursorVisible=false;
+        if(!navigation&&!mouseControl&&surface())surface()->moveCursor(0,0);
+        hints();ring();emit owner->workspaceChanged();
+    }
+    void geometry() {
+        if(!workspace||!host)return;
+        const int width=std::max(280,host->width()*(panelSize?panelSize->value():50)/100);
+        workspace->setGeometry(std::max(0,host->width()-width),0,std::min(width,host->width()),host->height());
+        const int pixels=std::clamp(host->height()/40,18,32);
+        if(fontPixels!=pixels){
+            fontPixels=pixels;QFont font=workspace->font();font.setPixelSize(pixels);workspace->setFont(font);
+            for(auto* child:workspace->findChildren<QWidget*>())child->setFont(font);
+            for(auto* b:workspace->findChildren<QPushButton*>()) {
+                int width=0;for(const auto& line:b->text().split('\n'))width=std::max(width,b->fontMetrics().horizontalAdvance(line));
+                if(!width)continue;
+                if(b->objectName().startsWith("picoKey"))b->setMinimumWidth(width+14);
+                else if(b->maximumWidth()<QWIDGETSIZE_MAX)b->setFixedWidth(std::max(b->objectName().startsWith("picoAccessory")?82:36,width+16));
+                if(b->maximumHeight()<QWIDGETSIZE_MAX)b->setFixedHeight(std::max(30,b->fontMetrics().height()+12));
+            }
+        }
+        ring();emit owner->workspaceChanged();
+    }
+    void setTab(int index) {
+        if(!workspace)return;
+        endPress();release();mouseControl=false;tab=std::clamp(index,0,2);zone=-1;
+        {QSignalBlocker block(panelSize);panelSize->setValue(panelWidths[tab]);}
+        geometry();stack->setCurrentIndex(tab);
+        for(int i=0;i<3;++i)tabs[i]->setChecked(i==tab);
+        penControl->setVisible(tab<2);zonePrevious->setVisible(tab==0);zoneNext->setVisible(tab==0);
+        navigating=true;hints();bookVisibilityChanged();
+        if(tab==1&&padSurface->tabletArt.isNull())padSurface->tabletArt.load(QStringLiteral(":/controllers/pico-tablet.png"));
+        select(tabs[tab]);emit owner->workspaceChanged();
+    }
+    void showWorkspace(int index) {
+        wanted=true;if(!workspace)return;
+        workspace->setVisible(couch&&profile&&!suspended);
+        geometry();setTab(index);workspace->raise();
+    }
+    void theme() {
+        if(!workspace)return;
+        const auto bg=dark?OsdPalette::panel():QColor(245,248,251);
+        const auto fg=dark?OsdPalette::text():QColor(23,39,55);
+        const auto accent=dark?OsdPalette::accent():OsdPalette::lightAccent();
+        QPalette pal=workspace->palette();pal.setColor(QPalette::Window,bg);pal.setColor(QPalette::WindowText,fg);
+        pal.setColor(QPalette::Button,bg.lighter(dark?145:97));pal.setColor(QPalette::ButtonText,fg);
+        pal.setColor(QPalette::Text,fg);pal.setColor(QPalette::Base,bg);pal.setColor(QPalette::Highlight,accent);
+        for(auto* w:{book.data(),tablet.data(),devices.data()})if(w)w->setPalette(pal);
+        workspace->setPalette(pal);workspace->setAutoFillBackground(true);focusRing->color=accent;
+        workspace->setStyleSheet(QStringLiteral("QWidget{color:%4;} QDialog,QScrollArea,QStackedWidget{background:%3;} QPushButton{padding:5px;border:1px solid %1;border-radius:4px;background:%3;} QPushButton:hover,QPushButton:checked{border:2px solid %2;} QPushButton:pressed{background:%2;color:%3;} QPushButton[picoTab=true]{border:0;border-bottom:3px solid transparent;border-radius:0;} QPushButton[picoTab=true]:checked{border-bottom:3px solid %2;} QScrollArea{border:0;} QToolTip{color:%3;background:%2;}").arg(OsdPalette::border().name(),accent.name(),bg.name(),fg.name()));
+        themeApplied=true;workspace->update();
+    }
+    void embed() {
+        create();
+        if(!workspace) {
+            workspace=new QWidget(host);workspace->setObjectName("picoWorkspace");workspace->setFocusPolicy(Qt::StrongFocus);
+            auto* outer=new QVBoxLayout(workspace);outer->setContentsMargins(8,8,8,8);auto* bar=new QHBoxLayout;
+            const char* names[]={"Книга","Планшет","Устройства"};
+            for(int i=0;i<3;++i){tabs[i]=new QPushButton(trp(names[i]),workspace);tabs[i]->setCheckable(true);tabs[i]->setProperty("picoTab",true);tabs[i]->setObjectName(QStringLiteral("picoPanelTab%1").arg(i));bar->addWidget(tabs[i]);QObject::connect(tabs[i],&QPushButton::clicked,owner,[this,i]{setTab(i);});}
+            auto* close=new QPushButton(workspace);close->setIcon(UiSymbol::icon(UiSymbol::Minus));close->setFixedWidth(36);close->setAccessibleName(trp("Скрыть панели"));close->setToolTip(trp("Скрыть панели"));close->setObjectName("picoHidePanels");bar->addWidget(close);
+            QObject::connect(close,&QPushButton::clicked,owner,[this]{endPress();release();wanted=false;workspace->hide();bookVisibilityChanged();emit owner->workspaceChanged();});outer->addLayout(bar);
+            auto* controls=new QHBoxLayout;penControl=new QPushButton(trp("Управлять пером"),workspace);penControl->setObjectName("picoControlPen");controls->addWidget(penControl);
+            QObject::connect(penControl,&QPushButton::clicked,owner,[this]{mode(false);});
+            zonePrevious=new QPushButton(workspace);zoneNext=new QPushButton(workspace);
+            zonePrevious->setFixedWidth(36);zoneNext->setFixedWidth(36);zonePrevious->setIcon(UiSymbol::icon(UiSymbol::Left));zoneNext->setIcon(UiSymbol::icon(UiSymbol::Right));
+            zonePrevious->setAccessibleName(trp("Предыдущая зона"));zoneNext->setAccessibleName(trp("Следующая зона"));zonePrevious->setToolTip(trp("Предыдущая зона"));zoneNext->setToolTip(trp("Следующая зона"));
+            controls->addWidget(zonePrevious);controls->addWidget(zoneNext);
+            auto chooseZone=[this](int step){if(!bookReady||bookSurface->page.zones.isEmpty())return;const auto& zones=bookSurface->page.zones;zone=(zone+step+zones.size())%zones.size();const auto center=zones[zone].bounds.center();const auto b=bookSurface->page.bounds;bookSurface->cursor=QPointF((center.x()-b.x())/b.width(),(center.y()-b.y())/b.height());mode(false);};
+            QObject::connect(zonePrevious,&QPushButton::clicked,owner,[chooseZone]{chooseZone(-1);});QObject::connect(zoneNext,&QPushButton::clicked,owner,[chooseZone]{chooseZone(1);});
+            panelSize=new QSlider(Qt::Horizontal,workspace);panelSize->setRange(40,75);panelSize->setValue(50);panelSize->setAccessibleName(trp("Ширина панели"));panelSize->setToolTip(trp("Ширина панели"));panelSize->setMaximumWidth(110);controls->addWidget(panelSize);QObject::connect(panelSize,&QSlider::valueChanged,owner,[this](int width){panelWidths[tab]=width;geometry();});outer->addLayout(controls);
+            stack=new QStackedWidget(workspace);outer->addWidget(stack,1);
+            for(int i=0;i<3;++i){scrolls[i]=new QScrollArea(stack);scrolls[i]->setWidgetResizable(true);stack->addWidget(scrolls[i]);QObject::connect(scrolls[i]->verticalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});QObject::connect(scrolls[i]->horizontalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});}
+            workspaceHint=new QLabel(workspace);workspaceHint->setWordWrap(true);outer->addWidget(workspaceHint);
+            focusRing=new FocusRing(workspace);workspace->hide();theme();
+        }
+        QDialog* windows[]={book,tablet,devices};
+        for(int i=0;i<3;++i){if(scrolls[i]->widget()==windows[i])continue;windows[i]->hide();windows[i]->setParent(scrolls[i],Qt::Widget);scrolls[i]->setWidget(windows[i]);windows[i]->show();}
+        for(auto* child:workspace->findChildren<QWidget*>())child->setMouseTracking(true);
+        workspace->setMouseTracking(true);
+        for(auto* button:workspace->findChildren<QAbstractButton*>())button->setFocusPolicy(Qt::NoFocus);
+        for(auto* combo:workspace->findChildren<QComboBox*>())combo->setFocusPolicy(Qt::NoFocus);
+        book->findChild<QPushButton*>("picoToggleTablet")->hide();book->findChild<QPushButton*>("picoToggleDevices")->hide();
+        physical->hide();deviceHint->hide();
+        devices->findChild<QPushButton*>("picoControlMouse")->show();
+        // The labels already carry both legends. No native popup inside couch mode.
+        devices->findChild<QComboBox*>("picoKeyboardLegends")->hide();
+        bookSurface->activated=[this]{mode(false);};padSurface->activated=[this]{mode(false);};
+        fontPixels=0;showWorkspace(tab);
+    }
+    void unembed() {
+        if(!workspace)return;
+        endPress();release();workspace->hide();
+        QDialog* windows[]={book,tablet,devices};
+        for(int i=0;i<3;++i){scrolls[i]->takeWidget();windows[i]->setParent(main,Qt::Window|Qt::WindowTitleHint|Qt::WindowSystemMenuHint|Qt::WindowCloseButtonHint|Qt::CustomizeWindowHint);}
+        book->findChild<QPushButton*>("picoToggleTablet")->show();book->findChild<QPushButton*>("picoToggleDevices")->show();
+        devices->findChild<QPushButton*>("picoControlMouse")->hide();
+        physical->setVisible((profile&(1u<<8))||((profile>>9)&3)==2);
+        deviceHint->setVisible(((profile>>9)&3)||(profile&(1u<<11)));
+        devices->findChild<QComboBox*>("picoKeyboardLegends")->show();
+        bookSurface->activated={};padSurface->activated={};
+        for(auto* w:windows){w->setPalette(main->palette());w->setFont(main->font());for(auto* child:w->findChildren<QWidget*>())child->setFont(main->font());}
+        for(auto* key:keyboardBox->findChildren<QPushButton*>())key->setMinimumWidth(0);
+        for(auto* key:accessoryButtons)key->setFixedSize(82,30);
+        previousPage->setFixedWidth(32);nextPage->setFixedWidth(32);
+        fontPixels=0;
+        book->resize(580,450);tablet->resize(500,370);devices->adjustSize();
+        if(profile){book->show();tablet->show();}bookVisibilityChanged();emit owner->workspaceChanged();
+    }
+    QList<QWidget*> controls()const {
+        QList<QWidget*> result;
+        if(!workspace)return result;
+        for(auto* w:workspace->findChildren<QWidget*>())if((qobject_cast<QAbstractButton*>(w)||qobject_cast<QSlider*>(w))&&w->isVisibleTo(workspace)&&w->isEnabled())result.push_back(w);
+        return result;
+    }
+    void navigate(MenuNavigation nav) {
+        if(!visible()||!navigating)return;
+        endPress();workspace->setCursor(Qt::BlankCursor);
+        if(nav==MenuNavigation::Back){
+            if(selected==tabs[tab]){endPress();release();wanted=false;workspace->hide();bookVisibilityChanged();emit owner->workspaceChanged();}
+            else select(tabs[tab]);
+            return;
+        }
+        if(nav==MenuNavigation::Previous||nav==MenuNavigation::Next){setTab((tab+(nav==MenuNavigation::Next?1:2))%3);return;}
+        if(auto* slider=qobject_cast<QSlider*>(selected.data());slider&&(nav==MenuNavigation::Left||nav==MenuNavigation::Right)){slider->setValue(slider->value()+(nav==MenuNavigation::Right?5:-5));return;}
+        const auto choices=controls();if(choices.isEmpty())return;
+        if(!selected||!choices.contains(selected)){select(tabs[tab]);return;}
+        const QPoint origin=selected->mapTo(workspace,selected->rect().center());
+        QWidget* best=nullptr;double score=1e20;
+        for(auto* w:choices){if(w==selected)continue;const QPoint delta=w->mapTo(workspace,w->rect().center())-origin;
+            const int forward=nav==MenuNavigation::Up?-delta.y():nav==MenuNavigation::Down?delta.y():nav==MenuNavigation::Left?-delta.x():delta.x();
+            const int side=(nav==MenuNavigation::Up||nav==MenuNavigation::Down)?std::abs(delta.x()):std::abs(delta.y());
+            if(forward<=2)continue;
+            const double cost=forward+side*2.5;if(cost<score){score=cost;best=w;}
+        }if(best)select(best);
+    }
+    void confirm(bool pressed) {
+        if(!visible()||!navigating)return;
+        if(pressed){workspace->setCursor(Qt::BlankCursor);endPress();auto* b=qobject_cast<QAbstractButton*>(selected.data());if(!b||!b->isEnabled())return;pressedButton=b;b->setDown(true);emit b->pressed();}
+        else if(pressedButton){auto b=pressedButton;pressedButton=nullptr;b->setDown(false);if(b->isCheckable())b->setChecked(!b->isChecked());emit b->released();emit b->clicked(b->isChecked());}
+    }
     void create() {
         if(book)return;
         book=window(trp("Книга Pico"));auto* layout=new QVBoxLayout(book);auto* bar=new QHBoxLayout;
@@ -178,9 +385,9 @@ struct PicoWindows::Impl {
         QObject::connect(devicesButton,&QPushButton::clicked,owner,[this]{if(devices->isVisible())devices->close();else owner->showDevices();});
         tablet=window(trp("Планшет Pico"));auto* tl=new QVBoxLayout(tablet);padSurface=new Surface(tablet);padSurface->pad=true;padSurface->setObjectName(QStringLiteral("picoTabletSurface"));padSurface->page.bounds={60,508,353,251};tl->addWidget(padSurface);tablet->resize(500,370);
         padSurface->input=[this](QPointF p,bool n,bool d,bool r){pen(padSurface,p,n,d,r);};
-        devices=window(trp("Устройства Pico"));auto* dl=new QVBoxLayout(devices);auto* buttons=new QHBoxLayout;
+        devices=window(trp("Устройства Pico"));auto* dl=new QVBoxLayout(devices);dl->setAlignment(Qt::AlignTop);auto* buttons=new QHBoxLayout;
         buttons->setSpacing(10);buttons->addStretch();auto* directions=new QGridLayout;
-        directions->setSpacing(3);buttons->addLayout(directions);
+        directions->setSpacing(3);directions->setAlignment(Qt::AlignCenter);buttons->addLayout(directions);
         for(auto pair:{std::pair<const char*,int>{"Вверх",0},{"Вниз",1},{"Влево",2},{"Вправо",3},{"Красная кнопка",4}}) {
             auto* b=new QPushButton(trp(pair.first),devices);
             if(pair.second<4) {
@@ -192,6 +399,14 @@ struct PicoWindows::Impl {
             auto change=[this,index=pair.second](bool on){if(index==4){redButton=on;input[2]=char((redButton||penRed)?(uint8_t(input[2])|8):(uint8_t(input[2])&~8));}else input[3]=char(on?(uint8_t(input[3])|(1<<index)):(uint8_t(input[3])&~(1<<index)));send();};
             QObject::connect(b,&QPushButton::pressed,owner,[change]{change(true);});QObject::connect(b,&QPushButton::released,owner,[change]{change(false);});
         }buttons->addStretch();dl->addLayout(buttons);
+        mouseBox=new QWidget(devices);auto* mouseLayout=new QGridLayout(mouseBox);mouseLayout->setContentsMargins(0,0,0,0);
+        auto* mouseMode=new QPushButton(trp("Управлять мышью"),mouseBox);mouseMode->setObjectName("picoControlMouse");mouseLayout->addWidget(mouseMode,0,0,1,3);
+        QObject::connect(mouseMode,&QPushButton::clicked,owner,[this]{mouseControl=true;mode(false);});
+        const char* mouseNames[]={"Левая кнопка мыши","Правая кнопка мыши","Средняя кнопка мыши"};
+        for(int i=0;i<3;++i){auto* button=new QPushButton(trp(mouseNames[i]),mouseBox);button->setObjectName(QStringLiteral("picoMouseButton%1").arg(i));auto label=button->text();const int space=label.indexOf(QLatin1Char(' '));if(space>=0)label[space]=QLatin1Char('\n');button->setText(label);mouseLayout->addWidget(button,1,i);
+            auto change=[this,i](bool down){const unsigned bit=1u<<i;mouseButtons=down?(mouseButtons|bit):(mouseButtons&~bit);emit owner->mouseButtonsChanged(mouseButtons);};
+            QObject::connect(button,&QPushButton::pressed,owner,[change]{change(true);});QObject::connect(button,&QPushButton::released,owner,[change]{change(false);});}
+        dl->addWidget(mouseBox);
         physical=new QCheckBox(trp("Ввод с клавиатуры ПК · Esc — освободить"),devices);dl->addWidget(physical);
         QObject::connect(physical,&QCheckBox::toggled,owner,[this](bool on){physicalEnabled=on;input[20]=on?1:0;release();emit owner->keyboardCaptureChanged();});
         keyboardBox=new QWidget(devices);auto* keyboardOuter=new QVBoxLayout(keyboardBox);keyboardOuter->setContentsMargins(0,0,0,0);
@@ -229,7 +444,7 @@ struct PicoWindows::Impl {
             else {QObject::connect(b,&QPushButton::pressed,owner,[this,scan=item.scan]{input[20]=1;key(scan,true);});QObject::connect(b,&QPushButton::released,owner,[this,scan=item.scan]{key(scan,false);});}
         }
         dl->addWidget(keyboardBox);
-        accessoryBox=new QWidget(devices);auto* grid=new QGridLayout(accessoryBox);grid->setContentsMargins(0,0,0,0);
+        accessoryBox=new QWidget(devices);auto* grid=new QGridLayout(accessoryBox);grid->setAlignment(Qt::AlignHCenter|Qt::AlignTop);grid->setContentsMargins(0,0,0,0);
         for(unsigned i=0;i<24;++i){auto* b=accessoryButtons[i]=new QPushButton(trp("Кнопка %1").arg(i+1),accessoryBox);b->setObjectName(QStringLiteral("picoAccessory%1").arg(i));b->setFixedSize(82,30);grid->setSpacing(3);grid->addWidget(b,i/6,i%6);
             auto change=[this,i](bool on){unsigned bits=qFromLittleEndian<quint32>(input.constData()+8);bits=on?bits|(1u<<i):bits&~(1u<<i);qToLittleEndian<quint32>(bits,input.data()+8);send();};
             QObject::connect(b,&QPushButton::pressed,owner,[change]{change(true);});QObject::connect(b,&QPushButton::released,owner,[change]{change(false);});}
@@ -237,9 +452,9 @@ struct PicoWindows::Impl {
         microphone=new QPushButton(trp("Активность микрофона"),devices);dl->addWidget(microphone);
         auto activity=[this](bool on){input[2]=char(on?(uint8_t(input[2])|16):(uint8_t(input[2])&~16));send();};
         QObject::connect(microphone,&QPushButton::pressed,owner,[activity]{activity(true);});QObject::connect(microphone,&QPushButton::released,owner,[activity]{activity(false);});
-        voiceBox=new QWidget(devices);auto* words=new QHBoxLayout(voiceBox);words->setContentsMargins(0,0,0,0);for(int i=0;i<10;++i){auto* b=new QPushButton(trp("Слово %1").arg(i+1),devices);words->addWidget(b);QObject::connect(b,&QPushButton::clicked,owner,[this,i]{input[19]=char(i+1);send();});}dl->addWidget(voiceBox);
+        voiceBox=new QWidget(devices);auto* words=new QGridLayout(voiceBox);words->setContentsMargins(0,0,0,0);for(int i=0;i<10;++i){auto* b=new QPushButton(trp("Слово %1").arg(i+1),devices);words->addWidget(b,i/5,i%5);QObject::connect(b,&QPushButton::clicked,owner,[this,i]{input[19]=char(i+1);send();});}dl->addWidget(voiceBox);
         auto* hint=deviceHint=new QLabel(trp("Мышь Pico: нажмите на игровой экран для захвата. Голосовые кнопки передают события, а не распознают речь."),devices);hint->setWordWrap(true);dl->addWidget(hint);
-        for(auto* window : {book,tablet,devices}) {
+        for(auto* window : {book.data(),tablet.data(),devices.data()}) {
             for(auto* button : window->findChildren<QAbstractButton*>())button->setFocusPolicy(Qt::NoFocus);
             for(auto* combo : window->findChildren<QComboBox*>())combo->setFocusPolicy(Qt::NoFocus);
         }
@@ -247,13 +462,14 @@ struct PicoWindows::Impl {
         // The application event filter already covers these windows.
     }
     void refreshPager(){if(!pageLabel)return;
+        if(zonePrevious){const bool zones=bookReady&&!data.pages[page].zones.isEmpty();zonePrevious->setEnabled(zones);zoneNext->setEnabled(zones);}
         pageLabel->setText(page?QStringLiteral("%1 / %2").arg(page).arg(data.lastPage):trp("Обложка"));
         previousPage->setEnabled(bookReady&&page>0);nextPage->setEnabled(bookReady&&page<data.lastPage);
     }
     void loadBook(){bookReady=false;refreshPager();if(bookJob.isRunning()){pendingBook=true;bookJob.cancel();return;}pendingBook=false;loadingHash=hash;if(hash.isEmpty())return;
         auto zones=DataFolders::path(root,"pico-zones"),images=DataFolders::path(root,"pico-pages");auto id=hash;
         bookJob.setFuture(background<PicoBook::Book>([zones,images,id](const QPromise<PicoBook::Book>& promise){return PicoBook::load(zones,images,id,[&promise]{return promise.isCanceled();});}));}
-    bool bookVisible() const { return profile && book && book->isVisible() && !book->isMinimized(); }
+    bool bookVisible() const { return profile && book && book->isVisible() && !book->isMinimized() && (!couch || (visible() && tab==0)); }
     void syncPage() {
         if(!bookVisible() || !bookReady)return;
         const unsigned hw=session.picoPage();
@@ -263,7 +479,10 @@ struct PicoWindows::Impl {
     void bookVisibilityChanged() {
         if(!bookVisible()) {
             pageTimer.stop();imageJob.cancel();
-            bookSurface->image={};bookSurface->loading=false;
+            // Keep at most the current decoded page across couch tabs/menus.
+            // Explicitly hiding the workspace or unloading still releases it.
+            if(!(couch && profile && wanted))bookSurface->image={};
+            bookSurface->loading=false;
             return;
         }
         syncPage();
@@ -288,9 +507,9 @@ struct PicoWindows::Impl {
         wantedImage=data.pages[page].image;bookSurface->image={};bookSurface->update();loadImage();}
 };
 PicoWindows::PicoWindows(EmulationSession& s,QString root,QWidget* parent):QObject(parent),d(std::make_unique<Impl>(this,s,std::move(root),parent)){qApp->installEventFilter(this);}
-PicoWindows::~PicoWindows(){qApp->removeEventFilter(this);d->bookJob.cancel();d->imageJob.cancel();delete d->book;delete d->tablet;delete d->devices;}
+PicoWindows::~PicoWindows(){qApp->removeEventFilter(this);d->bookJob.cancel();d->imageJob.cancel();delete d->book;delete d->tablet;delete d->devices;delete d->workspace;}
 void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();d->hash=hash;d->profile=profile;d->input.fill(0);d->input[1]=char(255);d->wantedImage.clear();d->physicalEnabled=false;
-    if(!profile){d->pageTimer.stop();d->bookJob.cancel();d->imageJob.cancel();d->pendingBook=false;d->bookReady=false;if(d->book){d->book->hide();d->tablet->hide();d->devices->hide();d->bookSurface->image={};d->bookSurface->page={};d->padSurface->tabletArt={};d->data={};}return;}
+    if(!profile){if(d->workspace)d->workspace->hide();d->endPress();d->pageTimer.stop();d->bookJob.cancel();d->imageJob.cancel();d->pendingBook=false;d->bookReady=false;if(d->book){d->book->hide();d->tablet->hide();d->devices->hide();d->bookSurface->image={};d->bookSurface->page={};d->padSurface->tabletArt={};d->data={};}emit workspaceChanged();return;}
     d->create();{QSignalBlocker block(d->physical);d->physical->setChecked(false);}d->accessoryBox->setVisible((profile&255)!=0);
     unsigned mask=spe_accessory_port_button_mask(SPEAccessoryTransport(profile&255));
     const bool phone=(profile&255)==SPE_ACCESSORY_PHONE_KEYPAD13;
@@ -300,13 +519,22 @@ void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();
         button->setText(phone ? (i<10 ? QString::number(i) : i==10 ? QStringLiteral("*") :
             i==11 ? QStringLiteral("#") : trp("Звонить")) : trp("Кнопка %1").arg(i+1));
     }
+    if(auto* grid=qobject_cast<QGridLayout*>(d->accessoryBox->layout())) {
+        for(unsigned i=0;i<24;++i){auto* b=d->accessoryButtons[i];grid->removeWidget(b);
+            if(phone && i<13){const int row=i==0||i==10||i==11?3:i==12?4:int(i-1)/3;const int col=i==0?1:i==10?0:i==11?2:i==12?1:int(i-1)%3;if(i==12)grid->addWidget(b,row,0,1,3,Qt::AlignHCenter);else grid->addWidget(b,row,col);}
+            else grid->addWidget(b,i/6,i%6);
+        }
+    }
     bool keyboard=(profile&(1u<<8)) || ((profile>>9)&3)==2;
+    d->panelWidths[2]=keyboard?65:50;
+    d->mouseBox->setVisible(((profile>>9)&3)!=0);
+    d->devices->findChild<QPushButton*>("picoControlMouse")->setVisible(d->couch);
     d->physical->setVisible(keyboard);d->keyboardBox->setVisible(keyboard);
     d->microphone->setVisible((profile&((1u<<11)|(1u<<12))) || (profile&255)==SPE_ACCESSORY_PHONE_KEYPAD13);
     d->voiceBox->setVisible(profile&(1u<<11));
     d->deviceHint->setVisible(((profile>>9)&3) || (profile&(1u<<11)));
-    d->data={};d->bookSurface->image={};d->bookSurface->page={};d->bookSurface->loading=true;d->bookSurface->update();d->page=0;d->bookReady=false;d->refreshPager();d->message->setText(trp("Загрузка страниц Pico…"));d->loadBook();d->devices->adjustSize();showBook();showTablet();
-    if(!d->windowsPlaced) {
+    d->data={};d->bookSurface->image={};d->bookSurface->page={};d->bookSurface->loading=true;d->bookSurface->update();d->page=0;d->bookReady=false;d->refreshPager();d->message->setText(trp("Загрузка страниц Pico…"));d->loadBook();d->devices->adjustSize();if(d->couch){d->wanted=true;d->embed();d->setTab(0);}else{showBook();showTablet();}
+    if(!d->couch&&!d->windowsPlaced) {
         const QRect available=d->main->screen()->availableGeometry();
         const int combined=d->book->frameGeometry().width()+d->tablet->frameGeometry().width()+8;
         const int x=std::clamp(d->book->frameGeometry().left(),available.left(),std::max(available.left(),available.right()-combined+1));
@@ -316,15 +544,24 @@ void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();
     }
 }
 void PicoWindows::reloadPacks(){if(d->profile){d->release();d->loadBook();}}
-void PicoWindows::showBook(){if(!d->profile)return;d->create();d->book->show();d->book->raise();}
-void PicoWindows::showTablet(){if(!d->profile)return;d->create();d->tablet->show();d->tablet->raise();}
-void PicoWindows::showDevices(){if(!d->profile)return;d->create();d->devices->show();d->devices->raise();}
-bool PicoWindows::ownsWindow(QWidget* w)const{return w&&(w==d->book||w==d->tablet||w==d->devices);}
+void PicoWindows::showBook(){if(!d->profile)return;if(d->couch){d->showWorkspace(0);return;}d->create();d->book->show();d->book->raise();}
+void PicoWindows::showTablet(){if(!d->profile)return;if(d->couch){d->showWorkspace(1);return;}d->create();d->tablet->show();d->tablet->raise();}
+void PicoWindows::showDevices(){if(!d->profile)return;if(d->couch){d->showWorkspace(2);return;}d->create();d->devices->show();d->devices->raise();}
+bool PicoWindows::ownsWindow(QWidget* w)const{return !d->couch&&w&&(w==d->book||w==d->tablet||w==d->devices);}
 bool PicoWindows::active()const{return d->profile!=0;}
 bool PicoWindows::hasMouse()const{return ((d->profile>>9)&3)!=0;}
 bool PicoWindows::keyboardInput()const{return d->physicalEnabled;}
 bool PicoWindows::eventFilter(QObject* object,QEvent* event){
+    if(object==d->host && event->type()==QEvent::Resize){d->geometry();return false;}
     if(!d->profile)return false;
+    auto* widget=qobject_cast<QWidget*>(object);
+    if(d->visible()&&widget&&(widget==d->workspace||d->workspace->isAncestorOf(widget))) {
+        if(event->type()==QEvent::MouseMove)d->workspace->unsetCursor();
+        if(event->type()==QEvent::MouseButtonPress && (qobject_cast<QAbstractButton*>(widget)||qobject_cast<QSlider*>(widget))) {
+            d->mode(true);d->select(widget);
+        }
+        if(event->type()==QEvent::Resize && widget==d->stack)d->ring();
+    }
     if((event->type()==QEvent::Show || event->type()==QEvent::Hide || event->type()==QEvent::WindowStateChange) &&
        ownsWindow(qobject_cast<QWidget*>(object))) {
         if(object==d->book)d->bookVisibilityChanged();
@@ -334,7 +571,7 @@ bool PicoWindows::eventFilter(QObject* object,QEvent* event){
             } else d->padSurface->tabletArt={};
         }
     }
-    if(event->type()==QEvent::ApplicationDeactivate){d->release();if(d->physical)d->physical->setChecked(false);}
+    if(event->type()==QEvent::ApplicationDeactivate){d->endPress();d->release();if(d->physical)d->physical->setChecked(false);}
     if(event->type()==QEvent::Close && ownsWindow(qobject_cast<QWidget*>(object))){d->release();if(object==d->book)d->pageTimer.stop();if(object==d->devices)d->physical->setChecked(false);}
     if(!d->physicalEnabled)return false;
     auto* active=QApplication::activeWindow();if(active!=d->main&&!ownsWindow(active))return false;
@@ -348,3 +585,29 @@ bool PicoWindows::eventFilter(QObject* object,QEvent* event){
     else for(const auto& k:keys)if(k.qt==InputManager::keyboardKey(*key)){d->key(k.scan,pressed);break;}
     return true;
 }
+
+void PicoWindows::setGamepadMode(bool enabled,QWidget* host) {
+    if(d->couch==enabled)return;
+    d->endPress();d->release();d->couch=enabled;d->host=host;
+    if(d->physical)d->physical->setChecked(false);
+    if(enabled&&d->profile)d->embed();else if(!enabled)d->unembed();
+    emit workspaceChanged();
+}
+void PicoWindows::setWorkspaceSuspended(bool suspended) {
+    if(d->suspended==suspended)return;
+    d->suspended=suspended;d->endPress();d->release();
+    if(d->workspace){d->workspace->setVisible(d->couch&&d->profile&&d->wanted&&!suspended);d->bookVisibilityChanged();d->ring();if(!suspended&&d->visible()&&!d->navigating&&!d->mouseControl&&d->surface())d->surface()->moveCursor(0,0);}
+    emit workspaceChanged();
+}
+void PicoWindows::setWorkspaceTheme(bool dark){if(d->dark==dark&&d->themeApplied)return;d->dark=dark;d->theme();}
+bool PicoWindows::workspaceVisible()const{return d->visible();}
+bool PicoWindows::workspaceNavigating()const{return d->visible()&&d->navigating;}
+bool PicoWindows::workspacePenActive()const{return d->visible()&&!d->navigating&&(d->tab<2||d->mouseControl);}
+int PicoWindows::workspaceWidth()const{return d->visible()?d->workspace->width():0;}
+void PicoWindows::navigate(MenuNavigation nav){d->navigate(nav);}
+void PicoWindows::confirm(bool pressed){d->confirm(pressed);}
+void PicoWindows::cancelWorkspaceInput(){d->endPress();d->release();}
+bool PicoWindows::workspaceMouseActive()const{return workspacePenActive()&&d->mouseControl;}
+void PicoWindows::movePen(double dx,double dy){if(!workspacePenActive())return;d->workspace->setCursor(Qt::BlankCursor);if(d->mouseControl)emit mouseMotion(dx*400,dy*400);else d->surface()->moveCursor(dx,dy);}
+void PicoWindows::setPenPressed(bool pressed){if(auto* surface=d->surface();surface&&surface->contact!=pressed){surface->contact=pressed;if(surface->cursorVisible)surface->update();}}
+void PicoWindows::setWorkspaceHints(const QString& confirm,const QString& back,const QString& menu,const QString& pen){d->confirmHint=confirm;d->backHint=back;d->menuHint=menu;d->penHint=pen;d->hints();}
