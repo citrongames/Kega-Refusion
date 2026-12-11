@@ -48,10 +48,12 @@ Up/down moves between the header, actions, page controls and sliders. Previous/n
 section switches tabs. Back returns to the current tab, then hides the panels.
 **Zoom** and **Panel width** have separate, labelled sliders.
 
-Select **Control pen** to give the controls back to the game. The right stick moves
-the pen with the Pico sensitivity/deadzone settings. Contact uses the existing
+Select **Control pen** to move the pen with the assigned menu directions (keyboard,
+D-pad or remapped controls), or the right stick. Movement uses Pico sensitivity
+and the stick deadzone. Contact uses the existing
 **Pen contact** binding in Controls → Pico, including its keyboard/gamepad alternatives.
-The usual Pico red button and directions continue to work. **Esc**, the assigned menu
+Menu directions are consumed by the pen, without also pressing game buttons.
+Other Pico bindings continue to work. **Esc**, the assigned menu
 button or **Return to panel** leaves pen control directly; no trip through the main
 menu is needed. Guide/PS/Home uses the existing Menu binding, not a second binding.
 
@@ -63,7 +65,7 @@ zoom/panning remain available.
 
 Devices show only the identified cartridge's accessories. Keyboard and telephone
 buttons support holding and release on a panel switch, loss of focus or closing.
-For mouse accessories, **Control mouse** uses the right stick for relative movement;
+For mouse accessories, **Control mouse** uses the same menu directions or right stick for relative movement;
 the pen-contact binding becomes the left mouse button and the red button remains
 the right mouse button. There are also on-screen left/right/middle mouse buttons.
 Physical mouse capture still uses the game's existing capture setting and Esc.

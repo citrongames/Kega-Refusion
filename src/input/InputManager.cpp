@@ -259,7 +259,7 @@ struct InputManager::Impl {
         int instanceId = -1;
         QString key, name, guid;
         QVector<int> captureNeutralAxes;
-        unsigned menuPrevious = 0, menuBlocked = ~0u;
+        unsigned menuPrevious = 0, menuBlocked = ~0u, picoDirections = 0;
         bool menuReleaseGate = false;
         bool guideBlocked = true, guidePrevious = false;
         std::array<bool,2> menuButtonAxisHeld{};
@@ -349,6 +349,7 @@ struct InputManager::Impl {
     int captureInstance = -1, capturePlayer = -1;
     QElapsedTimer captureTimer;
     bool picoPenEnabled=false;
+    std::array<int,8> picoPenKeys{}; // Two held alternatives per menu direction; no event-rate motion.
     QElapsedTimer aimTimer;
     std::array<int, playerCount> paddlePositions{};
     std::array<bool, playerCount> paddlePositionValid{};
@@ -707,9 +708,9 @@ struct InputManager::Impl {
         // Only poll() advances analog input. Key events and settings changes
         // cannot multiply motion. Use the same device assignment as pad input.
         const bool allowed = (enabled || backgroundGamepadActive) && !capture && !menuActive;
-        const bool picoStick = picoPenEnabled && profile == ConsoleProfile::Pico && allowed &&
-            inputSourceConnected(0) && assigned[0] && !assigned[0]->menuReleaseGate;
-        bool timedMotionNeeded = picoStick;
+        const bool picoPen = picoPenEnabled && profile == ConsoleProfile::Pico && allowed && inputSourceConnected(0);
+        const bool picoStick = picoPen && assigned[0] && !assigned[0]->menuReleaseGate;
+        bool timedMotionNeeded = picoPen;
         for (int player = 0; player < playerCount; ++player) {
             const auto type = inputSourceType(player);
             const auto& mapping = effective(player);
@@ -745,22 +746,32 @@ struct InputManager::Impl {
         if (!aimTimer.isValid()) { aimTimer.start(); return; }
         const double seconds = std::min(aimTimer.nsecsElapsed() * 1e-9, 0.032);
         aimTimer.restart();
-        if(picoStick) {
-            const auto* device=assigned[0];const auto& mapping=effective(0);
+        if(picoPen) {
+            const auto* device=picoStick?assigned[0]:nullptr;const auto& mapping=effective(0);
             double x=0,y=0;
-            if(device->controller) {
+            if(device && device->controller) {
                 x=SDL_GameControllerGetAxis(device->controller,SDL_CONTROLLER_AXIS_RIGHTX)/32768.0;
                 y=SDL_GameControllerGetAxis(device->controller,SDL_CONTROLLER_AXIS_RIGHTY)/32768.0;
-            } else if(SDL_JoystickNumAxes(device->joystick)>=4) {
+            } else if(device && SDL_JoystickNumAxes(device->joystick)>=4) {
                 x=SDL_JoystickGetAxis(device->joystick,2)/32768.0;
                 y=SDL_JoystickGetAxis(device->joystick,3)/32768.0;
             }
             const double length=std::hypot(x,y),deadzone=mapping.deadzonePercent/100.0;
             if(length>deadzone) {
                 const double strength=(std::min(length,1.0)-deadzone)/(1.0-deadzone);
-                const double distance=strength*strength*0.8*seconds*mapping.mouseSensitivity/100.0;
-                emit owner->picoPenMoved(x/length*distance,y/length*distance);
+                x=x/length*strength*strength;y=y/length*strength*strength;
+            } else x=y=0;
+            unsigned directions=0;
+            for(int i=0;i<8;++i)if(picoPenKeys[i])directions|=1u<<(i/2);
+            // Just like menu navigation, any connected controller can move the pen.
+            for(const auto& pad:devices)directions|=pad->picoDirections;
+            if(directions) {
+                x=int(bool(directions&(1u<<int(MenuNavigation::Right))))-int(bool(directions&(1u<<int(MenuNavigation::Left))));
+                y=int(bool(directions&(1u<<int(MenuNavigation::Down))))-int(bool(directions&(1u<<int(MenuNavigation::Up))));
+                const double diagonal=std::max(1.0,std::hypot(x,y));x/=diagonal;y/=diagonal;
             }
+            const double distance=0.8*seconds*mapping.mouseSensitivity/100.0;
+            if(x||y)emit owner->picoPenMoved(x*distance,y*distance);
         }
         for (int player = 0; player < playerCount; ++player) {
             const auto type = inputSourceType(player);
@@ -796,6 +807,46 @@ struct InputManager::Impl {
             }
         }
     }
+    bool automaticMatches(const Device* device, ConsoleProfile console, int target, const PadBinding& physical, int axisThreshold=1) const {
+        if(!device->controller) {
+            const auto mapped=rawDefault(console==ConsoleProfile::MasterSystem&&target==1?0:target);
+            return mapped==physical || (target>=4&&target<=7 && physical==axis(target<=5?1:0,dpadDirection(target)));
+        }
+        auto matches=[&](const SDL_GameControllerButtonBind& mapped) {
+            if(mapped.bindType==SDL_CONTROLLER_BINDTYPE_BUTTON)return physical.kind==PadBinding::Button && physical.index==mapped.value.button;
+            if(mapped.bindType==SDL_CONTROLLER_BINDTYPE_HAT)return physical.kind==PadBinding::Hat && physical.index==mapped.value.hat.hat && (physical.direction&mapped.value.hat.hat_mask);
+            return mapped.bindType==SDL_CONTROLLER_BINDTYPE_AXIS && physical.kind==PadBinding::Axis && physical.index==mapped.value.axis;
+        };
+        const auto button=controllerButton(console,target);
+        if(button!=SDL_CONTROLLER_BUTTON_INVALID && SDL_GameControllerGetButton(device->controller,button) &&
+            matches(SDL_GameControllerGetBindForButton(device->controller,button)))return true;
+        if(target<4||target>7)return false;
+        const auto logical=target<=5?SDL_CONTROLLER_AXIS_LEFTY:SDL_CONTROLLER_AXIS_LEFTX;
+        // Runtime routing uses active inputs; binding capture passes its higher threshold.
+        return SDL_GameControllerGetAxis(device->controller,logical)*dpadDirection(target)>=axisThreshold &&
+            matches(SDL_GameControllerGetBindForAxis(device->controller,logical));
+    }
+    bool penConsumes(const Device* device, int target, const PadBinding& binding) const {
+        if(!picoPenEnabled || !device || !device->picoDirections)return false;
+        const auto it=menuMappings.constFind(device->key);
+        for(int direction=0;direction<4;++direction)if(device->picoDirections&(1u<<direction)) {
+            for(int slot=0;slot<2;++slot) {
+                PadBinding menuBinding;
+                if(it!=menuMappings.cend())menuBinding=it->padBinding(4+direction,slot);
+                else if(!slot)menuBinding.kind=PadBinding::Automatic;
+                if(menuBinding.kind==PadBinding::None || binding.kind==PadBinding::None)continue;
+                if(menuBinding.kind==PadBinding::Automatic && binding.kind==PadBinding::Automatic) {
+                    if(target==4+direction)return true;
+                } else if(menuBinding.kind==PadBinding::Automatic) {
+                    if(automaticMatches(device,ConsoleProfile::MegaDrive,4+direction,binding))return true;
+                } else if(binding.kind==PadBinding::Automatic) {
+                    if(automaticMatches(device,profile,target,menuBinding))return true;
+                } else if(menuBinding==binding || (menuBinding.kind==PadBinding::Hat && binding.kind==PadBinding::Hat &&
+                    menuBinding.index==binding.index && (menuBinding.direction&binding.direction)))return true;
+            }
+        }
+        return false;
+    }
     unsigned padMask(int player, Device* device) {
         if (!device) return 0;
         const auto& m = effective(player);
@@ -807,7 +858,7 @@ struct InputManager::Impl {
                 const bool pressed = configured.kind == PadBinding::Automatic ?
                     automaticActive(device, target, m.deadzonePercent, held) :
                     active(device, configured, m.deadzonePercent, held);
-                if (pressed) result |= (1u << target);
+                if (pressed && !penConsumes(device,target,configured)) result |= (1u << target);
             }
         }
         return result;
@@ -983,6 +1034,11 @@ struct InputManager::Impl {
     }
     void recompute(bool updateAim = false) {
         const auto assigned = assignments();
+        if(picoPenEnabled)for(const auto& device:devices) {
+            device->picoDirections=enabled && !capture && !menuActive && !device->menuReleaseGate
+                ? navigationMask(device.get())&15u : 0u;
+            if(!menuActive)device->menuPrevious=device->picoDirections;
+        }
         std::array<bool, targetCount - 16> nextCommands{};
         for (int player = 0; player < playerCount; ++player) {
             const auto& m = effective(player);
@@ -1006,7 +1062,8 @@ struct InputManager::Impl {
                     if (menuActive && (command != MenuCommand || (menuOwner >= 0 && assigned[player]->instanceId != menuOwner))) continue;
                     for (int slot = 0; slot < 2; ++slot)
                         nextCommands[command - 16] |= active(assigned[player], m.padBinding(command, slot),
-                            m.deadzonePercent, axisHeld[player][command][slot]);
+                            m.deadzonePercent, axisHeld[player][command][slot]) &&
+                            !penConsumes(assigned[player],command,m.padBinding(command,slot));
                 }
             }
         }
@@ -1315,32 +1372,7 @@ bool InputManager::capturedBindingConflicts(ConsoleProfile profile, const QStrin
     if (configured.kind != PadBinding::Automatic) return configured == captured;
     const auto* device = d->findByKey(deviceKey);
     if (!device || (target >= 16 && target != MenuCommand)) return false;
-    if (!device->controller) {
-        const auto physical = rawDefault(profile == ConsoleProfile::MasterSystem && target == 1 ? 0 : target);
-        return physical == captured || (target >= 4 && target <= 7 &&
-            captured == axis(target <= 5 ? 1 : 0,dpadDirection(target)));
-    }
-    const auto matches = [&captured](const SDL_GameControllerButtonBind& binding) {
-        switch (binding.bindType) {
-        case SDL_CONTROLLER_BINDTYPE_BUTTON:
-            return captured.kind == PadBinding::Button && captured.index == binding.value.button;
-        case SDL_CONTROLLER_BINDTYPE_HAT:
-            return captured.kind == PadBinding::Hat && captured.index == binding.value.hat.hat &&
-                   (captured.direction & binding.value.hat.hat_mask);
-        case SDL_CONTROLLER_BINDTYPE_AXIS:
-            return captured.kind == PadBinding::Axis && captured.index == binding.value.axis;
-        default: return false;
-        }
-    };
-    const auto logical = controllerButton(profile,target);
-    if (logical != SDL_CONTROLLER_BUTTON_INVALID &&
-        matches(SDL_GameControllerGetBindForButton(device->controller,logical)) &&
-        SDL_GameControllerGetButton(device->controller,logical)) return true;
-    if (target < 4 || target > 7) return false;
-    const auto logicalAxis = target <= 5 ? SDL_CONTROLLER_AXIS_LEFTY : SDL_CONTROLLER_AXIS_LEFTX;
-    // Read the mapped sign at the captured edge: SDL may invert/split an axis.
-    return matches(SDL_GameControllerGetBindForAxis(device->controller,logicalAxis)) &&
-        int(SDL_GameControllerGetAxis(device->controller,logicalAxis)) * dpadDirection(target) >= captureAxisThreshold;
+    return d->automaticMatches(device,profile,target,captured,captureAxisThreshold);
 }
 
 QString InputManager::bindingName(ConsoleProfile profile, const QString& deviceKey, int target,
@@ -1732,14 +1764,14 @@ void InputManager::setNetworkInputSourceEnabled(bool enabled) {
 }
 void InputManager::setPicoPenEnabled(bool enabled) {
     if(d->picoPenEnabled==enabled)return;
-    d->picoPenEnabled=enabled;d->aimTimer.invalidate();
+    d->picoPenEnabled=enabled;d->picoPenKeys.fill(0);d->aimTimer.invalidate();
 }
 void InputManager::setEnabled(bool enabled) {
     if (d->enabled == enabled) return;
     d->enabled = enabled;
     d->aimTimer.invalidate();
     d->paddlePositionValid.fill(false);
-    if (!enabled) d->keys.clear();
+    if (!enabled) { d->keys.clear();d->picoPenKeys.fill(0); }
     d->commandBlocked.fill(true);
     d->recompute();
 }
@@ -1873,7 +1905,7 @@ bool InputManager::keyEvent(int key, bool pressed) {
     d->recompute();
     return true;
 }
-void InputManager::releaseKeyboard() { d->keys.clear(); d->recompute(); }
+void InputManager::releaseKeyboard() { d->keys.clear(); d->picoPenKeys.fill(0); d->recompute(); }
 QString InputManager::assignedDeviceKey(unsigned player) const {
     if(player>=MaxControllerPlayers)return {};
     const auto* device=d->assignments()[player];return device?device->key:QString();
@@ -1982,6 +2014,7 @@ PlayerMapping InputManager::menuMapping(const QString& deviceKey)const{
     m.keyboard=d->menuKeys.keyboard;m.keyboardSecondary=d->menuKeys.keyboardSecondary;return m;
 }
 void InputManager::setMenuMapping(const QString& deviceKey,const PlayerMapping& mapping){
+    d->picoPenKeys.fill(0);
     d->menuKeys.keyboard=mapping.keyboard;d->menuKeys.keyboardSecondary=mapping.keyboardSecondary;
     QSettings settings(d->settingsPath,QSettings::IniFormat);settings.beginGroup(QStringLiteral("menuInput"));
     if(!deviceKey.isEmpty())d->menuMappings[deviceKey]=mapping;
@@ -2023,4 +2056,28 @@ int InputManager::menuKeyAction(const QKeyEvent& event)const{return menuKeyActio
 QString InputManager::menuKeyLabel(int target)const{
     for(int slot=0;slot<2;++slot)if(int key=d->menuKeys.keyboardBinding(target,slot))return QKeySequence(key).toString(QKeySequence::NativeText);
     return QStringLiteral("—");
+}
+
+bool InputManager::picoPenKeyEvent(const QKeyEvent& event) {
+    if(!d->picoPenEnabled || !d->enabled || d->capture || d->menuActive)return false;
+    constexpr int modifiers=Qt::ShiftModifier|Qt::ControlModifier|Qt::AltModifier|Qt::MetaModifier;
+    const int chord=keyboardChord(event),physical=chord&~modifiers;
+    int releasedModifier=0;
+    switch(event.key()) {
+    case Qt::Key_Shift:releasedModifier=Qt::ShiftModifier;break;
+    case Qt::Key_Control:releasedModifier=Qt::ControlModifier;break;
+    case Qt::Key_Alt:case Qt::Key_AltGr:releasedModifier=Qt::AltModifier;break;
+    case Qt::Key_Meta:releasedModifier=Qt::MetaModifier;break;
+    }
+    bool consumed=false;
+    for(int i=0;i<8;++i) {
+        const bool match=chord && d->menuKeys.keyboardBinding(4+i/2,i%2)==chord;
+        int& held=d->picoPenKeys[i];
+        const bool release=held && ((held&~modifiers)==physical || (held&releasedModifier));
+        consumed|=match||release;
+        if(event.isAutoRepeat())continue;
+        if(event.type()==QEvent::KeyRelease && release)held=0;
+        else if(event.type()==QEvent::KeyPress && match)held=chord;
+    }
+    return consumed;
 }

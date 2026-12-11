@@ -259,8 +259,8 @@ struct PicoWindows::Impl {
         workspaceHint->setText(choosingZone
             ? trp("Зона %1 из %2 · Стрелки — выбрать · %3 — нажать · %4 — назад").arg(zone+1).arg(bookSurface->page.zones.size()).arg(confirmHint,backHint)
             : navigating ? trp("%1 — выбрать · %2 — назад").arg(confirmHint,backHint)
-            : mouseControl ? trp("Правый стик — мышь · %1 — левая кнопка · %2 — к панели").arg(penHint,menuHint)
-            : trp("Правый стик — перо · %1 — нажатие · %2 — к панели").arg(penHint,menuHint));
+            : mouseControl ? trp("Направления меню / правый стик — мышь · %1 — левая кнопка · %2 — к панели").arg(penHint,menuHint)
+            : trp("Направления меню / правый стик — перо · %1 — нажатие · %2 — к панели").arg(penHint,menuHint));
         if(penControl)penControl->setText(navigating?trp("Управлять пером"):trp("Вернуться к панели"));
     }
     void leaveZones() {
@@ -471,7 +471,9 @@ struct PicoWindows::Impl {
             if(forward<=2)continue;
             const int overlap=horizontal?std::min(source.bottom(),rect.bottom())-std::max(source.top(),rect.top()):std::min(source.right(),rect.right())-std::max(source.left(),rect.left());
             const int sideways=horizontal?std::abs(delta.y()):std::abs(delta.x());
-            const double cost=(overlap>=0?0:100000)+forward+sideways*2.5;
+            // Prefer a neighbour in the same control group when neither lies
+            // on the same row/column (e.g. down -> left on the Pico D-pad).
+            const double cost=(overlap>=0?0:100000)+(candidate->parentWidget()==from->parentWidget()?0:1000)+forward+sideways*2.5;
             if(cost<score){score=cost;best=candidate;}
         }
         return best;

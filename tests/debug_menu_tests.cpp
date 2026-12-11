@@ -335,7 +335,7 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
         for(auto* b:deviceRoot->findChildren<QAbstractButton*>())if(b->isVisibleTo(panel)&&b->isEnabled())wanted.append(b);
         QAbstractButton* chosen=nullptr;QList<QMetaObject::Connection> connections;
         for(auto* b:wanted)connections.append(QObject::connect(b,&QAbstractButton::pressed,&window,[&,b]{chosen=b;}));
-        auto expectSelected=[&](const char* name){chosen=nullptr;pico->confirm(true);pico->cancelWorkspaceInput();require(chosen==child<QPushButton>(window,name),"direction pad neighbour is not the expected visible button");};
+        auto expectSelected=[&](const char* name){chosen=nullptr;pico->confirm(true);pico->cancelWorkspaceInput();if(chosen!=child<QPushButton>(window,name))std::fprintf(stderr,"%s expected %s, selected %s\n",description,name,chosen?qPrintable(chosen->objectName()):"none");require(chosen==child<QPushButton>(window,name),"direction pad neighbour is not the expected visible button");};
         pico->navigate(MenuNavigation::Down);expectSelected("picoDirection0");
         pico->navigate(MenuNavigation::Down);expectSelected("picoDirection1");
         pico->navigate(MenuNavigation::Left);expectSelected("picoDirection2");
@@ -381,18 +381,55 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     const auto movie=QDir(dataPath).filePath("workspace.krm");session.startMovieRecording(movie);wait([&]{return movieMode==1;},"movie start");
     child<QPushButton>(window,"picoChooseZone")->click();settle();
     require(pico->workspaceNavigating()&&!pico->workspacePenActive(),"zone selection not isolated from gameplay");
-    pico->navigate(MenuNavigation::Right);window.grab().save("build/pico-couch/zone-selection.png");pico->confirm(true);settle(120);pico->confirm(false);settle();
+    tap(Qt::Key_Right);window.grab().save("build/pico-couch/zone-selection.png");pico->confirm(true);settle(120);pico->confirm(false);settle();
     pico->navigate(MenuNavigation::Back);require(pico->workspaceVisible()&&pico->workspaceNavigating(),"zone back hid panels");
     next->click();wait([&]{return session.picoPage()==2;},"page not reaching running core");settle(100);
     child<QPushButton>(window,"picoControlPen")->click();settle();require(pico->workspacePenActive(),"pen focus");window.grab().save("build/pico-couch/pen-control.png");
     auto mapping=input->mapping(ConsoleProfile::Pico,0);mapping.setKeyboardBinding(8,0,Qt::Key_J);input->setMapping(ConsoleProfile::Pico,0,mapping);
     pico->movePen(.1,-.1);press(*view,Qt::Key_J);settle(150);require(mask&(1u<<8),"existing pen binding not honored");
     QKeyEvent up(QEvent::KeyRelease,Qt::Key_J,Qt::NoModifier);QApplication::sendEvent(view,&up);settle();require(!(mask&(1u<<8)),"pen binding stuck");
+    int movements=0;double penDx=0,penDy=0;
+    QObject::connect(input,&InputManager::picoPenMoved,&window,[&](double dx,double dy){++movements;penDx+=dx;penDy+=dy;});
+    auto releaseKey=[&](int key,Qt::KeyboardModifiers modifiers=Qt::NoModifier){QKeyEvent e(QEvent::KeyRelease,key,modifiers);QApplication::sendEvent(view,&e);settle();};
+    // No controller is present: the held menu key must move continuously without OS repeats.
+    press(*view,Qt::Key_Left);settle(150);require(penDx<-.02&&movements>2&&mask==0,"keyboard menu direction did not move isolated pen");
+    releaseKey(Qt::Key_Left);int stopped=movements;settle(100);require(movements==stopped,"released keyboard pen kept moving");
+    auto menuMapping=input->menuMapping();input->assignMenuKey(menuMapping,7,Qt::Key_L,true);input->setMenuMapping({},menuMapping);
+    // Deliberately overlap a gameplay binding. The panel owns its navigation key.
+    mapping.setKeyboardBinding(0,0,Qt::Key_L);input->setMapping(ConsoleProfile::Pico,0,mapping);
+    double startX=penDx;press(*view,Qt::Key_L);settle(120);require(penDx>startX+.02&&mask==0,"remapped menu key leaked or did not move");releaseKey(Qt::Key_L);
+    stopped=movements;press(*view,Qt::Key_Right);settle(80);releaseKey(Qt::Key_Right);require(movements==stopped,"old menu key still moves pen");
+    input->assignMenuKey(menuMapping,7,int(Qt::ControlModifier)|int(Qt::Key_L),true);input->setMenuMapping({},menuMapping);
+    QKeyEvent chordDown(QEvent::KeyPress,Qt::Key_L,Qt::ControlModifier);QApplication::sendEvent(view,&chordDown);settle(100);
+    require(movements>stopped,"menu chord did not move pen");releaseKey(Qt::Key_Control);stopped=movements;settle(100);
+    require(movements==stopped,"modifier release left pen moving");releaseKey(Qt::Key_L);
+    input->setMenuMapping({},InputManager::defaultMenuMapping());
     const int joyIndex=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_GAMECONTROLLER,6,16,1);
     require(joyIndex>=0,"virtual pen controller");auto* joy=SDL_JoystickOpen(joyIndex);settle(200);
-    int movements=0;QObject::connect(input,&InputManager::picoPenMoved,&window,[&](double,double){++movements;});
+
     SDL_JoystickSetVirtualAxis(joy,2,26000);settle(150);require(movements>2,"right stick did not move Pico pen");
     SDL_JoystickSetVirtualAxis(joy,2,0);settle();
+    auto setDpadRight=[&](bool down){
+        if(SDL_IsGameController(joyIndex))SDL_JoystickSetVirtualButton(joy,SDL_CONTROLLER_BUTTON_DPAD_RIGHT,down?1:0);
+        else SDL_JoystickSetVirtualHat(joy,0,down?SDL_HAT_RIGHT:SDL_HAT_CENTERED);
+    };
+    startX=penDx;setDpadRight(true);settle(150);
+    require(penDx>startX+.02&&mask==0,"menu D-pad did not move isolated pen");
+    setDpadRight(false);settle();stopped=movements;settle(100);require(movements==stopped,"released D-pad kept moving pen");
+    const QString penDevice=input->assignedDeviceKey(0);require(!penDevice.isEmpty(),"pen device assignment");
+    menuMapping=input->menuMapping(penDevice);PadBinding direction;direction.kind=PadBinding::Button;direction.index=3;
+    input->assignMenuPad(menuMapping,penDevice,5,direction,true);input->setMenuMapping(penDevice,menuMapping);
+    mapping.setPadBinding(0,0,direction);input->setMapping(ConsoleProfile::Pico,0,mapping);
+    double startY=penDy;SDL_JoystickSetVirtualButton(joy,3,1);settle(150);
+    require(penDy>startY+.02&&mask==0,"remapped menu pad direction leaked or did not move");
+    SDL_JoystickSetVirtualButton(joy,3,0);settle();
+    input->setMenuMapping(penDevice,InputManager::defaultMenuMapping());
+    // Leaving free control with a held direction must not resurrect it on re-entry.
+    press(*view,Qt::Key_Up);settle(60);pico->returnToWorkspaceNavigation();settle();
+    stopped=movements;settle(100);require(movements==stopped,"pen moved after returning to navigation");
+    releaseKey(Qt::Key_Up);child<QPushButton>(window,"picoControlPen")->click();settle(100);
+    require(movements==stopped,"old pen key survived routing change");
+
     session.stopMovie();wait([&]{return movieMode==0&&!session.movieFileOperationPending()&&QFileInfo::exists(movie);},"movie save");
     MovieTape tape;QString error;require(tape.load(movie,error),qPrintable(error));bool gotPage=false,gotPen=false,gotZone=false;int nearFrames=0;
     for(quint64 frame=0;frame<tape.size();++frame){MovieInput in;require(tape.inputAt(frame,in),"read Pico movie");gotPage|=in.pico[1]==2;gotPen|=(in.pico[2]&3)==3;gotZone|=(in.pico[2]&3)==3&&qFromLittleEndian<quint16>(in.pico.data()+4)==270;if(in.pico[2]&2)++nearFrames;}
@@ -454,7 +491,7 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
         EmulationSession restoredSession(corePath,dataPath);MainWindow restored(restoredSession,dataPath,true);
         require(restored.findChild<PicoWindows*>()->workspaceWidthPercent()==61,"panel width was not restored by a new window");
     }
-    std::printf("PASS Pico workspace: page/pen movie (%llu frames), replay, right stick, held keys, navigation isolation, resize/themes, 300 switches %.2f ms, %d widgets stable\n",(unsigned long long)tape.size(),ms,widgetCount);
+    std::printf("PASS Pico workspace: page/pen movie (%llu frames), replay, menu directions/right stick, remaps/chords/releases, navigation isolation, resize/themes, 300 switches %.2f ms, %d widgets stable\n",(unsigned long long)tape.size(),ms,widgetCount);
     session.shutdown();
 }
 

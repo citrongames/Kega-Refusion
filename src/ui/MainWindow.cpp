@@ -4813,6 +4813,9 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
         }
         return gamepadMenu_->handleKey(keyEvent);
     }
+    if(picoWindows_ && picoWindows_->workspacePenActive() && input_->picoPenKeyEvent(*keyEvent)) {
+        event->accept();gamepadMenu_->useKeyboard();updatePicoHints();return true;
+    }
     if(picoWindows_ && picoWindows_->workspaceNavigating() && isActiveWindow()) {
         if(event->type()==QEvent::ShortcutOverride){event->accept();return true;}
         const bool down=event->type()==QEvent::KeyPress;
