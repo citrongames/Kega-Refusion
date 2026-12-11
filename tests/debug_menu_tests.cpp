@@ -551,8 +551,54 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     child<QPushButton>(window,"picoHidePanels")->click();settle();require(pico->workspaceWidth()==0,"hidden panel reserves space");
     pico->setWorkspaceTheme(true);
     child<QAction>(window,"gamepadModeAction")->trigger();settle();require(!pico->workspaceVisible(),"desktop left couch panel visible");
-    for(auto* dialog:window.findChildren<QDialog*>())if(pico->ownsWindow(dialog))require(dialog->palette().color(QPalette::Window)==window.palette().color(QPalette::Window),"couch palette leaked into desktop");
-    child<QAction>(window,"gamepadModeAction")->trigger();tap(Qt::Key_Escape);pico->showBook();settle();
+    auto* desktopBook=child<QDialog>(window,"picoDesktopBook");
+    auto* desktopTablet=child<QDialog>(window,"picoDesktopTablet");
+    auto* desktopDevices=child<QDialog>(window,"picoDesktopDevices");
+    auto* modeAction=child<QAction>(window,"gamepadModeAction");
+    const std::array<QDialog*,3> desktopWindows{desktopBook,desktopTablet,desktopDevices};
+    const char* actions[]={"picoBookAction","picoTabletAction","picoDevicesAction"};
+    for(int i=0;i<3;++i) {
+        auto* dialog=desktopWindows[i];
+        require(dialog->isWindow()&&!panel->isAncestorOf(dialog),"desktop Pico window embedded in couch tree");
+        require(dialog->windowFlags().testFlag(Qt::WindowTitleHint)&&dialog->windowFlags().testFlag(Qt::WindowCloseButtonHint)&&!dialog->windowFlags().testFlag(Qt::FramelessWindowHint),"desktop Pico window lost title/close flags");
+        require(dialog->palette().color(QPalette::Window)==window.palette().color(QPalette::Window),"couch palette leaked into desktop");
+        auto* action=child<QAction>(window,actions[i]);
+        if(!dialog->isVisible())action->trigger();
+        require(dialog->isVisible(),"desktop menu did not show Pico window");
+        action->trigger();require(!dialog->isVisible(),"desktop menu did not hide Pico window");
+        action->trigger();require(dialog->isVisible(),"desktop menu did not reopen Pico window");
+#ifdef Q_OS_WIN
+        if(QGuiApplication::platformName()=="windows") {
+            const auto style=GetWindowLongPtrW(reinterpret_cast<HWND>(dialog->winId()),GWL_STYLE);
+            require((style&WS_CAPTION)==WS_CAPTION&&(style&WS_SYSMENU),"native Pico title bar missing");
+        }
+#endif
+    }
+    desktopBook->resize(650,480);desktopBook->move(30,40);desktopTablet->resize(520,370);desktopTablet->move(100,110);
+    auto* desktopZones=desktopBook->findChild<QCheckBox*>();desktopZones->setChecked(false);
+    desktopDevices->close();settle();
+    const auto bookGeometry=desktopBook->geometry(),tabletGeometry=desktopTablet->geometry();
+    const auto desktopFont=desktopBook->font();const auto desktopPalette=desktopBook->palette();
+    const int bothTreesCount=window.findChildren<QWidget*>().size();
+    for(int pass=0;pass<6;++pass) {
+        modeAction->trigger();tap(Qt::Key_Escape);pico->showBook();settle();
+        require(!desktopBook->isVisible()&&!desktopTablet->isVisible()&&!desktopDevices->isVisible(),"desktop windows visible in couch mode");
+        require(child<QWidget>(*panel,"picoBookSurface")!=child<QWidget>(*desktopBook,"picoBookSurface"),"Pico presentations share surface");
+        panelWidth->setValue(50+pass);zoom->setValue(150+pass*25);pico->setWorkspaceTheme(pass%2==0);pico->showDevices();settle();
+        require(desktopBook->geometry()==bookGeometry&&desktopTablet->geometry()==tabletGeometry,"couch resized desktop Pico windows");
+        require(desktopBook->font()==desktopFont&&desktopBook->palette()==desktopPalette&&!desktopZones->isChecked(),"couch changed desktop appearance/state");
+        modeAction->trigger();settle();
+        require(desktopBook->isVisible()&&desktopTablet->isVisible()&&!desktopDevices->isVisible(),"desktop visibility not restored");
+        require(desktopBook->geometry()==bookGeometry&&desktopTablet->geometry()==tabletGeometry,"desktop geometry not restored");
+        require(window.findChildren<QWidget*>().size()==bothTreesCount,"Pico presentation switches accumulate widgets");
+    }
+    modeAction->trigger();tap(Qt::Key_Escape);pico->showBook();settle();
+    // Change the cartridge device profile while desktop widgets are inactive.
+    pico->setGame(hash,0x80000000u|SPE_ACCESSORY_PHONE_KEYPAD13);settle();
+    modeAction->trigger();settle();pico->showDevices();settle();
+    require(child<QPushButton>(*desktopDevices,"picoAccessory12")->isVisible()&&child<QPushButton>(*desktopDevices,"picoAccessory12")->text()==Localization::text("Звонить"),"inactive desktop retained previous cartridge controls");
+    require(!child<QComboBox>(*desktopDevices,"picoKeyboardLegends")->isVisible(),"inactive desktop retained keyboard from previous cartridge");
+    modeAction->trigger();tap(Qt::Key_Escape);pico->showBook();settle();
     SDL_JoystickClose(joy);SDL_JoystickDetachVirtual(joyIndex);
     if(!qEnvironmentVariable("KEGA_PICO_COUCH_ROM").isEmpty()) {
         QString folderError;require(DataFolders::save(dataPath,{{"pico-zones",qEnvironmentVariable("KEGA_PICO_COUCH_ZONES")},{"pico-pages",qEnvironmentVariable("KEGA_PICO_COUCH_PAGES")}},folderError),qPrintable(folderError));
@@ -561,6 +607,9 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     session.closeGame();wait([&]{return !pico->active();},"Pico unload");require(!pico->workspaceVisible()&&pico->workspaceWidth()==0,"unload retained panel");
     require(!navigationLeak,"background gamepad leaked through panel navigation");
     require(!picoToggle->isVisible(),"Pico switch remained visible without a Pico game");
+    for(int pass=0;pass<4;++pass){modeAction->trigger();settle();require(!pico->workspaceVisible(),"empty Pico presentation became visible");for(auto* dialog:desktopWindows)require(!dialog->isVisible(),"old desktop window reopened without Pico game");}
+    std::printf("PASS Pico desktop/couch: separate native windows, menu toggles, retained geometry/style/visibility, device change, unload, bounded widget count %d\n",bothTreesCount);
+
     panelWidth->setValue(61);window.close();settings.sync();
     require(settings.value("ui/picoPanelWidth").toInt()==61,"panel width was not saved on exit");
     {

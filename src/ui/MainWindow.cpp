@@ -1797,9 +1797,9 @@ void MainWindow::buildMenus() {
     session_.setRunTimerEnabled(osdAction_->isChecked() && runTimerMode_ != 0);
     picoSeparator_=viewMenu->addSeparator();picoSeparator_->setVisible(false);
     picoMenu_=viewMenu->addMenu(QStringLiteral("Sega Pico"));picoMenu_->menuAction()->setVisible(false);
-    picoMenu_->addAction(Localization::text(QStringLiteral("Книга")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->showBook();});
-    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->showTablet();});
-    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->showDevices();});
+    picoMenu_->addAction(Localization::text(QStringLiteral("Книга")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->toggleWindow(0);})->setObjectName("picoBookAction");
+    picoMenu_->addAction(Localization::text(QStringLiteral("Планшет")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->toggleWindow(1);})->setObjectName("picoTabletAction");
+    picoMenu_->addAction(Localization::text(QStringLiteral("Устройства")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->toggleWindow(2);})->setObjectName("picoDevicesAction");
     viewMenu->addSeparator();
     fullscreenAction_ = viewMenu->addAction(Localization::text(QStringLiteral("Полный экран")));
     fullscreenAction_->setAutoRepeat(false);

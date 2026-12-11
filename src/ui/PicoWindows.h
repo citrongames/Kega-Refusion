@@ -11,6 +11,7 @@ public:
     ~PicoWindows() override;
     void setGame(const QByteArray& hash,unsigned profile);
     void reloadPacks();void showBook();void showTablet();void showDevices();
+    void toggleWindow(int index); // Desktop View menu; couch mode opens the corresponding tab.
     // A presentation of the same controls/input, embedded in GameView.
     void setGamepadMode(bool enabled, QWidget* host);
     void setWorkspaceSuspended(bool suspended);

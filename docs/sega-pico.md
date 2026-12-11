@@ -216,3 +216,8 @@ Copera shares Pico save, rewind, recording and network support. Its microphone
 activity button produces a deterministic synthetic input; it does not capture
 a real microphone. YM7128B delay/effects are not emulated, so audio is dry. Chip
 clock frequencies and analog levels still need comparison with a physical unit.
+
+Desktop windows and gamepad panels are separate presentations. Changing modes
+keeps desktop window geometry, appearance, zoom and visibility intact.
+**View → Sega Pico → Book / Tablet / Devices** toggles the corresponding
+desktop window. Both presentations share the current page and device input.
