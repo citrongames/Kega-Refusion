@@ -44,7 +44,7 @@
  RETRO_API const char *retro_kegarefusion_recording_abi(void)
  {
 -  if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2-reset-phase-v1":"pico-devices-v2-reset-phase-v1";
-+  if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2-reset-phase-v1-bus-refresh-v2":"pico-devices-v2-reset-phase-v1-bus-refresh-v2";
++  if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2-reset-phase-v1-bus-refresh-v2":"pico-devices-v2-reset-phase-v1-bus-refresh-v2-pcm-reset-v1";
     if (system_hw == SYSTEM_MCD && cdd_legacy_pinball())
        return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-pinball-bup-v1-reset-phase-v1");
     if (kegarefusion_32x_legacy_roadrash_active())

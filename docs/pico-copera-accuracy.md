@@ -178,3 +178,82 @@ for both compared cores. No game/core result was inferred from the refused run.
 | Mike to Asobou Tobidase Milky Way (Japan) (Copera).md | `f92168acb5dc60d8fd00f9a7e17ad8e14246462b8c8d7be3312f9a7fc9a31863` |
 | Otto Katachitchi (Japan) (Copera) fix.md | `67814840c739dda274794c4c04755306a06ed8bba80ecc6cbd56e747789c6f2f` |
 | Outa no Canvas (Japan) (Copera).md | `7adaa8985207b3de745745c5644c240ee6c576ea99c2779d31a4ef8a813add3a` |
+
+## Interrupted ordinary Pico speech — 2026-12-11
+
+Baseline: `f5519f1`, original core retained in ignored
+`build/pico-anpanman-audio/before.so`. Report: Anpanman Pico — Waku Waku Pan
+Koujou (Japan, Rev 1), ROM SHA-256
+`a3a0b12b97515af7e9b0162320d1d79914c19e52196001f5ccac214df0049e7a`.
+The supplied input recording contains 6,490 frames at 59.922743 Hz.
+
+**Fixed:** the ordinary Pico parser could restart from newly queued bytes while
+`$800012` RESET (`$8000`) remained asserted. The game writes residual compressed
+payload after stopping a voice; interpreting those bytes as fresh block headers
+produced noise and large predictor excursions. The decoder now waits for reset
+release. FIFO writes/prefill and the existing FIFO/BUSY readback remain available.
+No title, ROM address or hash exception is used. Copera uses a separate chip path.
+
+The first audible change is at 72.16 seconds of the supplied recording; earlier
+PCM is byte identical. Before: 212 sampled frames had a nonzero predictor while
+RESET was held; 59 frames exceeded magnitude 512, range -161..1445. After: zero
+such reset frames, zero large excursions, range -161..183. These are per-frame
+predictor observations, not a count of clipped host samples. The complete movie
+also passes rewind at frame 4325 and exact remaining PCM/native-state replay.
+
+At frames 4323 and 4388, recorded accessory-button presses coincide with the
+CPU's reset writes. Those interruptions are explicitly requested by the game;
+the correction removes erroneous playback after them, not the game's ability
+to interrupt speech. This does not prove that every possible speech interruption
+in the game is intentional.
+
+### Quiet voices
+
+The game selects `$6040`: volume bits 0..2 are zero (maximum modeled gain),
+filter 1. Its introductory voice stream was extracted through existing debugger
+write watchpoints and passed unchanged to PicoDrive's `xpcm.c` decoder. Both
+use gain 32. With PSG muted, the active voice plus short margins measures RMS
+788 / peak 3353 here versus RMS 866 / peak 3582 in that decoder (about -0.82 dB).
+The implementations differ in filtering/resampling; this is a software comparison,
+not a calibrated hardware recording. Our default PSG maximum is 4200 per channel
+versus PicoDrive's 4608, so the digital mix does not indicate a disproportionately
+loud PSG here. No arbitrary voice boost or filter change was introduced.
+Actual analog balance still needs a hardware reference.
+
+### Validation and cost
+
+- Original generated 68000 ROM prefills 34 bytes under RESET, waits for input,
+  then releases it. The preceding core fails FIFO preservation; the corrected
+  core stays silent, reports the queued FIFO as busy, plays it on release, and
+  reproduces PCM/state exactly after save/load while reset is held.
+- `pico_host_tests`: input, peripheral protocols, interrupts, save/load, muted
+  frames, input recording, rewind, Lua and canonical network input pass.
+- Actual Tails and the Music Maker (USA) and Hello Kitty no Machi e Odekake
+  (Japan): 6,000 frames each, page/pen input, 30-frame exact state/PCM replay.
+- Linux and Windows app/core builds pass. Packaged Windows `pico_host_tests`
+  passes against the installed core; stripped EXE and both core DLL hashes
+  match their build outputs. User files in testbuild are retained.
+- `copera_host_tests` passes. MD-to-Pico and MD-to-Copera switching passes for
+  both MAME and Nuked; all 600 captured frames match a fresh launch.
+- Normal/accelerated throughput compared with the same host and core settings,
+  180 warm-up frames, opposite before/after order. Sonic, Rocket Knight and
+  Copera: two pairs of 3,600 frames. Tails: three pairs of 12,000 frames after a
+  noisy short run. Final image, PCM and serialized-core hashes match per mode.
+
+| Game / developer / region | Hz | Normal before → after | Fast before → after |
+| --- | ---: | ---: | ---: |
+| Sonic / Sonic Team / NTSC | 59.922743 | 1919.8 → 1906.3 | 2792.7 → 2785.8 |
+| Rocket Knight / Konami / Europe PAL | 49.701459 | 1835.3 → 1835.9 | 2555.9 → 2582.7 |
+| Tails and the Music Maker / Novotrade / USA NTSC | 59.922743 | 2960.8 → 2970.6 | 5555.7 → 5532.9 |
+| Do Re Mi Fa Densetsu / Japan NTSC Copera | 59.922743 | 1394.9 → 1409.6 | 1680.9 → 1678.6 |
+
+These are uncapped headless throughput figures, not screen FPS. The paired means
+vary by -0.7%..+1.1%; no material slowdown was established. The fix adds one reset
+condition in the ordinary Pico decoder, no buffers, allocation, history or I/O.
+State size/layout is unchanged. Ordinary Pico's deterministic compatibility ID
+gets `-pcm-reset-v1`; other platforms retain their IDs. Older recordings remain
+readable with the existing advisory version warning.
+
+Logs, temporary harnesses and extracted PCM stay under ignored
+`build/pico-anpanman-audio/`. No ROM, user recording or extracted game audio is
+included in the repository or release package.

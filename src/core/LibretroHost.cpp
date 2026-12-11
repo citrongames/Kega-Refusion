@@ -2062,7 +2062,7 @@ QByteArray LibretroHost::networkCompatibility() const {
     return digest(QByteArrayLiteral("KegaRefusion-network-state:") + QByteArray(contract) +
         (linkPeer_ ? (isGameGear() ? QByteArrayLiteral(":gg-link-v2") : QByteArrayLiteral(":md-link-v1")) : QByteArray()) +
         (api_->get_bram_raw ? QByteArrayLiteral(":rewind-native-v1") : QByteArray()) +
-        (isPico() ? ((picoProfile_ & (1u<<12)) ? QByteArrayLiteral(":pico-copera-v2") : QByteArrayLiteral(":pico-devices-v2")) : QByteArray()) +
+        (isPico() ? ((picoProfile_ & (1u<<12)) ? QByteArrayLiteral(":pico-copera-v2") : QByteArrayLiteral(":pico-devices-v2-pcm-reset-v1")) : QByteArray()) +
         (contentFirecore_ ? (api_->set_firecore_dmc_pcm ? QByteArrayLiteral(":firecore-v4") : QByteArrayLiteral(":firecore-v3")) : QByteArray()));
 }
 QByteArray LibretroHost::captureNetworkState(bool checksum) const {

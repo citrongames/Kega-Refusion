@@ -38,3 +38,14 @@ inline QByteArray picoEmptyFifoFixture() {
     handler+=QByteArray::fromHex("4e73");rom.replace(0x800,handler.size(),handler);
     return rom;
 }
+
+// Prefill while RESET is asserted; release only when the red button is pressed.
+// A valid short ADPCM stream must remain queued, silent and intact until then.
+inline QByteArray picoHeldResetFixture() {
+    auto rom=picoFixture();
+    auto code=QByteArray::fromHex("46fc270033fc80000080001233fcbf3f00800010");
+    for(int i=0;i<16;++i)code+=QByteArray::fromHex("33fc171700800010");
+    code+=QByteArray::fromHex("083900040080000366f633fc00000080001260fe");
+    rom.replace(0x200,code.size(),code);
+    return rom;
+}

@@ -127,6 +127,35 @@ end)
     require(host.cheatMemory(ram,base,big,error),error);
     require(qFromBigEndian<quint32>(ram.constData()+32)==1,"reset re-arms initial FIFO request");
 
+    QFile heldReset(temp.filePath("held-reset.pco"));
+    require(heldReset.open(QIODevice::WriteOnly),"held reset fixture");
+    heldReset.write(picoHeldResetFixture());heldReset.close();
+    require(host.load(heldReset.fileName(),error),error);
+    host.setDebugMasks(0,15); // Isolate ADPCM from the PSG power-on output.
+    MovieInput resetInput;resetInput.pico[0]=1;resetInput.pico[1]=255;
+    host.setPicoInput(resetInput.pico);
+    bool resetAudible=false;
+    for(int i=0;i<8;++i){host.runFrame();for(char b:host.audio())resetAudible|=b!=0;}
+    uint8_t fifoStatus[4];
+    require(host.inspectionPeek(0,KR_DEBUG_M68K,0x800010,fifoStatus,sizeof(fifoStatus)),"held FIFO status");
+    require(qFromBigEndian<quint16>(fifoStatus)==29,"RESET must preserve all 34 prefilled bytes");
+    require(!(qFromBigEndian<quint16>(fifoStatus+2)&0x8000),"prefilled FIFO remains busy during RESET");
+    require(!resetAudible,"RESET must not decode prefilled ADPCM");
+    const auto heldState=host.captureMovieState();
+    auto releaseReset=[&] {
+        resetInput.pico[2]=8;host.setPicoInput(resetInput.pico);
+        QByteArray pcm;
+        for(int i=0;i<4;++i){host.runFrame();pcm+=host.audio();}
+        return pcm;
+    };
+    const auto releasedPcm=releaseReset();
+    const auto releasedState=host.captureMovieState();
+    bool releasedAudible=false;for(char b:releasedPcm)releasedAudible|=b!=0;
+    require(releasedAudible,"releasing RESET plays the queued stream");
+    require(host.restoreMovieState(heldState,error),error);
+    require(releaseReset()==releasedPcm && host.captureMovieState()==releasedState,"held reset save/load preserves FIFO, decoder and exact PCM");
+    host.setDebugMasks(0,0);
+
     host.setExpansionDevices(ExpansionMode::Auto,ExpansionMode::Auto);
     auto md=picoFixture();md.replace(0x100,16,"SEGA MEGA DRIVE ");md.replace(0x200,2,QByteArray::fromHex("60fe"));
     QFile ordinary(temp.filePath("ordinary.md"));require(ordinary.open(QIODevice::WriteOnly),"MD fixture open");ordinary.write(md);ordinary.close();

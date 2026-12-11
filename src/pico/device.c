@@ -83,6 +83,9 @@ int kr_pico_ack(unsigned level) {
 }
 /* One chip clock. The hardware continues even when audio delivery is disabled. */
 static void decode_clock(void) {
+    /* RESET is a held line, not a one-shot command. FIFO prefill is allowed
+       while held, but no bytes may reach the ADPCM parser until release. */
+    if(s.control&0x8000)return;
     if(s.delay){--s.delay;return;}
     for(unsigned transitions=0; transitions<8; ++transitions) {
         if(s.silence){--s.silence;s.sample=0;s.delay=255;return;}
