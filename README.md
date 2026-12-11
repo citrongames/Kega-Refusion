@@ -12,6 +12,10 @@ Emulation is based on a modified **Genesis Plus GX** core, with integrated 32X s
 |:---:|:---:|
 | [![Simba in The Pridelands with the built-in dither filter](https://raw.githubusercontent.com/citrongames/Kega-Refusion/master/docs/images/lion-king.png)](https://github.com/citrongames/Kega-Refusion/blob/master/docs/images/lion-king.png) | [![English controller settings with the illustrated six-button pad and its bindings](https://raw.githubusercontent.com/citrongames/Kega-Refusion/master/docs/images/controller-settings.png)](https://github.com/citrongames/Kega-Refusion/blob/master/docs/images/controller-settings.png) |
 
+| Recent games | Library and game descriptions | In-game menu |
+|:---:|:---:|:---:|
+| [![Recent games with cover artwork from multiple Sega systems](https://raw.githubusercontent.com/citrongames/Kega-Refusion/master/docs/images/gamepad-recents.png)](https://github.com/citrongames/Kega-Refusion/blob/master/docs/images/gamepad-recents.png) | [![Game library with a gameplay preview and description](https://raw.githubusercontent.com/citrongames/Kega-Refusion/master/docs/images/gamepad-library.png)](https://github.com/citrongames/Kega-Refusion/blob/master/docs/images/gamepad-library.png) | [![In-game pause menu over The Lion King with a blurred gameplay background](https://raw.githubusercontent.com/citrongames/Kega-Refusion/master/docs/images/gamepad-menu.png)](https://github.com/citrongames/Kega-Refusion/blob/master/docs/images/gamepad-menu.png) |
+
 ## Supported systems
 
 | System | Support |
