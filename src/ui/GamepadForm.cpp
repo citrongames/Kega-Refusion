@@ -44,6 +44,20 @@ public:
         if(auto* group=qobject_cast<QGroupBox*>(widget)){
             auto* sub=menu->addMenu(group->title());layout(sub,group->layout());return;
         }
+        if(auto* list=qobject_cast<QListWidget*>(widget)){
+            const QString title=name.isEmpty()?list->accessibleName():name;
+            auto* sub=menu->addMenu(title);sub->setObjectName(list->objectName());
+            updates.push_back([sub,list,title]{sub->setTitle(list->currentItem()?title+" "+list->currentItem()->text():title);});
+            connect(&ui,&GamepadMenu::pageOpened,sub,[this,sub,list](QMenu* page){if(page!=sub)return;sub->clear();
+                for(int i=0;i<list->count();++i){auto* a=sub->addAction(list->item(i)->text());const auto id=list->item(i)->data(Qt::UserRole);
+                    connect(a,&QAction::triggered,this,[this,list,sub,id]{
+                        for(int n=0;n<list->count();++n)if(list->item(n)->data(Qt::UserRole)==id){list->setCurrentRow(n);break;}
+                        refresh();ui.dismissPage(sub);
+                    });
+                }
+                if(!list->count()){auto* empty=sub->addAction(loc("Список пуст"));empty->setEnabled(false);}
+            });return;
+        }
         if(auto* table=qobject_cast<QTableView*>(widget)){tablePage(menu,table);return;}
         if(auto* label=qobject_cast<QLabel*>(widget)){
             if(label->property("gamepadHelp").toBool()){
@@ -64,7 +78,7 @@ public:
             if(!own.isEmpty())name=own;
             if(name.isEmpty())name=button->toolTip();
             auto* action=menu->addAction(name);action->setObjectName(button->objectName());action->setCheckable(button->isCheckable());
-            updates.push_back([action,button,name]{action->setText(button->text().isEmpty()?name:button->text());action->setEnabled(button->isEnabled());if(action->isCheckable())action->setChecked(button->isChecked());});
+            updates.push_back([action,button,name]{action->setText(button->text().isEmpty()?name:button->text());action->setVisible(!button->isHidden());action->setEnabled(button->isEnabled());if(action->isCheckable())action->setChecked(button->isChecked());});
             connect(action,&QAction::triggered,this,[this,button]{button->click();refresh();});return;
         }
         if(auto* combo=qobject_cast<QComboBox*>(widget)) {
@@ -84,9 +98,13 @@ public:
         if(auto* spin=qobject_cast<QSpinBox*>(widget)){adjust=[spin](int d){spin->stepBy(d);};value=[spin]{return spin->text();};}
         else if(auto* spin=qobject_cast<QDoubleSpinBox*>(widget)){adjust=[spin](int d){spin->stepBy(d);};value=[spin]{return spin->text();};}
         else if(auto* slider=qobject_cast<QSlider*>(widget)){adjust=[slider](int d){slider->setValue(slider->value()+d*slider->singleStep());};value=[slider]{return QString::number(slider->value());};}
-        if(adjust){auto* action=menu->addAction(name);action->setProperty("gamepadAdjustable",true);
+        if(adjust){auto* action=menu->addAction(name);action->setObjectName(widget->objectName());action->setProperty("gamepadAdjustable",true);
             updates.push_back([action,widget,name,value]{action->setText(name+" "+value());action->setEnabled(widget->isEnabled());});
-            connect(action,&QAction::triggered,this,[this,adjust]{adjust(1);refresh();});
+            connect(action,&QAction::triggered,this,[this,widget,name,adjust]{
+                if(auto* spin=qobject_cast<QSpinBox*>(widget);spin&&spin->property("gamepadDirectEntry").toBool()){
+                    const auto text=ui.inputDialog(name,QString::number(spin->value()),3);bool ok=false;const int value=text.toInt(&ok);
+                    if(ok&&value>=spin->minimum()&&value<=spin->maximum())spin->setValue(value);
+                }else adjust(1);refresh();});
             connect(&ui,&GamepadMenu::adjusted,action,[this,action,adjust](QAction* selected,int d){if(selected==action){adjust(d);refresh();}});return;
         }
         if(widget->layout()&&!name.isEmpty()){auto* sub=menu->addMenu(name);layout(sub,widget->layout());}
@@ -234,7 +252,7 @@ int GamepadForm::exec(GamepadMenu& ui,QDialog& dialog,QListWidget* navigation,QS
     if(navigation&&pages){
         presenter.root.setTitle(loc("Настройки"));
         for(int i=0;i<navigation->count();++i){if(excluded.contains(i))continue;auto* page=presenter.root.addMenu(i==3?loc("Запись ввода и видео"):navigation->item(i)->text());page->setProperty("gamepadSettingsIndex",i);
-            QObject::connect(&ui,&GamepadMenu::pageOpened,page,[&,page,i](QMenu* opened){if(opened!=page)return;navigation->setCurrentRow(i);if(page->actions().isEmpty()){auto* form=pages->widget(i)->findChild<QFormLayout*>();if(form)presenter.layout(page,form);else presenter.field(page,pages->widget(i));}presenter.refresh();});
+            QObject::connect(&ui,&GamepadMenu::pageOpened,page,[&,page,i](QMenu* opened){if(opened!=page)return;navigation->setCurrentRow(i);if(page->actions().isEmpty()){auto* form=pages->widget(i)->findChild<QFormLayout*>();if(form&&pages->widget(i)->objectName()!=QStringLiteral("netplaySettingsPage"))presenter.layout(page,form);else presenter.field(page,pages->widget(i));}presenter.refresh();});
             QObject::connect(navigation,&QListWidget::currentRowChanged,page,[&,page,i](int row){if(row==i&&ui.activePage()!=page&&!presenter.root.property("gamepadApplying").toBool())QTimer::singleShot(0,page,[&,page,i]{if(navigation->currentRow()==i&&ui.activePage()!=page){ui.openPage(page);presenter.refresh();}});});
         }
 

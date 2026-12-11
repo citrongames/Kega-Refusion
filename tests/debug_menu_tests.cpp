@@ -1,3 +1,6 @@
+#include "ui/NetplaySettingsPage.h"
+#include "ui/NetplayLobby.h"
+#include <QTcpServer>
 #include "UiPresentationTrace.h"
 #include "core/EmulationSession.h"
 #include "PicoFixture.h"
@@ -1639,7 +1642,7 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     theme->trigger();require(menu->theme()==GamepadMenu::Theme::Automatic,"theme action did not cycle to automatic");
     auto* input=window.findChild<InputManager*>();
     auto* view=window.findChild<GameView*>();
-    UiPresentationTrace presentationTrace(window,*menu,*view,dataPath);
+    auto presentationTrace=std::make_unique<UiPresentationTrace>(window,*menu,*view,dataPath);
     require(menu->parentWidget()==view,"couch UI must share the game's presentation surface");
     if(view->internalWinId()) {
         require(!menu->internalWinId()&&menu->nativeParentWidget()==view,
@@ -1959,6 +1962,35 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     });
     child<QAction>(window,"gamepadSettings")->trigger();settings.sync();require(settings.value("updates/checkOnStartup").toBool()!=checkUpdates,"settings draft not applied");
     require(menu->hasFocus(),"closing couch settings moved focus to covered game video");
+    // The complete existing network settings page is projected, including bans.
+    QTimer::singleShot(0,&window,[&]{
+        auto* dialog=child<QDialog>(window,"emulatorSettingsDialog");auto* root=menu->activePage();QMenu* network=nullptr;
+        for(auto* a:root->actions())if(a->menu()&&a->menu()->property("gamepadSettingsIndex").toInt()==8)network=a->menu();
+        require(network,"network settings missing from couch UI");menu->openPage(network);
+        auto* original=child<NetplaySettingsPage>(*dialog,"netplaySettingsPage");
+        original->setBannedPeers(QJsonArray{QJsonObject{{"persistent",true},{"fingerprint","test-peer-fingerprint"},{"nickname","Banned fixture"}}});
+        auto* bans=child<QMenu>(*network,"netplayPermanentBans");menu->openPage(bans);
+        require(bans->actions().size()==1&&bans->actions().first()->text().contains("Banned fixture"),"ban list not projected");bans->actions().first()->trigger();
+        require(menu->activePage()==network&&bans->title().contains("Banned fixture"),"selected ban not identified");
+        QString unbanned;QObject::connect(original,&NetplaySettingsPage::unbanRequested,dialog,[&](const QString& id){unbanned=id;});
+        child<QAction>(*network,"netplayUnban")->trigger();require(unbanned=="test-peer-fingerprint","unban did not use existing settings action");
+        QTimer::singleShot(0,menu,[&]{emit menu->filePicker()->fileSelected("Couch player");});child<QAction>(*network,"netplayNickname")->trigger();
+        require(original->nickname()=="Couch player","nickname input lost");menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Back);
+    });
+    child<QAction>(window,"gamepadSettings")->trigger();settings.sync();require(settings.value("netplay/nickname").toString()=="Couch player","couch nickname did not persist");
+    QTimer::singleShot(0,&window,[&]{
+        auto* lobby=child<NetplayLobby>(window,"netplayLobby");auto* address=child<QLineEdit>(*lobby,"netplayAdvertisedAddress");
+        address->setText("127.0.0.1");QTcpServer port;require(port.listen(QHostAddress::LocalHost,0),"free port unavailable");const auto number=port.serverPort();port.close();
+        child<QSpinBox>(*lobby,"netplayCreatePort")->setValue(number);lobby->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+    });
+    child<QAction>(window,"netplayCreateAction")->trigger();settle();
+    require(menu->activePage()==child<QMenu>(window,"gamepadNetplayLobby")&&!child<NetplayLobby>(window,"netplayLobby")->isVisible(),"MainWindow opened native lobby");
+    int onlineFrames=0;auto onlineFramesConnection=QObject::connect(&session,&EmulationSession::videoFrameReady,&window,[&]{++onlineFrames;});
+    until([&]{return onlineFrames>=8;},"couch lobby paused the online game");
+    if(const auto shot=qEnvironmentVariable("KEGA_GAMEPAD_NETWORK_SCREENSHOT");!shot.isEmpty())menu->grab().save(shot);
+    child<QAction>(*menu,"netplayLeave")->trigger();settle();require(session.hasGame(),"host leave closed its game");
+    QObject::disconnect(onlineFramesConnection);
+
     toggle->trigger();settle();
     const QString moviePath=QDir(DataFolders::path(dataPath,"movies")).filePath("picker-test.krm");
     QDir().mkpath(QFileInfo(moviePath).absolutePath());
@@ -2074,6 +2106,24 @@ int main(int argc, char** argv) {
             testMenuCascade();testPresentationTrace();testMenuTextScroll();testMenuSliding();testMenuBottomEntry();testCouchControls();
     testCouchHardwareAndKeyboard();
             testGamepadInterface(QString::fromLocal8Bit(argv[2]),data.path());
+            if(const auto archive=qEnvironmentVariable("KEGA_NETWORK_ARCHIVE_FIXTURE");!archive.isEmpty()){
+                QTemporaryDir own;QSettings cfg(own.filePath("settings.ini"),QSettings::IniFormat);
+                cfg.setValue("ui/startInGamepadMode",true);cfg.setValue("updates/checkOnStartup",false);cfg.setValue("achievements/enabled",false);cfg.sync();
+                EmulationSession session(QString::fromLocal8Bit(argv[2]),own.path());MainWindow window(session,own.path());window.show();
+                QEventLoop ready;QTimer::singleShot(100,&ready,&QEventLoop::quit);ready.exec();auto* menu=child<GamepadMenu>(window,"gamepadMenu");
+                bool selected=false;QString content;
+                QObject::connect(&session,&EmulationSession::gameLoaded,&window,[&](const QString&,double,const QString& name){content=name;});
+                QTimer::singleShot(0,&window,[&]{
+                    require(menu->isVisible()&&menu->isEnabled(),"archive selection blocked gamepad input");auto* form=menu->activePage();require(form,"archive couch form missing");
+                    auto* list=child<QMenu>(*form,"archiveGameList");menu->openPage(list);require(list->actions().size()==2,"archive entries lost");list->actions().last()->trigger();
+                    require(menu->activePage()==form,"archive choice did not return to form");
+                    for(auto* a:form->actions())if(a->text()==Localization::text(QStringLiteral("Загрузить"))){selected=true;a->trigger();return;}
+                    require(false,"archive Load action missing");
+                });
+                window.openRom(archive);QElapsedTimer timer;timer.start();while(content.isEmpty()&&timer.elapsed()<5000){QApplication::processEvents();QThread::msleep(1);}
+                require(selected&&content=="Second.md"&&session.hasGame()&&!menu->isVisible(),"archive game failed to load from couch form");
+            }
+
             std::puts("gamepad interface: navigation, shared actions, pause, capture, fullscreen, reuse passed");return 0;
         }
         if (app.arguments().contains(QStringLiteral("--shader-migration"))) {

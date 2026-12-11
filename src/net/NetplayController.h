@@ -13,6 +13,7 @@ class EmulationSession;
 class QSettings;
 class QWidget;
 class NetplayLobby;
+class GamepadMenu;
 class NetTransferWorker;
 class NetAddressDiscovery;
 class NetplayController final : public QObject {
@@ -21,6 +22,7 @@ class NetplayController final : public QObject {
 public:
     NetplayController(EmulationSession&, const QString& dataPath, QSettings&, QWidget* parentWindow);
     ~NetplayController() override;
+    void setGamepadMenu(GamepadMenu*);
     void createSession();
     void joinSession();
     void showLobby();

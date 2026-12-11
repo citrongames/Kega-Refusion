@@ -2044,6 +2044,10 @@
     "Не удалось сохранить оформление игры.": "Could not save game artwork and details.",
     "Повреждена локальная база LaunchBox: %1": "Invalid local LaunchBox database: %1",
     "Название:": "Title:",
-    "Не установлен": "Not installed"
+    "Не установлен": "Not installed",
+    "Качество связи": "Connection quality",
+    "Выйти из сеанса?": "Leave the session?",
+    "Вставить приглашение": "Paste invitation",
+    "Игры (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.sms *.gg *.sg *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;Все файлы (*)": "Games (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.sms *.gg *.sg *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;All files (*)"
   }
 }

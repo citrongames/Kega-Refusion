@@ -4,7 +4,11 @@
 #include <QHash>
 #include <QPair>
 #include <QWidget>
+#include <QPointer>
 
+class GamepadMenu;
+class GamepadNetplay;
+class QDialog;
 class QCheckBox;
 class QCloseEvent;
 class QComboBox;
@@ -30,10 +34,15 @@ class QTableWidget;
 // and spectator. Only the host can assign roles, and any number of peers may
 // have the same role. Peer IDs must be stable strings.
 class NetplayLobby final : public QWidget {
+    friend class GamepadNetplay;
     Q_OBJECT
 public:
     explicit NetplayLobby(QWidget* parent = nullptr);
 
+    void setGamepadMenu(GamepadMenu*);
+    void present();
+    void dismiss();
+    void showError(const QString&);
     void showCreateDialog();
     void showJoinDialog();
     void setLobbyState(const QJsonObject& state);
@@ -62,6 +71,11 @@ protected:
     void showEvent(QShowEvent* event) override;
 
 private:
+    bool gamepadVisible() const;
+    void presentSetup(QDialog*, QLineEdit*);
+    QPointer<GamepadMenu> gamepad_;
+    GamepadNetplay* gamepadLobby_ = nullptr;
+    QPointer<QDialog> setup_;
     QString selectedPeerId() const;
     void applyLobbyState();
     void updateModerationButtons();

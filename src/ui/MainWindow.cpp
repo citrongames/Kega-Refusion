@@ -100,7 +100,6 @@
 namespace {
 constexpr int kBiosSettingsPage = 6;
 constexpr int kControlsSettingsPage = 7;
-constexpr int kNetplaySettingsPage = 8;
 constexpr int kFoldersSettingsPage = 9;
 
 QString expansionModeValue(ExpansionMode mode) {
@@ -391,6 +390,12 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         view_->showOsd(Localization::text(text), 3000, QStringLiteral("netplay"));
     });
     connect(netplay_, &NetplayController::sessionEnded, this, [this](const QString& message) {
+        if(gamepadMode_){
+            QTimer::singleShot(0,this,[this,message]{
+                showGamepadMenu(true);
+                GamepadDialogs::information(this,Localization::text(QStringLiteral("Онлайн-сессия завершена")),message);
+            });return;
+        }
         auto* dialog = new QMessageBox(QMessageBox::Information,
             Localization::text(QStringLiteral("Онлайн-сессия завершена")), message, QMessageBox::Ok, this);
         dialog->setTextFormat(Qt::PlainText);
@@ -1028,6 +1033,11 @@ void MainWindow::createGamepadMenu() {
     cheatsAction_->setProperty("gamepadOpensPage",true);
     findChild<QAction*>(QStringLiteral("achievementsAction"))->setProperty("gamepadOpensPage",true);
     gamepadMenu_->addEntry(actions->menuAction());
+    netplay_->setGamepadMenu(gamepadMenu_);
+    auto* online=findChild<QMenu*>(QStringLiteral("onlineMenu"));
+    actions->addMenu(online);
+    for(auto* a:online->actions())if(a->objectName()!=QStringLiteral("netplayLeaveAction"))a->setProperty("gamepadOpensPage",true);
+
     add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();})->setProperty("gamepadEmptyDefault",true);
     auto* gamepadExitAction = add(QStringLiteral("Выход"), 0, [] {});
     gamepadExitAction->setObjectName(QStringLiteral("gamepadExit"));
@@ -2735,13 +2745,18 @@ void MainWindow::openRom(const QString& path, bool allowPatches, const RomArchiv
             connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
             connect(list, &QListWidget::itemDoubleClicked, &dialog, &QDialog::accept);
             list->setFocus();
-            if (dialog.exec() != QDialog::Accepted || !list->currentItem()) {
+            // The network ROM picker can also select a multi-game archive.
+            // Reuse the desktop selection/validation inside the couch form.
+            if(gamepadMenuVisible_)setLoadingUi(false);
+            const int result=gamepadMenuVisible_?GamepadForm::exec(*gamepadMenu_,dialog):dialog.exec();
+            if (result != QDialog::Accepted || !list->currentItem()) {
                 setLoadingUi(false);
                 restoreInputFocus();
                 updateInputEnabled();
                 return;
             }
             archiveEntry = entries.at(list->currentRow());
+            setLoadingUi(true,file.fileName());
         }
     }
     // Queue the selected profile's port connections before the load command,
@@ -3700,7 +3715,7 @@ void MainWindow::editSettings(int initialPage) {
     });
     layout->addWidget(buttons);
 
-    const int result = gamepadMenuVisible_ ? GamepadForm::exec(*gamepadMenu_,dialog,navigation,pages,{kControlsSettingsPage,kNetplaySettingsPage}) : dialog.exec();
+    const int result = gamepadMenuVisible_ ? GamepadForm::exec(*gamepadMenu_,dialog,navigation,pages,{kControlsSettingsPage}) : dialog.exec();
     settingsPage_ = navigation->currentRow();
     if (controls) {
         const auto state = controls->viewState();

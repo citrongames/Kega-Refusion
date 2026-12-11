@@ -42,6 +42,7 @@ NetplaySettingsPage::NetplaySettingsPage(QWidget* parent) : QWidget(parent) {
     layout->addWidget(new QLabel(Localization::text(QStringLiteral("Постоянно заблокированные участники:")), this));
     bans_ = new QListWidget(this);
     bans_->setObjectName(QStringLiteral("netplayPermanentBans"));
+    bans_->setAccessibleName(Localization::text(QStringLiteral("Постоянно заблокированные участники:")));
     layout->addWidget(bans_, 1);
     unban_ = new QPushButton(Localization::text(QStringLiteral("Снять запрет")), this);
     unban_->setObjectName(QStringLiteral("netplayUnban"));

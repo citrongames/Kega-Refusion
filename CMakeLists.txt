@@ -82,6 +82,7 @@ add_library(video_renderer STATIC
     src/ui/GamepadMenu.cpp src/ui/GamepadMenu.h src/ui/GamepadTextScroll.h
     src/ui/GamepadControls.cpp src/ui/GamepadControls.h
     src/ui/MenuControlsPage.cpp src/ui/MenuControlsPage.h
+    src/ui/GamepadNetplay.cpp src/ui/GamepadNetplay.h
     src/ui/GamepadForm.cpp src/ui/GamepadForm.h
     src/ui/GamepadDialogs.cpp src/ui/GamepadDialogs.h
     src/ui/GameLibrary.cpp src/ui/GameLibrary.h
@@ -294,7 +295,7 @@ if(BUILD_TESTING)
     add_executable(netplay_quality_ui_tests tests/netplay_quality_ui_tests.cpp
         src/ui/NetplayLobby.cpp src/ui/NetplayLobby.h)
     target_include_directories(netplay_quality_ui_tests PRIVATE src)
-    target_link_libraries(netplay_quality_ui_tests PRIVATE localization Qt6::Widgets Qt6::Network)
+    target_link_libraries(netplay_quality_ui_tests PRIVATE video_renderer localization Qt6::Widgets Qt6::Network)
     add_test(NAME netplay_quality_ui_tests COMMAND netplay_quality_ui_tests "${CMAKE_SOURCE_DIR}")
     set_tests_properties(netplay_quality_ui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(netplay_quality_tests tests/netplay_quality_tests.cpp)
@@ -334,18 +335,18 @@ if(BUILD_TESTING)
     list(REMOVE_ITEM GG_MATCH_SESSION_SOURCES tests/netplay_session_tests.cpp)
     add_executable(pico_netplay_tests tests/pico_netplay_tests.cpp ${GG_MATCH_SESSION_SOURCES})
     target_compile_definitions(pico_netplay_tests PRIVATE KEGA_NETPLAY_TEST_INPUTS)
-    target_link_libraries(pico_netplay_tests PRIVATE core_host Qt6::Widgets Qt6::Network OpenSSL::Crypto)
+    target_link_libraries(pico_netplay_tests PRIVATE video_renderer core_host Qt6::Widgets Qt6::Network OpenSSL::Crypto)
     if(WIN32)
         target_link_libraries(pico_netplay_tests PRIVATE iphlpapi ws2_32)
     endif()
     add_executable(gg_link_match_probe EXCLUDE_FROM_ALL tests/gg_link_match_probe.cpp ${GG_MATCH_SESSION_SOURCES})
     target_compile_definitions(gg_link_match_probe PRIVATE KEGA_NETPLAY_TEST_INPUTS)
-    target_link_libraries(gg_link_match_probe PRIVATE core_host Qt6::Widgets Qt6::Network OpenSSL::Crypto)
+    target_link_libraries(gg_link_match_probe PRIVATE video_renderer core_host Qt6::Widgets Qt6::Network OpenSSL::Crypto)
     if(WIN32)
         target_link_libraries(gg_link_match_probe PRIVATE iphlpapi ws2_32)
     endif()
     target_compile_definitions(netplay_session_tests PRIVATE KEGA_NETPLAY_TEST_INPUTS)
-    target_link_libraries(netplay_session_tests PRIVATE core_host Qt6::Widgets Qt6::Network OpenSSL::Crypto)
+    target_link_libraries(netplay_session_tests PRIVATE video_renderer core_host Qt6::Widgets Qt6::Network OpenSSL::Crypto)
     if(WIN32)
         target_link_libraries(netplay_session_tests PRIVATE iphlpapi ws2_32)
     endif()
@@ -586,6 +587,11 @@ if(BUILD_TESTING)
     target_link_libraries(session_tests PRIVATE core_host Qt6::Core)
     set(KEGA_TEST_CORE "" CACHE FILEPATH "Genesis Plus GX libretro binary for integration tests")
     if(KEGA_TEST_CORE)
+        add_test(NAME gamepad_netplay_session COMMAND netplay_session_tests "${KEGA_TEST_CORE}" --gamepad)
+        add_test(NAME gamepad_netplay_link COMMAND netplay_session_tests "${KEGA_TEST_CORE}" --gamepad --link)
+        add_test(NAME gamepad_netplay_moderation COMMAND netplay_session_tests "${KEGA_TEST_CORE}" --gamepad --moderation)
+        set_tests_properties(gamepad_netplay_session gamepad_netplay_link gamepad_netplay_moderation
+            PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 65)
         add_test(NAME debug_exceptions COMMAND debug_exception_tests "${KEGA_TEST_CORE}")
         add_test(NAME debug_execution COMMAND debug_execution_tests "${KEGA_TEST_CORE}")
         add_test(NAME debug_expansion COMMAND debug_expansion_tests "${KEGA_TEST_CORE}")

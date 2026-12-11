@@ -18,7 +18,6 @@
 #include <QUrl>
 #include <QUrlQuery>
 #include <QUuid>
-#include <QMessageBox>
 #include <QtEndian>
 #include <algorithm>
 using namespace kega::net;
@@ -405,6 +404,7 @@ void NetplayController::unban(const QString& id){
     auto o=QJsonDocument::fromJson(f.readAll()).object();f.close();if(!o.contains(id))return;o.remove(id);
     QSaveFile out(path);if(out.open(QIODevice::WriteOnly)){out.write(json(o));out.commit();}
 }
+void NetplayController::setGamepadMenu(GamepadMenu* menu){lobby_->setGamepadMenu(menu);}
 void NetplayController::createSession(){
     if(active_){showLobby();return;}
     connections_={};
@@ -412,7 +412,7 @@ void NetplayController::createSession(){
     refreshLobby();lobby_->showCreateDialog();
 }
 void NetplayController::joinSession(){if(active_){showLobby();return;}lobby_->showJoinDialog();}
-void NetplayController::showLobby(){refreshLobby();lobby_->setNetworkQuality(networkQuality_);lobby_->show();lobby_->raise();lobby_->activateWindow();}
+void NetplayController::showLobby(){refreshLobby();lobby_->setNetworkQuality(networkQuality_);lobby_->present();}
 void NetplayController::setHostAddress(const QString& address){
     invite_=NetTransport::makeInvitation(address,transport_.localPort(),invitationKey_);
     inviteWithPassword_=invite_;
@@ -429,11 +429,11 @@ void NetplayController::startHost(quint16 port,const QString& address,const QStr
     if(active_)return;
     HostOptions options;options.port=port;options.inviteSecret=NetTransport::generateSecret();options.password=password;
     options.banFilePath=QFileInfo(settings_.fileName()).absolutePath()+"/netplay-bans.json";
-    QString error;if(!transport_.host(options,&error)){emit notice(error);QMessageBox::warning(lobby_,t("Онлайн"),error);return;}
+    QString error;if(!transport_.host(options,&error)){emit notice(error);lobby_->showError(error);return;}
     if(!datagrams_.host(transport_.localPort(),&error)) {
-        transport_.stop();emit notice(error);QMessageBox::warning(lobby_,t("Онлайн"),error);return;
+        transport_.stop();emit notice(error);lobby_->showError(error);return;
     }
-    if(!reserveTemporarySession(&error)) {datagrams_.stop();transport_.stop();emit notice(error);return;}
+    if(!reserveTemporarySession(&error)) {datagrams_.stop();transport_.stop();emit notice(error);lobby_->showError(error);return;}
     rosterBytes_.clear();lastLobbyBytes_.clear();udpReadyPeers_.clear();
     active_=hosting_=true;localId_=0;localRole_=1;allowCommands_=true;allowDownloads_=true;linkCable_=false;roleKinds_ = {};jcart_=false;jcartBase_=0;
     controllerAdapter_=session_.controllerAdapter();
@@ -456,14 +456,14 @@ void NetplayController::startHost(quint16 port,const QString& address,const QStr
 void NetplayController::startJoin(const QString& invitation,const QString& password){
     if(active_)return;
     JoinOptions options;QString error;
-    if(!NetTransport::parseInvitation(invitation,&options.host,&options.port,&options.inviteSecret,&error)){QMessageBox::warning(lobby_,t("Онлайн"),error);return;}
+    if(!NetTransport::parseInvitation(invitation,&options.host,&options.port,&options.inviteSecret,&error)){lobby_->showError(error);return;}
     identity_=NetTransport::loadOrCreateIdentity(QFileInfo(settings_.fileName()).absolutePath()+"/netplay-identity.key",&error);
-    if(identity_.isEmpty()){emit notice(error);return;}
+    if(identity_.isEmpty()){emit notice(error);lobby_->showError(error);return;}
     options.nickname=nickname();options.identitySecret=identity_;options.password=password;
     if(options.password.isEmpty())options.password=QUrlQuery(QUrl(invitation)).queryItemValue("password",QUrl::FullyDecoded);
     joinInvite_=invitation;joinPassword_=options.password;
-    if(!transport_.join(options,&error)){QMessageBox::warning(lobby_,t("Онлайн"),error);return;}
-    if(!reserveTemporarySession(&error)) {transport_.stop();emit notice(error);return;}
+    if(!transport_.join(options,&error)){lobby_->showError(error);return;}
+    if(!reserveTemporarySession(&error)) {transport_.stop();emit notice(error);lobby_->showError(error);return;}
     active_=true;hosting_=false;remoteGameOpen_=false;localRole_=0;localId_=0;allowDownloads_=false;gameReady_=false;linkCable_=false;
     playerCount_=2;controllerAdapter_=0;roleKinds_ = {};jcart_=false;jcartBase_=0;
     session_.setNetworkMode(2,storageId_);session_.setNetworkRole(0);
@@ -491,7 +491,7 @@ void NetplayController::leaveSession(){
     participants_.clear();inputs_.clear();readyPeers_.clear();filePending_.clear();outgoingSnapshots_.clear();outgoingOffsets_.clear();heldFrames_.clear();disconnectedAt_.clear();
     incomingSnapshot_.clear();manifest_.clear();localManifest_.clear();transferDone_=transferTotal_=0;
     hosting_=false;linkCable_=false;gameReady_=false;downloading_=false;snapshotRequested_=false;applyingEpoch_=incomingEpoch_=pendingIncomingEpoch_=0;linkCableRevision_=applyingLinkCableRevision_=0;incomingSize_=pendingIncomingSize_=0;fileChunkExpected_=false;stopping_=false;
-    status_=t("Онлайн-сессия завершена");emit activeChanged(false);refreshLobby();lobby_->hide();
+    status_=t("Онлайн-сессия завершена");emit activeChanged(false);refreshLobby();lobby_->dismiss();
 }
 bool NetplayController::reserveTemporarySession(QString* error) {
     auto downloads=NetFileTransfer::TemporaryArea::create(

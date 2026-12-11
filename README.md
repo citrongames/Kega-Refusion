@@ -77,6 +77,8 @@ Bindings can be changed in **Controls**. Keyboard input follows physical keys, i
 
 ## Netplay
 
+In the gamepad interface, open **Actions → Online**. Invitations can be typed with the screen or physical keyboard, or pasted; invitation keys and passwords stay masked.
+
 Create a session, copy its invitation and send it to another player. New participants join as spectators; the host assigns roles in the lobby. Use the **LAN invitation** for computers on the same local network.
 
 The default port is **33445 TCP and UDP**. Internet play requires a reachable host; there is no relay or matchmaking service. Use the same emulator build on all participants. See the [netplay guide](docs/netplay.md) for connection, role and disconnect behavior.

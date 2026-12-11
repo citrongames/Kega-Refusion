@@ -1,4 +1,8 @@
 #include "NetplayLobby.h"
+#include "GamepadNetplay.h"
+#include "GamepadMenu.h"
+#include "GamepadForm.h"
+#include "GamepadDialogs.h"
 
 #include "i18n/Localization.h"
 #include "input/ControllerType.h"
@@ -282,9 +286,9 @@ NetplayLobby::NetplayLobby(QWidget* parent)
     romLayout->addLayout(romButtons);
     layout->addWidget(romBox);
     connect(selectRom_, &QPushButton::clicked, this, [this] {
-        const QString path = QFileDialog::getOpenFileName(
+        const QString path = GamepadDialogs::getOpenFileName(
             this, t("Выбрать ROM для сетевой игры"), {},
-            t("Игры (*.md *.gen *.bin *.atf *.smd *.sms *.gg *.sg *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;Все файлы (*)"));
+            t("Игры (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.sms *.gg *.sg *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;Все файлы (*)"));
         if (!path.isEmpty()) emit selectRomRequested(path);
     });
     connect(downloadRom_, &QPushButton::clicked, this, &NetplayLobby::downloadRomRequested);
@@ -312,7 +316,32 @@ NetplayLobby::NetplayLobby(QWidget* parent)
     setLobbyState({});
 }
 
+void NetplayLobby::setGamepadMenu(GamepadMenu* menu){
+    if(gamepad_==menu)return;
+    if(gamepadLobby_)delete gamepadLobby_;
+    gamepad_=menu;gamepadLobby_=menu?new GamepadNetplay(*this,*menu):nullptr;
+}
+bool NetplayLobby::gamepadVisible()const{return gamepad_&&gamepad_->isVisible()&&gamepad_->isEnabled();}
+void NetplayLobby::present(){
+    if(gamepadVisible()){
+        hide();if(!setup_)gamepadLobby_->show();
+    }else{show();raise();activateWindow();}
+}
+void NetplayLobby::dismiss(){if(gamepadLobby_)gamepadLobby_->close();hide();}
+void NetplayLobby::showError(const QString& message){
+    if(setup_)if(auto* label=setup_->findChild<QLabel*>("netplaySetupError")){label->setText(message);return;}
+    GamepadDialogs::warning(this,t("Онлайн"),message);
+}
+void NetplayLobby::presentSetup(QDialog* dialog,QLineEdit* focus){
+    if(gamepadVisible()){
+        dialog->setAttribute(Qt::WA_DeleteOnClose,false);setup_=dialog;
+        GamepadForm::exec(*gamepad_,*dialog);setup_.clear();dialog->deleteLater();
+        if(state_.value("active").toBool())present();
+    }else{dialog->show();focus->setFocus();}
+}
+
 void NetplayLobby::showCreateDialog() {
+    if(setup_)return;
     auto* dialog = new QDialog(this, Qt::Window | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::NonModal);
@@ -326,6 +355,7 @@ void NetplayLobby::showCreateDialog() {
     layout->addLayout(form);
     auto* hint = new QLabel(t("Адрес для приглашения определится автоматически. Подключение между игроками прямое; настройка порта на маршрутизаторе может потребоваться."), dialog);
     hint->setWordWrap(true);
+    hint->setProperty("gamepadHelp",true);
     layout->addWidget(hint);
 
     auto* advancedToggle = new QToolButton(dialog);
@@ -335,7 +365,8 @@ void NetplayLobby::showCreateDialog() {
     advancedToggle->setArrowType(Qt::RightArrow);
     advancedToggle->setCheckable(true);
     layout->addWidget(advancedToggle, 0, Qt::AlignLeft);
-    auto* advanced = new QWidget(dialog);
+    auto* advanced = gamepadVisible()?static_cast<QWidget*>(new QGroupBox(t("Дополнительные параметры"),dialog)):new QWidget(dialog);
+    advancedToggle->setVisible(!gamepadVisible());
     auto* advancedForm = new QFormLayout(advanced);
     advancedForm->setContentsMargins(0, 0, 0, 0);
     auto* connection = new QComboBox(advanced);
@@ -360,16 +391,18 @@ void NetplayLobby::showCreateDialog() {
     advancedForm->addRow(t("Адрес для приглашения:"), address);
     auto* port = new QSpinBox(dialog);
     port->setObjectName(QStringLiteral("netplayCreatePort"));
+    port->setProperty("gamepadDirectEntry",true);
     port->setRange(1, 65535);
     port->setValue(33445);
     advancedForm->addRow(t("Порт:"), port);
-    advanced->setVisible(false);
+    advanced->setVisible(gamepadVisible());
     layout->addWidget(advanced);
     connect(advancedToggle, &QToolButton::toggled, dialog, [advancedToggle, advanced](bool shown) {
         advanced->setVisible(shown);
         advancedToggle->setArrowType(shown ? Qt::DownArrow : Qt::RightArrow);
     });
     auto* error = new QLabel(dialog);
+    error->setObjectName("netplaySetupError");
     error->setWordWrap(true);
     layout->addWidget(error);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
@@ -387,16 +420,15 @@ void NetplayLobby::showCreateDialog() {
         }
         emit createRequested(quint16(port->value()), advertised, password->text(),
                              connection->currentData().toString());
+        if(!state_.value("active").toBool())return;
         dialog->accept();
-        show();
-        raise();
-        activateWindow();
+        if(!setup_)present();
     });
-    dialog->show();
-    password->setFocus();
+    presentSetup(dialog,password);
 }
 
 void NetplayLobby::showJoinDialog() {
+    if(setup_)return;
     auto* dialog = new QDialog(this, Qt::Window | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowSystemMenuHint | Qt::WindowCloseButtonHint);
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowModality(Qt::NonModal);
@@ -407,13 +439,19 @@ void NetplayLobby::showJoinDialog() {
     invite->setObjectName(QStringLiteral("netplayJoinInvite"));
     invite->setEchoMode(QLineEdit::Password);
     invite->setPlaceholderText(t("Вставьте приглашение от хоста"));
+    invite->setMaxLength(4096);
     form->addRow(t("Приглашение:"), invite);
+    if(gamepadVisible()){
+        auto* paste=new QPushButton(t("Вставить приглашение"),dialog);paste->setObjectName("netplayPasteInvite");form->addRow(paste);
+        connect(paste,&QPushButton::clicked,dialog,[invite]{invite->setText(QApplication::clipboard()->text().trimmed());});
+    }
     auto* password = new QLineEdit(dialog);
     password->setObjectName(QStringLiteral("netplayJoinPassword"));
     password->setEchoMode(QLineEdit::Password);
     form->addRow(t("Пароль (если нужен):"), password);
     layout->addLayout(form);
     auto* error = new QLabel(dialog);
+    error->setObjectName("netplaySetupError");
     layout->addWidget(error);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, dialog);
     buttons->button(QDialogButtonBox::Ok)->setText(t("Присоединиться"));
@@ -426,13 +464,11 @@ void NetplayLobby::showJoinDialog() {
             return;
         }
         emit joinRequested(invite->text().trimmed(), password->text());
+        if(!state_.value("active").toBool())return;
         dialog->accept();
-        show();
-        raise();
-        activateWindow();
+        if(!setup_)present();
     });
-    dialog->show();
-    invite->setFocus();
+    presentSetup(dialog,invite);
 }
 
 void NetplayLobby::setLobbyState(const QJsonObject& state) {
@@ -440,7 +476,7 @@ void NetplayLobby::setLobbyState(const QJsonObject& state) {
         state_ = state;
         lobbyStateDirty_ = true;
     }
-    if (lobbyStateDirty_ && isVisible()) applyLobbyState();
+    if (lobbyStateDirty_ && (isVisible()||(gamepadLobby_&&gamepadLobby_->active()))) applyLobbyState();
 }
 
 void NetplayLobby::applyLobbyState() {
@@ -503,6 +539,7 @@ void NetplayLobby::applyLobbyState() {
     allowDownloads_->setEnabled(host);
     linkCable_->setEnabled(host);
     updateModerationButtons();
+    if(gamepadLobby_)gamepadLobby_->refresh();
 }
 
 void NetplayLobby::updateParticipants(const QJsonObject& state) {
@@ -585,8 +622,9 @@ void NetplayLobby::setNetworkQuality(const QJsonObject& quality) {
             if(!id.isEmpty() && ping>=0)qualityPings_.insert(id,{ping,qMax(0,peer.value(QStringLiteral("jitterMs")).toInt())});
         }
     }
-    if(!isVisible())return; // Cache the latest sample while the modeless lobby is closed.
+    if(!isVisible()&&!(gamepadLobby_&&gamepadLobby_->active()))return; // Hidden presentations only cache the sample.
     updateQualitySummary();updateParticipantPings();
+    if(gamepadLobby_)gamepadLobby_->refresh();
 }
 
 void NetplayLobby::updateQualitySummary() {

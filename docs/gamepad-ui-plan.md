@@ -29,6 +29,8 @@
 - [x] 3. Игровые действия, настройки и переназначение управления.
   - [x] Управление: типы устройств/адаптеров, геймпад, клавиатура и кнопки мыши (этап 3г).
 - [ ] 4. Сетевая игра и специальные устройства, включая Pico.
+  - [x] Сетевой интерфейс: создание/вход, лобби, роли, файлы, права, баны и выход.
+  - [ ] Специальные панели Pico внутри режима геймпада.
 - [ ] 5. Полная проверка без мыши, корректности и производительности.
 
 ## Этап 1. Навигация и меню игры
@@ -1581,3 +1583,54 @@ discStateChanged. Извлечение диска сохраняет меню д
 
 - Loading the saved library no longer reports a completed rescan. Actual scan results and transient library messages expire after four seconds using one single-shot timer; new messages replace/restart it, and hiding the panel clears/stops it. No timer runs while idle/hidden.
 - Verified: library_media_tests, gamepad_workflows_tests and game_library_tests passed, including distinction between an actual scan and loading the saved catalog. Linux/Windows builds passed; installed Windows executable matches the package.
+
+### Couch network interface (2026-12-11)
+
+- Completed the network part of stage 4. `Actions → Online` opens the same
+  create/join commands as the desktop menu. The main sidebar keeps its previous
+  length and Library placement. Pico panels remain a separate unfinished part.
+- `GamepadNetplay` projects the existing `NetplayLobby` controls and invokes their
+  existing actions. There is still one `NetplayController`, transport, file worker,
+  synchronization/rollback implementation and session owner. No protocol, core,
+  recording or state format changes.
+- Lobby pages cover roster/readiness/ping, host role assignment (including device
+  labels, multitaps and two-console roles), ROM selection/download/progress/cancel,
+  invitation copying, address retry, command/download permissions, Link Cable,
+  connection quality, disconnect/session ban/permanent ban, stop waiting and exit.
+  Peer pages follow stable IDs; removing a peer closes stale pages. Host-only
+  operations retain the desktop controller's permissions.
+- Create/join reuse the original form validation. Invitation/password fields are
+  masked in both the form and screen keyboard; physical-keyboard entry and a
+  separate Paste invitation command are supported. Advanced connection/address/
+  port controls remain available. Port confirmation opens direct numeric entry;
+  left/right still adjust the value. Failed setup remains on its form with an error.
+- Network settings expose the existing nickname and permanent-ban list/unban
+  actions. Forced disconnect/ban messages use the couch presentation. A multi-ROM
+  archive selected from the network picker uses the existing archive selector
+  through `GamepadForm`, without opening a native desktop dialog.
+- Open lobby pages update existing rows from existing network notifications. No new
+  polling timer, per-frame network work, disk cache or parallel session state was
+  introduced. Hidden lobby widgets defer rendering until reopened. A 1000-update
+  UI check took about 22 ms total with stable object count and role/selection state.
+- Linux verification: `netplay_quality_ui_tests` in RU/EN (setup validation, masked
+  manual/pasted input, permissions, topology changes, ROM picker/cancel, moderation,
+  stale-peer removal, hidden caching and desktop fallback); `gamepad_workflows_tests`;
+  `gamepad_ui_tests` against the real core (settings/unban/nickname, no online menu
+  pause, host game retained on exit). An original two-ROM ZIP fixture additionally
+  checked selecting/loading its second entry without a desktop window.
+- Real-core two-process checks: `gamepad_netplay_session`, `gamepad_netplay_link`
+  and `gamepad_netplay_moderation`. Covered spectator/player transitions, combined
+  inputs, ROM transfer, pause/reset/save/load/rewind, game change, live cable
+  toggles, leave/rejoin/kick, disconnect waiting, session/permanent bans and rejected
+  re-entry. The unchanged desktop two-process scenario also passed.
+- Windows verification: native Windows executables passed the same RU/EN lobby
+  suite and real-core two-process session, Link Cable and moderation scenarios.
+  The actual MainWindow workflow suite passed using Qt's offscreen test platform;
+  it covered menu pause/focus/fullscreen/shared actions and the added network
+  settings/lobby flow. The UI update stress check took about 28 ms / 1000 updates.
+  Presentation screenshots were reviewed in both languages. These checks do not
+  claim an Internet/router traversal test; transport behavior remains unchanged.
+- Final Windows testbuild installed with the standard packaging script; executable,
+  primary/link-peer core modules and RU/EN catalogs match the staged package.
+  User ROMs, saves, settings and local media packs were preserved. No release or
+  version change was made for this development batch.

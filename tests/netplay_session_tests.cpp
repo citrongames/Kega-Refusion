@@ -4,6 +4,13 @@
 #include "input/ControllerTopology.h"
 #include "i18n/Localization.h"
 #include "ui/NetplayLobby.h"
+#include "ui/GamepadMenu.h"
+#include <QMenu>
+#include <QLineEdit>
+#include <QSpinBox>
+#include <QDialogButtonBox>
+#include <QPushButton>
+#include <QTcpServer>
 #include <QApplication>
 #include <QComboBox>
 #include <QTableWidget>
@@ -31,6 +38,24 @@
 #include <stdexcept>
 class NetplayScenario {
 public:
+    inline static GamepadMenu* gamepad=nullptr;
+    inline static bool useGamepad=false;
+
+    static QAction* uiAction(NetplayController& c,const char* name) {
+        gamepad->show();c.showLobby();auto* a=gamepad->findChild<QAction*>(name);
+        if(!a||!a->isEnabled()||!a->isVisible())throw std::runtime_error("gamepad network action unavailable");return a;
+    }
+    static void uiRole(NetplayController& c,quint64 id,const QString& role) {
+        gamepad->show();c.showLobby();
+        auto* menu=gamepad->findChild<QMenu*>("gamepadNetplayRoles"+QString::number(id));
+        if(!menu)throw std::runtime_error("gamepad role page absent");gamepad->openPage(menu);
+        for(auto* a:menu->actions())if(a->data().toString()==role){a->trigger();return;}
+        throw std::runtime_error("gamepad role absent");
+    }
+    static void leave(NetplayController& c) {
+        if(useGamepad&&c.active_)uiAction(c,"netplayLeave")->trigger();else c.leaveSession();
+    }
+
     static void verifyRoleCapacity(NetplayController& c) {
         const auto require=[](bool value,const char* text){if(!value)throw std::runtime_error(text);};
         c.active_=c.hosting_=true;
@@ -138,22 +163,42 @@ public:
         return state;
     }
     static QByteArray debug(NetplayController& c){return QJsonDocument(QJsonObject{{"status",c.status_},{"manifestBytes",c.manifest_.size()},{"localBytes",c.localManifest_.size()},{"download",c.downloading_},{"allowDownload",c.allowDownloads_},{"path",c.gamePath_},{"ready",c.gameReady_},{"appliedEpoch",QString::number(c.applyingEpoch_)}}).toJson(QJsonDocument::Compact);}
-    static void create(NetplayController& c){c.startHost(0,QStringLiteral("127.0.0.1"),{});}
-    static void join(NetplayController& c,const QString& invitation){c.startJoin(invitation,{});}
-    static void share(NetplayController& c){c.lobby_->allowDownloadsRequested(true);}
+    static void create(NetplayController& c){
+        if(!useGamepad){c.startHost(0,QStringLiteral("127.0.0.1"),{});return;}
+        gamepad->show();QTimer::singleShot(0,gamepad,[&]{
+            auto* address=c.lobby_->findChild<QLineEdit*>("netplayAdvertisedAddress");if(!address)throw std::runtime_error("gamepad create absent");
+            address->setText("127.0.0.1");QTcpServer port;port.listen(QHostAddress::LocalHost,0);const auto number=port.serverPort();port.close();
+            c.lobby_->findChild<QSpinBox*>("netplayCreatePort")->setValue(number);
+            auto* button=c.lobby_->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok);button->click();
+        });c.createSession();
+        if(!c.active_||c.lobby_->isVisible())throw std::runtime_error("gamepad create failed or native lobby shown");
+    }
+    static void join(NetplayController& c,const QString& invitation){
+        if(!useGamepad){c.startJoin(invitation,{});return;}
+        gamepad->show();QTimer::singleShot(0,gamepad,[&]{
+            auto* invite=c.lobby_->findChild<QLineEdit*>("netplayJoinInvite");if(!invite)throw std::runtime_error("gamepad join absent");invite->setText(invitation);
+            c.lobby_->findChild<QDialogButtonBox*>()->button(QDialogButtonBox::Ok)->click();
+        });c.joinSession();
+        if(!c.active_||c.lobby_->isVisible())throw std::runtime_error("gamepad join failed or native lobby shown");
+    }
+    static void share(NetplayController& c){if(useGamepad){auto* a=uiAction(c,"netplayAllowDownloads");if(!a->isChecked())a->trigger();}else c.lobby_->allowDownloadsRequested(true);}
     static bool needsDownload(NetplayController& c){return !c.hosting_&&!c.manifest_.isEmpty()&&c.manifest_!=c.localManifest_&&!c.downloading_;}
-    static void download(NetplayController& c){c.lobby_->downloadRomRequested();}
+    static void download(NetplayController& c){if(useGamepad)uiAction(c,"netplayDownloadRom")->trigger();else c.lobby_->downloadRomRequested();}
     static QString invitation(NetplayController& c){return c.invite_;}
     static quint64 ready(NetplayController& c){return c.readyPeers_.isEmpty()?0:*c.readyPeers_.begin();}
     static int role(NetplayController& c,quint64 id){return c.participants_.value(id).value("role").toString()=="spectator"?0:1;}
-    static void assign(NetplayController& c,quint64 id,bool link=false){c.transport_.setRole(id,link?kega::net::Role::Player2:kega::net::Role::Player1);}
+    static void assign(NetplayController& c,quint64 id,bool link=false){if(useGamepad)uiRole(c,id,link?"player2":"player1");else c.transport_.setRole(id,link?kega::net::Role::Player2:kega::net::Role::Player1);}
     static void assignRole(NetplayController& c,quint64 id,int role){c.lobby_->roleRequested(QString::number(id),QStringLiteral("player%1").arg(role));}
-    static void linkCable(NetplayController& c,bool enabled){c.lobby_->linkCableRequested(enabled);}
+    static void linkCable(NetplayController& c,bool enabled){if(useGamepad&&c.hosting_){auto* a=uiAction(c,"netplayLinkCable");if(a->isChecked()!=enabled)a->trigger();}else c.lobby_->linkCableRequested(enabled);}
     static bool linked(NetplayController& c){return c.linkCable_;}
     static bool active(NetplayController& c){return c.active_;}
     static QString storageId(NetplayController& c){return c.storageId_;}
-    static void spectate(NetplayController& c,quint64 id){c.transport_.setRole(id,kega::net::Role::Spectator);}
-    static bool kick(NetplayController& c,quint64 id){return c.transport_.kick(id,false,false);}
+    static void spectate(NetplayController& c,quint64 id){if(useGamepad)uiRole(c,id,"spectator");else c.transport_.setRole(id,kega::net::Role::Spectator);}
+    static bool kick(NetplayController& c,quint64 id){
+        if(!useGamepad)return c.transport_.kick(id,false,false);
+        gamepad->show();c.showLobby();auto* peer=gamepad->findChild<QMenu*>("gamepadNetplayPeer"+QString::number(id));
+        if(!peer)return false;auto* action=peer->findChild<QAction*>("netplayKick");if(!action)return false;action->trigger();return true;
+    }
     static kega::net::NetTransport& transport(NetplayController& c){return c.transport_;}
     static bool finalState(NetplayController& c) {
         return !c.active_ && !c.lobby_->isVisible() && !c.reconnectTimer_.isActive() &&
@@ -161,6 +206,11 @@ public:
             !c.connectionWaiting_ && !c.readinessWaiting_ && !c.transport_.isConnected();
     }
     static void moderate(NetplayController& c,quint64 id,int round) {
+        if(useGamepad){
+            gamepad->show();c.showLobby();auto* peer=gamepad->findChild<QMenu*>("gamepadNetplayPeer"+QString::number(id));
+            auto* action=peer?peer->findChild<QAction*>(round==0?"netplayKick":round==3?"netplayPermanentBan":"netplaySessionBan"):nullptr;
+            if(!action)throw std::runtime_error("moderation action missing");action->trigger();return;
+        }
         if(round==0)c.lobby_->kickRequested(QString::number(id));
         else c.lobby_->banRequested(QString::number(id),round==3);
     }
@@ -173,7 +223,7 @@ public:
     static int localRole(NetplayController& c){return c.localRole_;}
     static int capacity(NetplayController& c){return c.activePlayerCount();}
     static bool waiting(NetplayController& c){return c.connectionWaiting_;}
-    static void stopWaiting(NetplayController& c){c.lobby_->stopWaitingRequested();}
+    static void stopWaiting(NetplayController& c){if(useGamepad)uiAction(c,"netplayStopWaiting")->trigger();else c.lobby_->stopWaitingRequested();}
     static bool abortConnection(NetplayController& c){
         for(auto* socket:c.transport_.findChildren<QSslSocket*>())
             if(socket->state()==QAbstractSocket::ConnectedState&&socket->isEncrypted()){socket->abort();return true;}
@@ -552,7 +602,7 @@ static int moderationScenario(QApplication& app,const QStringList& args) {
         write(scratch.filePath("host.md"),rom());write(scratch.filePath("client.md"),rom());
         QProcess host,client;
         const QString executable=QCoreApplication::applicationFilePath();
-        host.start(executable,{"--moderation-host",args[1],scratch.path(),"--moderation"});
+        QStringList hostArgs{"--moderation-host",args[1],scratch.path(),"--moderation"};if(NetplayScenario::useGamepad)hostArgs.append("--gamepad");host.start(executable,hostArgs);
         if(!host.waitForStarted(5000)){std::fprintf(stderr,"moderation host launch failed: %s\n",qPrintable(host.errorString()));return 1;}
         QByteArray startup;QElapsedTimer ready;ready.start();
         while(!startup.contains("READY")&&ready.elapsed()<10000&&host.state()!=QProcess::NotRunning) {
@@ -564,7 +614,7 @@ static int moderationScenario(QApplication& app,const QStringList& args) {
                 int(host.state()),host.exitCode(),qPrintable(host.errorString()),startup.constData(),host.readAllStandardError().constData());
             if(host.state()!=QProcess::NotRunning){host.kill();host.waitForFinished();}return 1;
         }
-        client.start(executable,{"--moderation-client",args[1],scratch.path(),"--moderation"});
+        QStringList clientArgs{"--moderation-client",args[1],scratch.path(),"--moderation"};if(NetplayScenario::useGamepad)clientArgs.append("--gamepad");client.start(executable,clientArgs);
         if(!client.waitForStarted(5000)){
             std::fprintf(stderr,"moderation client launch failed: %s\n",qPrintable(client.errorString()));
             host.kill();host.waitForFinished();return 1;
@@ -586,8 +636,12 @@ static int moderationScenario(QApplication& app,const QStringList& args) {
     QDir().mkpath(data);
     QSettings settings(data+"/settings.ini",QSettings::IniFormat);
     settings.setValue("netplay/nickname",hosting?"Moderation Host":"Moderation Client");
+    QWidget window;window.resize(1280,800);GamepadMenu gamepad(&window);gamepad.resize(window.size());
     EmulationSession session(args[2],data);
-    NetplayController controller(session,data,settings,nullptr);
+    NetplayController controller(session,data,settings,&window);
+    if(NetplayScenario::useGamepad){NetplayScenario::gamepad=&gamepad;controller.setGamepadMenu(&gamepad);window.show();gamepad.show();
+        QObject::connect(&gamepad,&GamepadMenu::activated,&gamepad,[](QAction* a){a->trigger();});}
+
     const QStringList causes{"kicked","session-ban","session-ban","permanent-ban","permanent-ban","host-stopped"};
     const QStringList messages{
         Localization::text(QStringLiteral("Хост отключил вас от сеанса.")),
@@ -683,7 +737,7 @@ static int moderationScenario(QApplication& app,const QStringList& args) {
                     actionSent=true;actionFrame=frames;actionWait.start();
                 } else if(const auto peer=NetplayScenario::ready(controller)) {
                     actionSent=true;actionFrame=frames;actionWait.start();
-                    if(round==5) {session.setPaused(true);controller.leaveSession();}
+                    if(round==5) {session.setPaused(true);NetplayScenario::leave(controller);}
                     else NetplayScenario::moderate(controller,peer,round);
                 }
             }
@@ -765,12 +819,12 @@ static int moderationScenario(QApplication& app,const QStringList& args) {
         app.exit(1);
     });
     if(hosting)session.loadGame(root+"/host.md");else joinRound();
-    const int result=app.exec();controller.leaveSession();session.shutdown();return result;
+    const int result=app.exec();NetplayScenario::leave(controller);session.shutdown();return result;
 }
 
 void verifyGunRoleLabels() {
     const auto require=[](bool value,const char* text){if(!value)throw std::runtime_error(text);};
-    NetplayLobby lobby;
+    NetplayLobby lobby;lobby.show();
     QJsonObject state{{"active",true},{"host",true},{"playerCount",3},
         {"roleKinds",QJsonArray{0,3,3}},
         {"participants",QJsonArray{QJsonObject{{"id","1"},{"role","player2"}},
@@ -903,7 +957,7 @@ void verifyMultitapFrames() {
 
 int main(int argc,char** argv){
     QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);
-    const auto args=app.arguments();
+    auto args=app.arguments();NetplayScenario::useGamepad=args.removeAll("--gamepad")>0;
     if(args.contains("--multitap"))return multitapScenario(app,args);
     if(args.contains("--quality"))return qualityScenario(app,args);
     if(args.contains("--moderation"))return moderationScenario(app,args);
@@ -924,13 +978,13 @@ int main(int argc,char** argv){
         write(scratch.filePath("host.md"),rom(linkScenario));write(scratch.filePath("renamed.md"),rom(linkScenario));
         auto other=rom(linkScenario);other[0x1000]='X';write(scratch.filePath("other.md"),other);
         QProcess host,client;
-        QStringList hostArguments{"--host",args[1],scratch.path()};if(linkScenario)hostArguments.append("--link");
+        QStringList hostArguments{"--host",args[1],scratch.path()};if(linkScenario)hostArguments.append("--link");if(NetplayScenario::useGamepad)hostArguments.append("--gamepad");
         host.start(args[0],hostArguments);
         if(!host.waitForStarted(5000)){std::fprintf(stderr,"host did not start\n");return 1;}
         QByteArray hostOut;
         for(int i=0;i<20&&!hostOut.contains("READY");++i){host.waitForReadyRead(500);hostOut+=host.readAllStandardOutput();}
-        if(!hostOut.contains("READY")){std::fprintf(stderr,"host startup failed: %s\n",host.readAllStandardError().constData());host.kill();host.waitForFinished();return 1;}
-        QStringList clientArguments{"--client",args[1],scratch.path()};if(linkScenario)clientArguments.append("--link");
+        if(!hostOut.contains("READY")){std::fprintf(stderr,"host startup failed: state=%d exit=%d status=%d error=%s stdout=%s stderr=%s\n",int(host.state()),host.exitCode(),int(host.exitStatus()),qPrintable(host.errorString()),hostOut.constData(),host.readAllStandardError().constData());host.kill();host.waitForFinished();return 1;}
+        QStringList clientArguments{"--client",args[1],scratch.path()};if(linkScenario)clientArguments.append("--link");if(NetplayScenario::useGamepad)clientArguments.append("--gamepad");
         client.start(args[0],clientArguments);
         const bool hostDone=host.waitForFinished(29000);const bool clientDone=client.waitForFinished(5000);
         const auto hostError=host.readAllStandardError(),clientError=client.readAllStandardError();
@@ -941,8 +995,12 @@ int main(int argc,char** argv){
     if(args.size()!=4 && !(args.size()==5 && linkScenario))return 2;
     const bool hosting=args[1]=="--host";const QString root=args[3],data=root+(hosting?"/host-data":"/client-data");QDir().mkpath(data);
     QSettings settings(data+"/settings.ini",QSettings::IniFormat);settings.setValue("netplay/nickname",hosting?"Host":"Client");
+    QWidget window;window.resize(1280,800);GamepadMenu gamepad(&window);gamepad.resize(window.size());
     EmulationSession session(args[2],data);
-    NetplayController controller(session,data,settings,nullptr);
+    NetplayController controller(session,data,settings,&window);
+    if(NetplayScenario::useGamepad){NetplayScenario::gamepad=&gamepad;controller.setGamepadMenu(&gamepad);window.show();gamepad.show();
+        QObject::connect(&gamepad,&GamepadMenu::activated,&gamepad,[](QAction* a){a->trigger();});}
+
     QObject::connect(&controller,&NetplayController::openRomRequested,&session,[&](const QString& p,bool allowPatches){session.loadGame(p,-1,allowPatches);});
     QObject::connect(&session,&EmulationSession::errorOccurred,&app,[&](const QString& e){std::fprintf(stderr,"CORE: %s\n",qPrintable(e));app.exit(1);});
     QObject::connect(&controller,&NetplayController::notice,&app,[&](const QString& e){std::fprintf(stderr,"NOTICE: %s\n",qPrintable(e));});
@@ -1125,7 +1183,7 @@ int main(int argc,char** argv){
                 write(root+"/spectator-rewind",QByteArray("ok"));spectatorRewindAck=true;
             }
             if(!clientLeft&&QFile::exists(root+"/leave-request")){
-                clientLeft=true;controller.leaveSession();
+                clientLeft=true;NetplayScenario::leave(controller);
             }
             if(clientLeft&&clientGameClosed&&!clientRejoined&&QFile::exists(root+"/rejoin-request")){
                 clientRejoined=true;NetplayScenario::join(controller,QString::fromUtf8(read(root+"/invite")));session.loadGame(root+"/other.md");
@@ -1152,5 +1210,5 @@ int main(int argc,char** argv){
     });
     if(hosting)session.loadGame(root+"/host.md");
     else {NetplayScenario::join(controller,QString::fromUtf8(read(root+"/invite")));session.loadGame(root+"/renamed.md");}
-    const int result=app.exec();controller.leaveSession();session.shutdown();return result;
+    const int result=app.exec();NetplayScenario::leave(controller);session.shutdown();return result;
 }
