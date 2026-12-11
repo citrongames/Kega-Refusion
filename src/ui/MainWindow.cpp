@@ -1179,20 +1179,31 @@ void MainWindow::createGamepadMenu() {
         else showGamepadMenu(!gamepadMenuVisible_);
         if(gamepadMenuVisible_){if(gamepadExportPage_)gamepadMenu_->openPage(gamepadExportPage_);gamepadMenu_->useNavigation();}
     });
-    connect(input_, &InputManager::menuNavigated, gamepadMenu_, [this](MenuNavigation navigation){
-        gamepadMenu_->useGamepad();updatePicoHints();
-        if(!gamepadMenuVisible_&&picoWindows_->workspacePenActive()&&navigation==MenuNavigation::Back)picoWindows_->returnToWorkspaceNavigation();
-        else if(!gamepadMenuVisible_&&picoWindows_->workspaceNavigating())picoWindows_->navigate(navigation);
-        else gamepadMenu_->navigate(navigation);
+    // Dispatch outside inputTimer_'s timeout. Actions can run nested event loops
+    // (settings, file picker, confirmation); that same timer cannot reenter its
+    // timeout while it is still delivering a controller event.
+    connect(input_, &InputManager::menuNavigated, this, [this](MenuNavigation navigation){
+        const auto epoch=gamepadNavigationEpoch_;
+        QMetaObject::invokeMethod(this,[this,epoch,navigation]{
+            if(epoch!=gamepadNavigationEpoch_)return;
+            gamepadMenu_->useGamepad();updatePicoHints();
+            if(!gamepadMenuVisible_&&picoWindows_->workspacePenActive()&&navigation==MenuNavigation::Back)picoWindows_->returnToWorkspaceNavigation();
+            else if(!gamepadMenuVisible_&&picoWindows_->workspaceNavigating())picoWindows_->navigate(navigation);
+            else gamepadMenu_->navigate(navigation);
+        },Qt::QueuedConnection);
     });
-    connect(input_, &InputManager::menuConfirmChanged, gamepadMenu_, [this](bool pressed){
-        if(pressed)gamepadMenu_->useGamepad();
-        updatePicoHints();
-        if(!gamepadMenuVisible_&&picoWindows_->workspaceNavigating())picoWindows_->confirm(pressed);
-        else gamepadMenu_->setConfirmPressed(pressed);
+    connect(input_, &InputManager::menuConfirmChanged, this, [this](bool pressed){
+        const auto epoch=gamepadNavigationEpoch_;
+        QMetaObject::invokeMethod(this,[this,epoch,pressed]{
+            if(epoch!=gamepadNavigationEpoch_)return;
+            if(pressed)gamepadMenu_->useGamepad();
+            updatePicoHints();
+            if(!gamepadMenuVisible_&&picoWindows_->workspaceNavigating())picoWindows_->confirm(pressed);
+            else gamepadMenu_->setConfirmPressed(pressed);
+        },Qt::QueuedConnection);
     });
     connect(input_, &InputManager::menuNavigationCancelled, gamepadMenu_, &GamepadMenu::cancelPress);
-    connect(input_, &InputManager::menuNavigationCancelled,this,[this]{if(picoWindows_)picoWindows_->cancelWorkspaceInput();});
+    connect(input_, &InputManager::menuNavigationCancelled,this,[this]{++gamepadNavigationEpoch_;if(picoWindows_)picoWindows_->cancelWorkspaceInput();});
     connect(input_, &InputManager::menuDeviceChanged, gamepadMenu_, &GamepadMenu::setDeviceHints);
     connect(input_, &InputManager::menuDeviceChanged, this, &MainWindow::updatePicoHints);
     refreshGamepadMenu();
@@ -1288,7 +1299,7 @@ void MainWindow::showGamepadMenu(bool visible) {
     if (gamepadMenuVisible_ == visible) return;
     gamepadMenuVisible_ = visible;
     picoWindows_->setWorkspaceSuspended(visible);
-    input_->setMenuNavigation(visible, isActiveWindow());
+    input_->setMenuNavigation(visible, isActiveWindow() || input_->backgroundGamepadEnabled());
     releaseInput(true);
     if (visible) {
         audio_->setMenuSoundsEnabled(gamepadMenu_->soundsEnabled());
@@ -4469,9 +4480,10 @@ void MainWindow::updateInputEnabled() {
     input_->setBackgroundGamepadActive(input_->backgroundGamepadEnabled() &&
         session_.hasGame() && !loading_ && !moviePending_ && !videoExporting_ &&
         !modalActive && !popupActive && !gamepadMenuVisible_ && !picoNavigation && !enabled);
-    input_->setSystemMenuAvailable(isActiveWindow() && !modalActive && !popupActive && !videoExporting_);
+    const bool menuGamepadAllowed=(isActiveWindow() || input_->backgroundGamepadEnabled()) && !modalActive && !popupActive;
+    input_->setSystemMenuAvailable(menuGamepadAllowed && !videoExporting_);
     input_->setPicoPenEnabled(enabled && picoWindows_ && picoWindows_->workspacePenActive());
-    input_->setMenuNavigation(gamepadMenuVisible_ || picoNavigation, isActiveWindow() && !modalActive && !popupActive);
+    input_->setMenuNavigation(gamepadMenuVisible_ || picoNavigation, menuGamepadAllowed);
     input_->poll();
 }
 

@@ -2406,6 +2406,48 @@ void testFullscreenPersistence() {
     }
 }
 
+static void testCouchPadRouting(const QString& corePath,const QString& dataPath) {
+    QSettings settings(QDir(dataPath).filePath("settings.ini"),QSettings::IniFormat);
+    settings.setValue("achievements/enabled",false);settings.setValue("updates/checkOnStartup",false);
+    settings.setValue("ui/startInGamepadMode",true);settings.setValue("input/backgroundGamepad",true);settings.sync();
+    EmulationSession session(corePath,dataPath);MainWindow window(session,dataPath,true);window.show();window.activateWindow();
+    auto* menu=window.findChild<GamepadMenu*>();auto* input=window.findChild<InputManager*>();
+    auto settle=[](int ms=100){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(1);}};
+    VirtualControlsPad pad;settle(150);menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Next);
+    auto* settingsAction=child<QAction>(window,"gamepadSettings");
+    for(int i=0;i<30&&menu->selectedAction()!=settingsAction;++i)menu->navigate(MenuNavigation::Down);
+    require(menu->selectedAction()==settingsAction,"settings action not reachable");
+    bool settingsOpened=false,settingsNavigated=false,finished=false;QPointer<QAction> first;
+    // Deliberately use the real 8-ms polling timer. Calling input.poll() from the
+    // injector would conceal a timeout stuck inside a nested settings event loop.
+    QTimer injector;int step=0;injector.setInterval(100);
+    QObject::connect(&injector,&QTimer::timeout,&window,[&]{
+        switch(step++) {
+        case 0:pad.button(0,true);break;
+        case 1:pad.button(0,false);break;
+        case 2:settingsOpened=menu->activePage()!=nullptr;first=menu->selectedAction();SDL_JoystickSetVirtualHat(pad.joystick,0,SDL_HAT_DOWN);break;
+        case 3:SDL_JoystickSetVirtualHat(pad.joystick,0,SDL_HAT_CENTERED);break;
+        default:settingsNavigated=first&&menu->selectedAction()!=first;injector.stop();if(menu->activePage())menu->navigate(MenuNavigation::Back);finished=true;break;
+        }
+    });injector.start();QElapsedTimer deadline;deadline.start();while(!finished&&deadline.elapsed()<5000)settle(5);
+    require(finished&&settingsOpened,"gamepad did not open settings");
+    QMenu probe;probe.addAction("First");probe.addAction("Second");probe.addAction("Third");menu->openPage(&probe);settle();
+    QWidget outside;outside.setWindowTitle("Focus test");outside.show();outside.activateWindow();settle(150);require(!window.isActiveWindow(),"background focus fixture failed");
+    auto* before=menu->selectedAction();SDL_JoystickSetVirtualHat(pad.joystick,0,SDL_HAT_DOWN);settle();SDL_JoystickSetVirtualHat(pad.joystick,0,SDL_HAT_CENTERED);settle();
+    const bool backgroundMoved=menu->selectedAction()!=before;
+    input->setBackgroundGamepadEnabled(false);settle();before=menu->selectedAction();SDL_JoystickSetVirtualHat(pad.joystick,0,SDL_HAT_DOWN);settle();SDL_JoystickSetVirtualHat(pad.joystick,0,SDL_HAT_CENTERED);settle();
+    require(menu->selectedAction()==before,"disabled background preference still navigates");
+    input->setBackgroundGamepadEnabled(true);settle();
+    QDialog modal(&window);modal.setModal(true);modal.show();settle();before=menu->selectedAction();SDL_JoystickSetVirtualHat(pad.joystick,0,SDL_HAT_DOWN);settle();SDL_JoystickSetVirtualHat(pad.joystick,0,SDL_HAT_CENTERED);settle();
+    require(menu->selectedAction()==before,"modal window did not block couch navigation");modal.close();outside.close();window.activateWindow();settle();
+    std::printf("Couch routing: settings opened=%d navigation=%d background=%d\n",settingsOpened,settingsNavigated,backgroundMoved);
+    require(settingsNavigated,"settings opened from gamepad stopped polling");require(backgroundMoved,"background preference did not enable menu navigation");
+    before=menu->selectedAction();input->menuNavigated(MenuNavigation::Down);input->setMenuNavigation(false);settle();
+    require(menu->selectedAction()==before,"cancelled queued navigation reached a new context");
+    press(*menu,Qt::Key_Down);require(menu->selectedAction()!=before,"keyboard navigation regressed");
+    menu->dismissPage(&probe);session.shutdown();
+}
+
 static void testNetworkRecent(const QString& corePath,const QString& dataPath) {
     QSettings settings(QDir(dataPath).filePath("settings.ini"),QSettings::IniFormat);
     settings.setValue("achievements/enabled",false);settings.setValue("updates/checkOnStartup",false);
@@ -2453,6 +2495,10 @@ int main(int argc, char** argv) {
         Localization::initialize(QString::fromLocal8Bit(argv[1]), data.path());
         require(Localization::currentLanguage() == QLatin1String("en"),
                 "English catalog did not load");
+
+        if (app.arguments().contains(QStringLiteral("--couch-pad-routing"))) {
+            require(argc==4,"couch pad routing test requires core");testCouchPadRouting(QString::fromLocal8Bit(argv[2]),data.path());return 0;
+        }
 
         if (app.arguments().contains(QStringLiteral("--netplay-recent"))) {
             require(argc==4,"recent network ROM test requires core");testNetworkRecent(QString::fromLocal8Bit(argv[2]),data.path());return 0;

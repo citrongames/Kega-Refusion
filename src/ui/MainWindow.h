@@ -202,6 +202,7 @@ private:
     GameView* view_ = nullptr;
     GamepadMenu* gamepadMenu_ = nullptr;
     bool gamepadMode_ = false, gamepadMenuVisible_ = false;
+    quint64 gamepadNavigationEpoch_ = 0;
     QAction* gamepadModeAction_ = nullptr;
     QAction* gamepadResumeAction_ = nullptr;
     QAction* gamepadSlotAction_ = nullptr;
