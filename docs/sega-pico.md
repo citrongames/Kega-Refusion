@@ -44,30 +44,26 @@ shared by Book, Tablet and Devices; switching tabs or accessories does not reset
 and restored on the next launch.
 
 Use the existing menu bindings to select controls. Left/right stays within a row;
-Up/down moves between the header, actions, page controls and sliders. Previous/next
+Up/down moves to the adjacent visible row, choosing the closest horizontal position.
+This also applies to the keyboard and telephone; there are no separate navigation groups. Previous/next
 section switches tabs. Back returns to the current tab, then hides the panels.
 **Zoom** and **Panel width** have separate, labelled sliders.
 
-Select **Control pen** to move the pen with the assigned menu directions (keyboard,
-D-pad or remapped controls), or the right stick. Movement uses Pico sensitivity
-and the stick deadzone. Contact uses the existing
-**Pen contact** binding in Controls → Pico, including its keyboard/gamepad alternatives.
-Menu directions are consumed by the pen, without also pressing game buttons.
-Other Pico bindings continue to work. **Esc**, the assigned menu
-button or **Return to panel** leaves pen control directly; no trip through the main
-menu is needed. Guide/PS/Home uses the existing Menu binding, not a second binding.
-
-**Select a zone** highlights a mapped touch area. Arrows select another zone;
-Confirm holds the pen at its centre until released, and Back returns to the controls.
-This mode uses the same pen input as manual pointing, not a shortcut in the game.
-The button is unavailable on pages without mapped zones. Mouse interaction and page
-zoom/panning remain available.
+Select **Control pen** to move freely over the book or tablet using the assigned
+menu directions or the right stick. Zone outlines are optional visual hints;
+there is no snapping or cycling between zones. Movement uses Pico sensitivity
+and the stick deadzone. Menu **Confirm** presses the pen; **Back** returns to the
+panel (normally A/B on an Xbox controller). The existing **Pen contact** binding
+also works unless it conflicts with a menu action, which takes priority here.
+Esc, the assigned menu button and the on-screen **Return to panel** remain available.
+Mouse hover/click can take over from keyboard or gamepad selection at any time.
+Clicking the page does not change its zoom or viewport size.
 
 Devices show only the identified cartridge's accessories. Keyboard and telephone
 buttons support holding and release on a panel switch, loss of focus or closing.
 For mouse accessories, **Control mouse** uses the same menu directions or right stick for relative movement;
-the pen-contact binding becomes the left mouse button and the red button remains
-the right mouse button. There are also on-screen left/right/middle mouse buttons.
+Confirm (or a nonconflicting pen-contact binding) becomes the left mouse button.
+Back exits mouse control; it takes priority over overlapping game bindings. There are also on-screen left/right/middle mouse buttons.
 Physical mouse capture still uses the game's existing capture setting and Esc.
 
 The game runs while these controller panels are used. The ordinary menu retains

@@ -337,11 +337,22 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
         for(auto* b:wanted)connections.append(QObject::connect(b,&QAbstractButton::pressed,&window,[&,b]{chosen=b;}));
         auto expectSelected=[&](const char* name){chosen=nullptr;pico->confirm(true);pico->cancelWorkspaceInput();if(chosen!=child<QPushButton>(window,name))std::fprintf(stderr,"%s expected %s, selected %s\n",description,name,chosen?qPrintable(chosen->objectName()):"none");require(chosen==child<QPushButton>(window,name),"direction pad neighbour is not the expected visible button");};
         pico->navigate(MenuNavigation::Down);expectSelected("picoDirection0");
-        pico->navigate(MenuNavigation::Down);expectSelected("picoDirection1");
-        pico->navigate(MenuNavigation::Left);expectSelected("picoDirection2");
+        pico->navigate(MenuNavigation::Down);expectSelected("picoDirection2");
         pico->navigate(MenuNavigation::Right);expectSelected("picoDirection3");
         pico->navigate(MenuNavigation::Right);expectSelected("picoDirection4");
         pico->navigate(MenuNavigation::Left);expectSelected("picoDirection3");
+        pico->navigate(MenuNavigation::Down);expectSelected("picoDirection1");
+        pico->navigate(MenuNavigation::Left);expectSelected("picoDirection1");
+        pico->navigate(MenuNavigation::Right);expectSelected("picoDirection1");
+        if(QString::fromLatin1(description)=="phone") {
+            pico->navigate(MenuNavigation::Down);expectSelected("picoAccessory1");
+            pico->navigate(MenuNavigation::Right);expectSelected("picoAccessory2");
+            pico->navigate(MenuNavigation::Down);expectSelected("picoAccessory5");
+            pico->navigate(MenuNavigation::Down);expectSelected("picoAccessory8");
+            pico->navigate(MenuNavigation::Down);expectSelected("picoAccessory0");
+            pico->navigate(MenuNavigation::Down);expectSelected("picoAccessory12");
+            pico->navigate(MenuNavigation::Up);expectSelected("picoAccessory0");
+        }
         QSet<QAbstractButton*> reached;QList<QList<MenuNavigation>> paths{{}};
         for(int i=0;i<paths.size();++i){
             pico->showDevices();pico->navigate(MenuNavigation::Down);
@@ -371,18 +382,41 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     pico->showBook();settle();
     // Down/up returns to the active tab rather than an arbitrary nearby widget.
     pico->navigate(MenuNavigation::Down);pico->navigate(MenuNavigation::Up);pico->confirm(true);pico->confirm(false);
-    require(pico->workspaceNavigating(),"header confirmation accidentally entered pen control");
+    require(pico->workspaceNavigating(),"header confirmation accidentally entered pen control");pico->showBook();settle();
     tap(Qt::Key_Down);require(mask==0,"panel navigation leaked into game");
     pico->navigate(MenuNavigation::Down);pico->navigate(MenuNavigation::Down);
     auto* zoom=child<QSlider>(window,"picoZoom");pico->navigate(MenuNavigation::Right);
     require(zoom->value()==125,"zoom not reachable in navigation order");
     pico->navigate(MenuNavigation::Left);require(zoom->value()==100,"zoom adjustment failed");
+    auto mouseAt=[&](QWidget* target,QEvent::Type type,Qt::MouseButton button=Qt::NoButton,Qt::MouseButtons held=Qt::NoButton){
+        const QPoint global=target->mapToGlobal(target->rect().center());
+        QWidget* hit=panel->childAt(panel->mapFromGlobal(global));require(hit,"mouse hit missing on Pico panel");
+        require(hit==target||target->isAncestorOf(hit),"focus overlay blocks native hit testing");
+        QMouseEvent event(type,QPointF(hit->mapFromGlobal(global)),QPointF(global),button,held,Qt::NoModifier);QApplication::sendEvent(hit,&event);
+    };
+    auto click=[&](QWidget* target){mouseAt(target,QEvent::MouseMove);mouseAt(target,QEvent::MouseButtonPress,Qt::LeftButton,Qt::LeftButton);mouseAt(target,QEvent::MouseButtonRelease,Qt::LeftButton);settle();};
+    auto* tabletTab=child<QPushButton>(window,"picoPanelTab1");
+    mouseAt(tabletTab,QEvent::MouseMove);pico->confirm(true);pico->confirm(false);settle();
+    require(tabletTab->isChecked(),"mouse hover could not take over keyboard-selected tab");
+    for(int tab=0;tab<2;++tab) {
+        click(child<QPushButton>(window,tab?"picoPanelTab1":"picoPanelTab0"));
+        auto* surface=child<QWidget>(window,tab?"picoTabletSurface":"picoBookSurface");
+        zoom->setValue(100);settle();const QSize originalSize=surface->size();
+        click(surface);require(pico->workspacePenActive(),"click did not activate free pen");
+        require(zoom->value()==100&&surface->size()==originalSize,"page/tablet shrank when clicked at minimum zoom");
+        auto* returnButton=child<QPushButton>(window,"picoControlPen");click(returnButton);
+        require(pico->workspaceNavigating(),"mouse return from pen failed");
+        require(surface->size()==originalSize,"page/tablet size changed on return");
+    }
+    click(child<QPushButton>(window,"picoPanelTab0"));
     int movieMode=0;QObject::connect(&session,&EmulationSession::movieStatusChanged,&window,[&](int mode,const QString&,quint64,quint64,double){movieMode=mode;});
     const auto movie=QDir(dataPath).filePath("workspace.krm");session.startMovieRecording(movie);wait([&]{return movieMode==1;},"movie start");
-    child<QPushButton>(window,"picoChooseZone")->click();settle();
-    require(pico->workspaceNavigating()&&!pico->workspacePenActive(),"zone selection not isolated from gameplay");
-    tap(Qt::Key_Right);window.grab().save("build/pico-couch/zone-selection.png");pico->confirm(true);settle(120);pico->confirm(false);settle();
-    pico->navigate(MenuNavigation::Back);require(pico->workspaceVisible()&&pico->workspaceNavigating(),"zone back hid panels");
+    require(!window.findChild<QPushButton*>("picoChooseZone"),"obsolete zone stepping control remains");
+    child<QPushButton>(window,"picoControlPen")->click();settle();
+    pico->movePen(.017,-.023);press(*view,Qt::Key_Return);settle(120);
+    require(mask&(1u<<8),"menu Confirm did not press pen");
+    QKeyEvent confirmUp(QEvent::KeyRelease,Qt::Key_Return,Qt::NoModifier);QApplication::sendEvent(view,&confirmUp);settle();
+    tap(Qt::Key_Escape);require(pico->workspaceVisible()&&pico->workspaceNavigating(),"Back did not release free book cursor");
     next->click();wait([&]{return session.picoPage()==2;},"page not reaching running core");settle(100);
     child<QPushButton>(window,"picoControlPen")->click();settle();require(pico->workspacePenActive(),"pen focus");window.grab().save("build/pico-couch/pen-control.png");
     auto mapping=input->mapping(ConsoleProfile::Pico,0);mapping.setKeyboardBinding(8,0,Qt::Key_J);input->setMapping(ConsoleProfile::Pico,0,mapping);
@@ -424,6 +458,17 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     require(penDy>startY+.02&&mask==0,"remapped menu pad direction leaked or did not move");
     SDL_JoystickSetVirtualButton(joy,3,0);settle();
     input->setMenuMapping(penDevice,InputManager::defaultMenuMapping());
+    SDL_JoystickSetVirtualButton(joy,0,1);settle(100);
+    require((mask&(1u<<8))&&!(mask&1u),"menu Confirm did not exclusively press pen");
+    SDL_JoystickSetVirtualButton(joy,1,1);settle(100);
+    require(pico->workspaceNavigating()&&mask==0,"gamepad Back did not exit pen/release contact");
+    SDL_JoystickSetVirtualButton(joy,0,0);SDL_JoystickSetVirtualButton(joy,1,0);settle();
+    child<QPushButton>(window,"picoControlPen")->click();settle();
+    menuMapping=input->menuMapping(penDevice);input->assignMenuKey(menuMapping,8,Qt::Key_K,true);
+    input->setMenuMapping(penDevice,menuMapping);tap(Qt::Key_K);require(pico->workspaceNavigating(),"remapped keyboard Back did not exit pen");
+    input->setMenuMapping(penDevice,InputManager::defaultMenuMapping());
+    child<QPushButton>(window,"picoControlPen")->click();settle();
+
     // Leaving free control with a held direction must not resurrect it on re-entry.
     press(*view,Qt::Key_Up);settle(60);pico->returnToWorkspaceNavigation();settle();
     stopped=movements;settle(100);require(movements==stopped,"pen moved after returning to navigation");
@@ -431,9 +476,9 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     require(movements==stopped,"old pen key survived routing change");
 
     session.stopMovie();wait([&]{return movieMode==0&&!session.movieFileOperationPending()&&QFileInfo::exists(movie);},"movie save");
-    MovieTape tape;QString error;require(tape.load(movie,error),qPrintable(error));bool gotPage=false,gotPen=false,gotZone=false;int nearFrames=0;
-    for(quint64 frame=0;frame<tape.size();++frame){MovieInput in;require(tape.inputAt(frame,in),"read Pico movie");gotPage|=in.pico[1]==2;gotPen|=(in.pico[2]&3)==3;gotZone|=(in.pico[2]&3)==3&&qFromLittleEndian<quint16>(in.pico.data()+4)==270;if(in.pico[2]&2)++nearFrames;}
-    require(gotPage&&gotPen&&gotZone&&nearFrames>5,"page/pen/selected zone absent from canonical recording");
+    MovieTape tape;QString error;require(tape.load(movie,error),qPrintable(error));bool gotPage=false,gotPen=false,gotFreePen=false;int nearFrames=0;
+    for(quint64 frame=0;frame<tape.size();++frame){MovieInput in;require(tape.inputAt(frame,in),"read Pico movie");gotPage|=in.pico[1]==2;gotPen|=(in.pico[2]&3)==3;gotFreePen|=(in.pico[2]&3)==3&&qFromLittleEndian<quint16>(in.pico.data()+4)>235&&qFromLittleEndian<quint16>(in.pico.data()+4)<250;if(in.pico[2]&2)++nearFrames;}
+    require(gotPage&&gotPen&&gotFreePen&&nearFrames>5,"page/free pen absent from canonical recording");
     session.playMovie(movie);wait([&]{return movieMode==2;},"Pico playback start");settle(200);session.stopMovie();wait([&]{return movieMode==0;},"Pico playback stop");
     // One menu press returns from pen control directly to the panel.
     tap(Qt::Key_Escape);require(pico->workspaceNavigating()&&!menu->isVisible(),"pen exit did not return to panel");
@@ -491,7 +536,7 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
         EmulationSession restoredSession(corePath,dataPath);MainWindow restored(restoredSession,dataPath,true);
         require(restored.findChild<PicoWindows*>()->workspaceWidthPercent()==61,"panel width was not restored by a new window");
     }
-    std::printf("PASS Pico workspace: page/pen movie (%llu frames), replay, menu directions/right stick, remaps/chords/releases, navigation isolation, resize/themes, 300 switches %.2f ms, %d widgets stable\n",(unsigned long long)tape.size(),ms,widgetCount);
+    std::printf("PASS Pico workspace: page/pen movie (%llu frames), replay, menu directions/right stick, Confirm/Back, mouse takeover, stable zoom, rows, remaps/chords/releases, navigation isolation, resize/themes, 300 switches %.2f ms, %d widgets stable\n",(unsigned long long)tape.size(),ms,widgetCount);
     session.shutdown();
 }
 

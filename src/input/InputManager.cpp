@@ -259,7 +259,7 @@ struct InputManager::Impl {
         int instanceId = -1;
         QString key, name, guid;
         QVector<int> captureNeutralAxes;
-        unsigned menuPrevious = 0, menuBlocked = ~0u, picoDirections = 0;
+        unsigned menuPrevious = 0, menuBlocked = ~0u, picoNavigation = 0, picoBlocked = 0, picoPrevious = 0;
         bool menuReleaseGate = false;
         bool guideBlocked = true, guidePrevious = false;
         std::array<bool,2> menuButtonAxisHeld{};
@@ -349,7 +349,7 @@ struct InputManager::Impl {
     int captureInstance = -1, capturePlayer = -1;
     QElapsedTimer captureTimer;
     bool picoPenEnabled=false;
-    std::array<int,8> picoPenKeys{}; // Two held alternatives per menu direction; no event-rate motion.
+    std::array<int,10> picoPenKeys{}; // Two alternatives per direction and menu Confirm.
     QElapsedTimer aimTimer;
     std::array<int, playerCount> paddlePositions{};
     std::array<bool, playerCount> paddlePositionValid{};
@@ -764,7 +764,7 @@ struct InputManager::Impl {
             unsigned directions=0;
             for(int i=0;i<8;++i)if(picoPenKeys[i])directions|=1u<<(i/2);
             // Just like menu navigation, any connected controller can move the pen.
-            for(const auto& pad:devices)directions|=pad->picoDirections;
+            for(const auto& pad:devices)directions|=(pad->picoNavigation&15u);
             if(directions) {
                 x=int(bool(directions&(1u<<int(MenuNavigation::Right))))-int(bool(directions&(1u<<int(MenuNavigation::Left))));
                 y=int(bool(directions&(1u<<int(MenuNavigation::Down))))-int(bool(directions&(1u<<int(MenuNavigation::Up))));
@@ -827,18 +827,19 @@ struct InputManager::Impl {
             matches(SDL_GameControllerGetBindForAxis(device->controller,logical));
     }
     bool penConsumes(const Device* device, int target, const PadBinding& binding) const {
-        if(!picoPenEnabled || !device || !device->picoDirections)return false;
+        if(!picoPenEnabled || !device || !device->picoNavigation)return false;
         const auto it=menuMappings.constFind(device->key);
-        for(int direction=0;direction<4;++direction)if(device->picoDirections&(1u<<direction)) {
+        static constexpr int targets[]={4,5,6,7,0,8};
+        for(int direction=0;direction<6;++direction)if(device->picoNavigation&(1u<<direction)) {
             for(int slot=0;slot<2;++slot) {
                 PadBinding menuBinding;
-                if(it!=menuMappings.cend())menuBinding=it->padBinding(4+direction,slot);
+                if(it!=menuMappings.cend())menuBinding=it->padBinding(targets[direction],slot);
                 else if(!slot)menuBinding.kind=PadBinding::Automatic;
                 if(menuBinding.kind==PadBinding::None || binding.kind==PadBinding::None)continue;
                 if(menuBinding.kind==PadBinding::Automatic && binding.kind==PadBinding::Automatic) {
-                    if(target==4+direction)return true;
+                    if(target==targets[direction])return true;
                 } else if(menuBinding.kind==PadBinding::Automatic) {
-                    if(automaticMatches(device,ConsoleProfile::MegaDrive,4+direction,binding))return true;
+                    if(automaticMatches(device,ConsoleProfile::MegaDrive,targets[direction],binding))return true;
                 } else if(binding.kind==PadBinding::Automatic) {
                     if(automaticMatches(device,profile,target,menuBinding))return true;
                 } else if(menuBinding==binding || (menuBinding.kind==PadBinding::Hat && binding.kind==PadBinding::Hat &&
@@ -989,6 +990,18 @@ struct InputManager::Impl {
             }
         }
     }
+    void pollPicoPen() {
+        if(!picoPenEnabled || !enabled || capture || menuActive)return;
+        for(const auto& device:devices) {
+            const unsigned raw=navigationMask(device.get())&63u;
+            device->picoBlocked&=raw;
+            const unsigned down=device->menuReleaseGate?0u:raw&~device->picoBlocked;
+            const unsigned fresh=down&~device->picoPrevious;
+            device->picoNavigation=down;device->picoPrevious=down;device->menuPrevious=raw;
+            if(fresh)claimMenuOwner(device.get());
+            if(fresh&(1u<<int(MenuNavigation::Back))) {emit owner->menuNavigated(MenuNavigation::Back);return;}
+        }
+    }
     void pollMenu() {
         if (menuReleasePending) {
             menuReleasePending = false;
@@ -1034,11 +1047,6 @@ struct InputManager::Impl {
     }
     void recompute(bool updateAim = false) {
         const auto assigned = assignments();
-        if(picoPenEnabled)for(const auto& device:devices) {
-            device->picoDirections=enabled && !capture && !menuActive && !device->menuReleaseGate
-                ? navigationMask(device.get())&15u : 0u;
-            if(!menuActive)device->menuPrevious=device->picoDirections;
-        }
         std::array<bool, targetCount - 16> nextCommands{};
         for (int player = 0; player < playerCount; ++player) {
             const auto& m = effective(player);
@@ -1052,6 +1060,11 @@ struct InputManager::Impl {
                 if (keys.contains(m.keyboardBinding(target, 0)) || keys.contains(m.keyboardBinding(target, 1)))
                     mask |= (1u << target);
             if ((!enabled && !backgroundGamepadActive) || capture || menuActive || !inputSourceConnected(player)) mask = 0;
+            if(!player && picoPenEnabled && enabled && !capture && !menuActive) {
+                bool confirm=picoPenKeys[8]||picoPenKeys[9];
+                for(const auto& device:devices)confirm|=device->picoNavigation&(1u<<int(MenuNavigation::Confirm));
+                if(confirm)mask|=1u<<8;
+            }
             if (masks[player] != mask) {
                 masks[player] = mask;
                 emit owner->maskChanged(player, mask);
@@ -1765,6 +1778,7 @@ void InputManager::setNetworkInputSourceEnabled(bool enabled) {
 void InputManager::setPicoPenEnabled(bool enabled) {
     if(d->picoPenEnabled==enabled)return;
     d->picoPenEnabled=enabled;d->picoPenKeys.fill(0);d->aimTimer.invalidate();
+    for(const auto& device:d->devices){device->picoNavigation=device->picoPrevious=0;device->picoBlocked=enabled?d->navigationMask(device.get()):0;}
 }
 void InputManager::setEnabled(bool enabled) {
     if (d->enabled == enabled) return;
@@ -1963,6 +1977,7 @@ void InputManager::poll() {
     d->refreshDevices();
     d->updateCapture();
     d->pollSystemMenu();
+    d->pollPicoPen();
     d->pollMenu();
     d->recompute(true);
 }
@@ -2070,8 +2085,8 @@ bool InputManager::picoPenKeyEvent(const QKeyEvent& event) {
     case Qt::Key_Meta:releasedModifier=Qt::MetaModifier;break;
     }
     bool consumed=false;
-    for(int i=0;i<8;++i) {
-        const bool match=chord && d->menuKeys.keyboardBinding(4+i/2,i%2)==chord;
+    for(int i=0;i<10;++i) {
+        const bool match=chord && d->menuKeys.keyboardBinding(i<8?4+i/2:0,i%2)==chord;
         int& held=d->picoPenKeys[i];
         const bool release=held && ((held&~modifiers)==physical || (held&releasedModifier));
         consumed|=match||release;

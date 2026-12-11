@@ -92,7 +92,7 @@ public:
     unsigned mouseButtonMask(unsigned player, unsigned qtButtons) const;
     void setNetworkInputSourceEnabled(bool enabled); // transient local P1 pad source for online pad roles
     void setPicoPenEnabled(bool enabled); // Menu directions + right stick; existing Pico target 8 contact.
-    bool picoPenKeyEvent(const QKeyEvent& event); // Consumes assigned menu directions only in live pen mode.
+    bool picoPenKeyEvent(const QKeyEvent& event); // Consumes assigned menu directions/Confirm only in live pen mode.
     void setEnabled(bool enabled); // foreground keyboard, pad commands, and mouse input
     bool backgroundGamepadEnabled() const;
     void setBackgroundGamepadEnabled(bool enabled); // persistent preference

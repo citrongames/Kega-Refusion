@@ -1180,7 +1180,8 @@ void MainWindow::createGamepadMenu() {
     });
     connect(input_, &InputManager::menuNavigated, gamepadMenu_, [this](MenuNavigation navigation){
         gamepadMenu_->useGamepad();updatePicoHints();
-        if(!gamepadMenuVisible_&&picoWindows_->workspaceNavigating())picoWindows_->navigate(navigation);
+        if(!gamepadMenuVisible_&&picoWindows_->workspacePenActive()&&navigation==MenuNavigation::Back)picoWindows_->returnToWorkspaceNavigation();
+        else if(!gamepadMenuVisible_&&picoWindows_->workspaceNavigating())picoWindows_->navigate(navigation);
         else gamepadMenu_->navigate(navigation);
     });
     connect(input_, &InputManager::menuConfirmChanged, gamepadMenu_, [this](bool pressed){
@@ -4812,6 +4813,11 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             }
         }
         return gamepadMenu_->handleKey(keyEvent);
+    }
+    if(picoWindows_ && picoWindows_->workspacePenActive() && input_->menuKeyAction(*keyEvent)==int(MenuNavigation::Back)) {
+        event->accept();gamepadMenu_->useKeyboard();updatePicoHints();
+        if(event->type()==QEvent::KeyPress&&!keyEvent->isAutoRepeat())picoWindows_->returnToWorkspaceNavigation();
+        return true;
     }
     if(picoWindows_ && picoWindows_->workspacePenActive() && input_->picoPenKeyEvent(*keyEvent)) {
         event->accept();gamepadMenu_->useKeyboard();updatePicoHints();return true;
