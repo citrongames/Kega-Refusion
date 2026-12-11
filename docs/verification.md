@@ -1425,3 +1425,44 @@ compact evidence remain under ignored `build/release-0.40.0/`.
   windows-version-verification.json,updater-check/offline-*.json,
   public-verification.json}. Final archives and recipes retained; disposable
   Windows staging trees removed. User installations and their files unchanged.
+
+
+## 0.60.0 release candidate — 2026-12-11
+
+- Prepared from `af47b859ef704a0fb7cae89acd7dc1fa7416872c`, with CMake version
+  `0.60.0` and Release configurations on both platforms. This documentation commit
+  records the result; it does not change the binaries or their source commit.
+- The user approved the English notes, including direct links to optional Pico
+  pages, artwork packs, LaunchBox metadata and setup guides. Preserved the exact
+  approved body in `docs/release-notes-0.60.0.md`; all seven linked URLs returned
+  HTTP 200. No downloaded media packs or page images are bundled.
+- Windows archive: embedded application version checked, every packaged manifest
+  hash and ZIP CRC checked; primary/link-peer core modules match. Windows program
+  execution was not part of this release check.
+- Linux archive: Debian 12 / GCC 12 / Qt 6.4.2, packaging glibc ceiling **2.36**;
+  the extracted launcher reports `Kega Refusion 0.60.0` in an isolated environment.
+- Native frontend/core CTest suite: **86/86 passed** (119.10 seconds), including
+  gamepad menus, Pico workspace, Lua controls, localization, netplay, recordings,
+  TAS, rewind, input and update installation. Standalone 32X checks passed with
+  the interpreter (**9/9**) and DRC enabled (**10/10**).
+- Built the actual `v0.51.1` archive installer sources and applied the new packages
+  to isolated copies of the published 0.51.1 Windows and Linux distributions.
+  The old package hashes match GitHub's published digests. Both layouts upgraded;
+  all 15 user-data sentinels per platform and an edited bundled Pico zone survived.
+  Linux version checks before/after reported 0.51.1 and 0.60.0. This exercises the
+  installer code and archive layouts, not a native Windows helper process.
+- Both packages include **424 Pico zone files, 10 documents and 11 Lua files**;
+  all contents match their manifests (526 Windows / 629 Linux managed entries).
+- Corresponding source archive: **2,700 file checksums**, 1,406 tracked project
+  files, 831 prepared core files, 111 managed core patches and 30 dependency
+  source artifacts. Independently reconstructed core sources match the Windows
+  and Debian builds; dependency sources and binary provenance were verified.
+- GitHub draft release **478057491** contains all five required assets. Uploaded
+  sizes and SHA-256 digests match the local archives, `SHA256SUMS.txt` and generated
+  `update.json`. Metadata contains the exact approved body and canonical final
+  versioned binary URLs.
+- **Not published.** The public latest release remains `v0.51.1`; updater discovery
+  of 0.60.0 and public asset downloads must be checked only after a separate user
+  command authorizes publication. No public `v0.60.0` tag was pushed in preparation.
+- Evidence: ignored `build/release-0.60.0/` build/test logs, package/source reports,
+  old-installer upgrade reports, approved-notes hash and draft verification.
