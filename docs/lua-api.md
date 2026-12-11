@@ -14,6 +14,23 @@ resolved from the folder containing `settings.ini`. Absolute paths are stored
 separately for Windows and Linux. Both language versions of this guide ship in
 the emulator's `docs` folder.
 
+## Gamepad interface
+
+Open **Actions → Scripts** to select a `.lua` file, run, stop or restart it,
+remove it from the list, or read its log. This uses the same scripts and runtime
+as the desktop window.
+
+**Script windows** presents each script-created window as a submenu. Buttons,
+checkboxes, text fields, numeric values and selection lists work with the same
+callbacks; labels and group headings remain readable. Left/Right adjusts a
+numeric value. Text fields open the on-screen keyboard. Graphs remain available
+in desktop mode and are omitted from these menus.
+
+Back leaves a submenu without closing the script window. Use **Close window**
+to notify the script that its window was closed. Switching interface modes
+preserves the controls and their values; native script windows are hidden in
+gamepad mode. No changes to existing scripts are required.
+
 ## Events and lifecycle
 
 `emu.language` is the effective application language code (for example `"en"` or

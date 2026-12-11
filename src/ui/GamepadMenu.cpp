@@ -360,7 +360,7 @@ bool GamepadMenu::hasSubmenu(const QAction* action) {
     return action && (action->menu() || action->property("gamepadOpensPage").toBool());
 }
 QString GamepadMenu::actionCaption(const QAction* action) {
-    QString text=action->text().section(QLatin1Char('\t'),0,0);text.remove(QLatin1Char('&'));
+    QString text=action->text().section(QLatin1Char('\t'),0,0);if(!action->property("gamepadLiteralText").toBool())text.remove(QLatin1Char('&'));
     if(hasSubmenu(action) && !action->property("gamepadModelIndex").isValid()) {
         if(text.endsWith(QChar(0x2026)))text.chop(1);
         else if(text.endsWith("..."))text.chop(3);
@@ -586,7 +586,7 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             auto* page=depth>pages_.size()?departingMenu_.data():pages_[depth-1].menu.data();
             QString heading=page?page->property("gamepadHeading").toString():QString();
             if(heading.isEmpty())heading=page?page->title():Localization::text(QStringLiteral("Назад"));
-            heading.remove(QLatin1Char('&'));
+            if(!page || !page->menuAction()->property("gamepadLiteralText").toBool())heading.remove(QLatin1Char('&'));
             label(QRect(column.x()+margin,int(119*s),column.width()-2*margin,int(40*s)),heading,accent);
         }else for(int i=0;i<2;++i) {
             QRect tab(column.x()+margin+i*(column.width()-2*margin)/2,int(119*s),(column.width()-2*margin)/2,int(40*s));

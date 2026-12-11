@@ -43,6 +43,7 @@ class DebugGraphicsDialog;
 class DebugMemoryDialog;
 class DebugWatchDialog;
 class LuaScriptsDialog;
+class GamepadScripts;
 class ScriptPanelManager;
 class PicoWindows;
 struct DebugProjectOperation;
@@ -255,6 +256,7 @@ private:
     QAction* debugMemoryAction_ = nullptr;
     DebugWatchDialog* debugWatchDialog_ = nullptr;
     LuaScriptsDialog* luaScriptsDialog_ = nullptr;
+    GamepadScripts* gamepadScripts_ = nullptr;
     ScriptPanelManager* scriptPanels_ = nullptr;
     ScriptDebugAnnotations scriptAnnotations_;
     QAction* debugWatchAction_ = nullptr;

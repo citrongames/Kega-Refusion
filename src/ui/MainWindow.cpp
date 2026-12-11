@@ -5,6 +5,7 @@
 #include "GamepadForm.h"
 #include "GamepadDialogs.h"
 #include "GamepadControls.h"
+#include "GamepadScripts.h"
 #include "GamepadLibrary.h"
 #include <QGridLayout>
 #include "CpuDebuggerDialog.h"
@@ -792,16 +793,13 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     const QByteArray geometry = settings_.value(QStringLiteral("window/geometry")).toByteArray();
     if (!geometry.isEmpty()) restoreGeometry(geometry);
 
+    scriptPanels_=new ScriptPanelManager(this);
+    scriptPanels_->setGamepadMode(gamepadMode_);
+    connect(scriptPanels_, &ScriptPanelManager::eventRequested, this, [this](const ScriptUiEvent& event) {
+        if (!session_.postScriptUiEvent(event)) scriptPanels_->rejectEvent(event);
+    });
     connect(&session_, &EmulationSession::scriptUiReady, this, [this] {
-        const auto snapshot=session_.takeScriptUiSnapshot();
-        if (!scriptPanels_ && !snapshot.windows.isEmpty()) {
-            scriptPanels_=new ScriptPanelManager(this);
-            connect(scriptPanels_, &ScriptPanelManager::eventRequested, this,
-                    [this](const ScriptUiEvent& event) {
-                if (!session_.postScriptUiEvent(event)) scriptPanels_->rejectEvent(event);
-            });
-        }
-        if (scriptPanels_) scriptPanels_->applySnapshot(snapshot);
+        scriptPanels_->applySnapshot(session_.takeScriptUiSnapshot());
     });
     connect(&session_, &EmulationSession::scriptsReady, this, [this] {
         auto updates=session_.takeScriptUpdates();
@@ -1056,6 +1054,8 @@ void MainWindow::createGamepadMenu() {
     auto* inputMovies=actions->addMenu(Localization::text(QStringLiteral("Ввод")));
     inputMovies->setObjectName(QStringLiteral("gamepadMoviesMenu"));
     for(auto* action:{movieRecordAction_,moviePlayAction_,movieResumeAction_,movieTakeoverAction_,movieRerecordAction_,movieStopAction_})inputMovies->addAction(action);
+    auto* scriptsAction=findChild<QAction*>(QStringLiteral("luaScriptsAction"));
+    scriptsAction->setProperty("gamepadOpensPage",true);actions->addAction(scriptsAction);
     actions->addMenu(videoMenu_);actions->addAction(findChild<QAction*>(QStringLiteral("achievementsAction")));actions->addAction(cheatsAction_);
     cheatsAction_->setProperty("gamepadOpensPage",true);
     findChild<QAction*>(QStringLiteral("achievementsAction"))->setProperty("gamepadOpensPage",true);
@@ -1281,6 +1281,8 @@ void MainWindow::setGamepadMode(bool enabled) {
     if (gamepadMode_ == enabled) return;
     gamepadMode_ = enabled;
     picoWindows_->setGamepadMode(enabled,view_);
+    if(scriptPanels_)scriptPanels_->setGamepadMode(enabled);
+    if(enabled&&luaScriptsDialog_)luaScriptsDialog_->hide();
     settings_.setValue(QStringLiteral("ui/startInGamepadMode"),enabled);
     const QSignalBlocker blocker(gamepadModeAction_);
     gamepadModeAction_->setChecked(enabled);
@@ -2266,6 +2268,10 @@ void MainWindow::showLuaScripts() {
         });
     }
     luaScriptsDialog_->setExecutionAvailable(session_.hasGame() && !loading_ && !achievementsHardcore_ && !videoExporting_);
+    if(gamepadMode_) {
+        if(!gamepadScripts_)gamepadScripts_=new GamepadScripts(*gamepadMenu_,*luaScriptsDialog_,*scriptPanels_);
+        showGamepadMenu(true);gamepadScripts_->open();return;
+    }
     luaScriptsDialog_->show();
     luaScriptsDialog_->raise();
     luaScriptsDialog_->activateWindow();

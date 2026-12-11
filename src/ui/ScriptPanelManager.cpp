@@ -129,6 +129,64 @@ public:
         return owner == owner_ && run == run_ && handle == handle_;
     }
 
+    void present() {
+        if (manager_.gamepadMode_ || closingSequence_) return;
+        if (!opened_) { opened_ = true; open(); }
+        else show();
+    }
+    bool closing() const { return closingSequence_ != 0; }
+    ScriptUiWindow snapshot() const {
+        ScriptUiWindow result;result.owner=owner_;result.run=run_;result.handle=handle_;result.title=windowTitle();
+        for (const auto& widget : controls_) {
+            auto control=widget.model;control.points.clear();
+            control.enabled=widget.widget->isEnabled();
+            switch(control.kind) {
+            case ScriptUiKind::Checkbox: control.value=static_cast<QCheckBox*>(widget.editor)->isChecked();break;
+            case ScriptUiKind::Text: control.value=static_cast<QLineEdit*>(widget.editor)->text();break;
+            case ScriptUiKind::Number: control.value=static_cast<PanelNumber*>(widget.editor)->value();break;
+            case ScriptUiKind::Select: control.value=static_cast<QComboBox*>(widget.editor)->currentIndex()+1;break;
+            default:break;
+            }
+            result.controls.append(std::move(control));
+        }
+        return result;
+    }
+    bool activate(const ScriptUiEvent& event) {
+        if(retired_ || closingSequence_) return false;
+        if(event.kind==ScriptUiEventKind::Close) { close();return true; }
+        for(auto& c:controls_)if(c.model.id==event.control) {
+            if(!c.widget->isEnabled())return false;
+            if(c.model.kind==ScriptUiKind::Button && event.kind==ScriptUiEventKind::Click) {
+                static_cast<QPushButton*>(c.editor)->click();return true;
+            }
+            if(event.kind!=ScriptUiEventKind::Change)return false;
+            switch(c.model.kind) {
+            case ScriptUiKind::Checkbox:
+                static_cast<QCheckBox*>(c.editor)->setChecked(event.value.toBool());break;
+            case ScriptUiKind::Text: {
+                const auto text=event.value.toString();
+                if(text.toUtf8().size()>ScriptUiLimits::MaxTextBytes)return false;
+                auto* field=static_cast<QLineEdit*>(c.editor);field->setText(text);
+                field->setModified(true);emit field->editingFinished();break;
+            }
+            case ScriptUiKind::Number: {
+                bool ok=false;const double number=event.value.toDouble(&ok);
+                if(!ok || !std::isfinite(number) || number<c.model.minimum || number>c.model.maximum)return false;
+                static_cast<PanelNumber*>(c.editor)->setValue(number);break;
+            }
+            case ScriptUiKind::Select: {
+                bool ok=false;const int index=event.value.toInt(&ok)-1;
+                auto* selector=static_cast<QComboBox*>(c.editor);
+                if(!ok || index<0 || index>=selector->count())return false;
+                selector->setCurrentIndex(index);emit selector->activated(index);break;
+            }
+            default:return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
     void open() {
         limitSize(parentWidget()->screen());
         const int scrollWidth = style()->pixelMetric(QStyle::PM_ScrollBarExtent);
@@ -162,13 +220,13 @@ public:
             if (newEpoch || control.pendingSequence <= window.acknowledged) control.pendingSequence = 0;
             updateControl(control, window.controls[i], rebuild, newEpoch);
         }
-        if (reopen && isHidden()) show();
+        if (reopen && isHidden()) present();
     }
 
     void reject(const ScriptUiEvent& event) {
         if (event.kind == ScriptUiEventKind::Close && closingSequence_ == event.sequence) {
             closingSequence_ = 0;
-            if (isHidden()) show();
+            if (isHidden()) present();
         }
         if (event.kind != ScriptUiEventKind::Change) return;
         for (auto& control : controls_) {
@@ -197,6 +255,7 @@ protected:
             }
         }
         event->accept();
+        emit manager_.panelsChanged();
     }
 
 private:
@@ -408,7 +467,7 @@ private:
     QScrollArea* const scroll_;
     QVector<ControlWidget> controls_;
     quint64 closingSequence_ = 0;
-    bool retired_ = false, applying_ = false;
+    bool retired_ = false, applying_ = false, opened_ = false;
 };
 
 ScriptPanelManager::ScriptPanelManager(QWidget* parent)
@@ -435,7 +494,7 @@ void ScriptPanelManager::applySnapshot(const ScriptUiSnapshot& snapshot) {
             auto* window = new PanelWindow(*this, state);
             windows_.append(window);
             window->apply(state, false);
-            window->open();
+            window->present();
         } else {
             auto* window = *existing;
             previous.erase(existing);
@@ -444,6 +503,7 @@ void ScriptPanelManager::applySnapshot(const ScriptUiSnapshot& snapshot) {
         }
     }
     for (auto* window : previous) window->retire();
+    emit panelsChanged();
 }
 
 void ScriptPanelManager::rejectEvent(const ScriptUiEvent& event) {
@@ -451,6 +511,7 @@ void ScriptPanelManager::rejectEvent(const ScriptUiEvent& event) {
     for (auto* window : windows_) {
         if (window->matches(event.owner, event.run, event.window)) {
             window->reject(event);
+            emit panelsChanged();
             return;
         }
     }
@@ -461,6 +522,27 @@ bool ScriptPanelManager::ownsWindow(const QWidget* widget) const {
         for (auto* window : windows_) {
             if (current == window) return true;
         }
+    }
+    return false;
+}
+
+void ScriptPanelManager::setGamepadMode(bool enabled) {
+    if(gamepadMode_==enabled)return;
+    gamepadMode_=enabled;
+    for(auto* window:windows_) { if(enabled)window->hide();else window->present(); }
+    emit panelsChanged();
+}
+ScriptUiSnapshot ScriptPanelManager::controlsSnapshot() const {
+    ScriptUiSnapshot result;result.revision=revision_;result.epoch=epoch_;
+    for(const auto* window:windows_)if(!window->closing())result.windows.append(window->snapshot());
+    return result;
+}
+bool ScriptPanelManager::activateControl(const ScriptUiEvent& event) {
+    if(event.epoch!=epoch_)return false;
+    for(auto* window:windows_)if(window->matches(event.owner,event.run,event.window)) {
+        const bool accepted=window->activate(event);
+        if(accepted)emit panelsChanged();
+        return accepted;
     }
     return false;
 }

@@ -573,10 +573,10 @@ LuaScriptsDialog::LuaScriptsDialog(QWidget* parent)
     connect(run_, &QPushButton::clicked, this, &LuaScriptsDialog::startScript);
     connect(stop_, &QPushButton::clicked, this, &LuaScriptsDialog::stopScript);
     connect(restart_, &QPushButton::clicked, this, &LuaScriptsDialog::startScript);
-    connect(remove_, &QPushButton::clicked, this, &LuaScriptsDialog::removeScript);
+    connect(remove_, &QPushButton::clicked, this, [this] { removeScript(); });
     connect(save_, &QPushButton::clicked, this, [this] { saveScript(); });
     connect(external_, &QPushButton::clicked, this, [this] { saveScript(true); });
-    connect(clear, &QPushButton::clicked, log_, &QListWidget::clear);
+    connect(clear, &QPushButton::clicked, this, &LuaScriptsDialog::clearLog);
     connect(editorToggle_, &QToolButton::toggled, this, &LuaScriptsDialog::setEditorExpanded);
     connect(scripts_, &QTreeWidget::currentItemChanged, this, &LuaScriptsDialog::selectScript);
     connect(log_, &QListWidget::itemActivated, this, &LuaScriptsDialog::jumpToError);
@@ -759,12 +759,12 @@ void LuaScriptsDialog::stopScript() {
     emit commandRequested({ScriptAction::Stop, script->id, script->path, {}, {}});
 }
 
-void LuaScriptsDialog::removeScript() {
+void LuaScriptsDialog::removeScript(bool discardEdits) {
     const auto* script = selected();
     if (!script || script->activity != Activity::Idle || script->status == ScriptStatus::Running) return;
     const quint64 id = script->id;
     auto* item = script->item;
-    if (script->dirty && QMessageBox::question(this, windowTitle(),
+    if (script->dirty && !discardEdits && QMessageBox::question(this, windowTitle(),
             text("Убрать скрипт %1 и потерять несохранённые правки?").arg(item->text(0)),
             QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Discard)
         return;
@@ -886,6 +886,7 @@ void LuaScriptsDialog::addLog(const ScriptUpdate& update) {
     if (update.status == ScriptStatus::Error)
         item->setIcon(style()->standardIcon(QStyle::SP_MessageBoxWarning));
     if (atBottom) log_->scrollToBottom();
+    emit logChanged();
 }
 
 void LuaScriptsDialog::setExecutionAvailable(bool available) {
@@ -961,4 +962,41 @@ void LuaScriptsDialog::updateControls() {
     save_->setEnabled(editable && script->dirty);
     external_->setEnabled(editable);
     availability_->setVisible(!executionAvailable_);
+    emit scriptsChanged();
+}
+
+QList<LuaScriptsDialog::ScriptView> LuaScriptsDialog::scriptViews() const {
+    QList<ScriptView> result;
+    for (const auto& script : entries_) {
+        const bool idle = script.activity == Activity::Idle;
+        const bool running = script.status == ScriptStatus::Running;
+        result.append({script.id, script.item->text(0), script.path, script.item->text(1),
+            idle && executionAvailable_ && !running,
+            script.activity == Activity::Starting || (idle && running),
+            idle && executionAvailable_ && running, idle && !running, script.dirty});
+    }
+    return result;
+}
+QStringList LuaScriptsDialog::logMessages() const {
+    QStringList result;
+    for (int i=0;i<log_->count();++i) result.append(log_->item(i)->text());
+    return result;
+}
+QString LuaScriptsDialog::scriptsDirectory() const { return scriptsDirectory_ ? scriptsDirectory_() : QString{}; }
+void LuaScriptsDialog::clearLog() { log_->clear(); emit logChanged(); }
+bool LuaScriptsDialog::perform(quint64 id, Operation operation, bool discardEdits) {
+    const auto views = scriptViews();
+    for (const auto& view : views) if (view.id == id) {
+        if ((operation == Operation::Run && !view.canRun && !view.canRestart) ||
+            (operation == Operation::Stop && !view.canStop) ||
+            (operation == Operation::Remove && (!view.canRemove || (view.dirty && !discardEdits)))) return false;
+        scripts_->setCurrentItem(entry(id)->item);
+        switch (operation) {
+        case Operation::Run: startScript(); break;
+        case Operation::Stop: stopScript(); break;
+        case Operation::Remove: removeScript(discardEdits); break;
+        }
+        return true;
+    }
+    return false;
 }

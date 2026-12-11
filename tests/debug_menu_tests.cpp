@@ -2491,6 +2491,7 @@ static void testNetworkRecent(const QString& corePath,const QString& dataPath) {
 }
 
 #include "GamepadAcceptance.h"
+#include "GamepadLuaTests.h"
 
 int main(int argc, char** argv) {
     PresentationTraceApplication app(argc, argv);
@@ -2509,6 +2510,14 @@ int main(int argc, char** argv) {
         Localization::initialize(QString::fromLocal8Bit(argv[1]), data.path());
         require(Localization::currentLanguage() == QLatin1String("en"),
                 "English catalog did not load");
+
+        if (app.arguments().contains(QStringLiteral("--couch-lua"))) {
+            testGamepadLua(data.path());return 0;
+        }
+
+        if (app.arguments().contains(QStringLiteral("--couch-lua-session"))) {
+            require(argc==4,"Lua session test needs core");testGamepadLuaSession(QString::fromLocal8Bit(argv[2]),data.path());return 0;
+        }
 
         if (app.arguments().contains(QStringLiteral("--couch-acceptance"))) {
             require(argc==4,"acceptance requires core");testCouchAcceptance(QString::fromLocal8Bit(argv[2]),data.path());return 0;

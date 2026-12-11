@@ -2074,6 +2074,9 @@
     "Выбрать зону": "Select a zone",
     "Масштаб: %1%": "Zoom: %1%",
     "Ширина панели: %1%": "Panel width: %1%",
-    "На этой странице нет размеченных зон": "No touch zones mapped on this page"
+    "На этой странице нет размеченных зон": "No touch zones mapped on this page",
+    "Окна скриптов": "Script windows",
+    "Закрыть окно": "Close window",
+    "Текст слишком длинный.": "The text is too long."
   }
 }

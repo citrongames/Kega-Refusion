@@ -7,6 +7,24 @@ user approved continuing Phase 4 with a native API and bilingual documentation,
 explicitly dropping compatibility adapters. Undelivered capabilities remain
 planned work and are not advertised as shipped functionality.
 
+## Gamepad interface (2026-12-11)
+
+Implemented the requested presentation adapter: Actions → Scripts uses the
+existing loader, script entries, commands and bounded log. Script windows become
+submenus for buttons, checkboxes, text, numbers, selectors and readable labels;
+rows are flattened and graphs stay desktop-only. Switching modes retains values
+and pending event acknowledgement. Back navigates; Close window sends the same
+close event as the desktop window. No Lua API/core/state-format changes.
+
+Validation: Linux offscreen suite (seven tests) and native Windows couch control
+and real-core tests passed. Generated original ROM/script fixtures cover loading,
+run/restart/stop, actual SDL input callbacks while menu-paused, game changes,
+mode changes, pending edits/acknowledgements/rejections, epoch changes, stale page
+removal and bounded QObject reuse through 300 updates. Windows desktop panel test
+passes with the Qt Fusion test style; with the default native test style,
+the popup-ownership assertion also fails in the preceding commit's test binary.
+English/Russian catalogs checked; bilingual packaged API guides updated.
+
 ## Progress and direction
 
 - [x] Research reference APIs and inspect the current host architecture.

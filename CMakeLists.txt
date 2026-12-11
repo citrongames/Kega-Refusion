@@ -160,6 +160,7 @@ add_executable(KegaRefusion WIN32
     src/ui/MainWindow.cpp src/ui/MainWindow.h
     src/ui/PicoWindows.cpp src/ui/PicoWindows.h src/pico/Book.cpp src/pico/Book.h
     src/ui/LuaScriptsDialog.cpp src/ui/LuaScriptsDialog.h
+    src/ui/GamepadScripts.cpp src/ui/GamepadScripts.h
     src/ui/ScriptPanelManager.cpp src/ui/ScriptPanelManager.h
     src/ui/DebugDialogs.cpp src/ui/DebugDialogs.h
     src/ui/CpuDebuggerDialog.cpp src/ui/CpuDebuggerDialog.h
@@ -284,6 +285,8 @@ if(BUILD_TESTING)
         target_link_libraries(debug_menu_tests PRIVATE iphlpapi ws2_32 psapi)
     endif()
     add_test(NAME debug_menu_tests COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}")
+    add_test(NAME couch_lua COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}" --couch-lua)
+    set_tests_properties(couch_lua PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     set_tests_properties(debug_menu_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME fullscreen_persistence COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}" --fullscreen-persistence)
     set_tests_properties(fullscreen_persistence PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
@@ -296,6 +299,9 @@ if(BUILD_TESTING)
         set_tests_properties(pico_workspace PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         add_test(NAME couch_pad_routing COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
             "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --couch-pad-routing)
+        add_test(NAME couch_lua_session COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
+            "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --couch-lua-session)
+        set_tests_properties(couch_lua_session PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
         add_test(NAME couch_acceptance COMMAND debug_menu_tests "${CMAKE_SOURCE_DIR}"
             "${CMAKE_BINARY_DIR}/core/genesis_plus_gx_libretro${CMAKE_SHARED_LIBRARY_SUFFIX}" --couch-acceptance)
         set_tests_properties(couch_pad_routing couch_acceptance PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")

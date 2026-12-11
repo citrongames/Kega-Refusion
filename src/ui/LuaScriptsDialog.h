@@ -29,7 +29,22 @@ public:
     void discardPendingStarts();
     bool confirmDiscardEdits();
 
+    struct ScriptView {
+        quint64 id = 0;
+        QString name, path, status;
+        bool canRun = false, canStop = false, canRestart = false, canRemove = false, dirty = false;
+    };
+    enum class Operation { Run, Stop, Remove };
+    QList<ScriptView> scriptViews() const;
+    QStringList logMessages() const;
+    QString scriptsDirectory() const;
+    void addScript(const QString& path);
+    bool perform(quint64 id, Operation operation, bool discardEdits = false);
+    void clearLog();
+
 signals:
+    void scriptsChanged();
+    void logChanged();
     void commandRequested(const ScriptCommand& command);
 
 private:
@@ -54,10 +69,9 @@ private:
     void storeEditor();
     void showSource(const Entry* entry);
     void openScript();
-    void addScript(const QString& path);
     void startScript();
     void stopScript();
-    void removeScript();
+    void removeScript(bool discardEdits = false);
     void saveScript(bool openEditor = false);
     void setEditorExpanded(bool expanded);
     void jumpToError(QListWidgetItem* item);
