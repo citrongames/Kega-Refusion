@@ -76,3 +76,11 @@
 - Follow [the agreed gamepad interface plan](docs/gamepad-ui-plan.md) when this work is authorized; update the phase checklist and validation evidence.
 - The approved design is a shelf for recent games, a list for the full library, and a DuckStation-style in-game menu. Keep the desktop interface and reuse the same session, commands, settings and input services.
 - The plan was preserved on 2026-12-06 and implementation was authorized on 2026-12-07. Continue in phase order and record actual coverage. Do not treat the mockups or later library/settings phases as implemented features.
+
+
+## Android port roadmap
+
+- Follow [the agreed Android ARM64 port plan](docs/android-port-plan.md) when Android work is authorized.
+- First target: ARM64 Android with a physical gamepad, landscape display and the existing gamepad interface.
+- Keep one shared core and existing emulator services; isolate only platform integration. Do not fork console logic or recreate the gamepad UI.
+- The plan was preserved on 2026-12-11. Implementation is not authorized by preserving this plan; wait for a separate user command.
