@@ -257,3 +257,115 @@ readable with the existing advisory version warning.
 Logs, temporary harnesses and extracted PCM stay under ignored
 `build/pico-anpanman-audio/`. No ROM, user recording or extracted game audio is
 included in the repository or release package.
+
+## Remaining Anpanman speech: nested refill — 2026-12-11
+
+**Status: diagnosed in emulated execution, no hardware-correct general fix
+established.** The user declined a per-ROM BPS workaround; do not silently add
+one or change interrupt priority to accommodate this game. The earlier held
+RESET correction remains in place. This investigation changes no runtime code.
+
+Baseline: `525b9f3`. The second supplied recording,
+`Anpanman Pico - Waku Waku Pan Koujou (Japan) (Rev 1)_2026-12-11_15-55-39-708.krm`,
+contains 66,056 frames at 59.922743 Hz (18m22s). Reported positions are **7:51 and
+11:00 minutes**, not seconds. Its SHA-256 is `f83602e12e0def8e263533a1e6dd2241b3b723ef9d90df6c2b21ab729522cd6a`.
+The ROM identity is the same as the previous section.
+
+### 7:51: compressed data is duplicated before decoding
+
+The existing debugger's CPU write watchpoints show a refill interrupt at the
+end of frame 28161. IRQ3 calls the routine at `$026C36`; its copy loop is
+`$026C8A`, and the saved source pointer/remaining length are only committed
+at `$026C90` / `$026C96`. VBlank IRQ6 interrupts this loop. The VBlank path
+calls a RAM-resident DMA helper copied from `$027D4A`, which calls `$026C36`
+again. This second invocation reads the old source pointer from `$FFC340`
+and sends already-sent bytes to `$800010`. The original invocation resumes
+and overwrites the inner call's pointer update. This is a guest driver
+reentrancy collision under the currently modeled interrupt timing, not
+lost samples in the host audio thread or an ADPCM arithmetic discrepancy.
+
+| Voice start frame | ROM source | Expected bytes | Actual writes | First difference |
+| ---: | --- | ---: | ---: | ---: |
+| 28140 | `$059E34` | 4782 | 4798 | offset 1142, extra 16 bytes |
+| 28359 | `$05C3CC` | 5356 | 5430 | offset 1142, further duplicated runs |
+
+The first inserted run equals source bytes 1110..1125. Its insertion shifts
+compressed block boundaries, causing sample payload to become headers and
+producing invalid-looking predictor excursions/noise. The source stream itself
+has consistent block framing.
+
+A diagnostic-only in-memory IRQ3 wrapper raised its interrupt mask to 7 before
+calling the original refill, then restored the interrupted SR via RTE. From the
+same frame-28140 checkpoint, both streams become byte-identical to their ROM
+sources (4782 and 5356 bytes). No ROM on disk was modified, no BPS was created,
+and no wrapper is included in the emulator. This demonstrates the collision's
+causal role; it does not establish that hardware has the same collision or that
+blocking VBlank is an acceptable emulation change.
+
+The entire original movie yields 197 completed stream submissions, four with
+bytes differing from the corresponding ROM source. A cold diagnostic-wrapper
+run completes all 66,056 frames and yields 177 completed submissions, none
+corrupted. These full runs diverge in gameplay once speech completion timing
+changes; they are not an exact scene-for-scene A/B comparison after that point.
+The controlled checkpoint comparison above is the direct evidence.
+
+### 11:00: explicit stop, followed by an intact voice
+
+At frame 39533 the game selects voice 49 (`$04E062`, 2822 bytes). Its block data
+represents approximately 1.0431 seconds at the currently modeled 320 kHz chip
+clock, including trailing silence. At frame 39563, about half a second later,
+the CPU calls the sound routine with D0=0 and writes RESET `$8000` to `$800012`.
+This coincides with the recorded accessory button press. Further explicit stop
+calls occur at 39571 and 39581. This is a real premature end of that voice in
+our run, not merely a short sample in the ROM. The stop is issued by game code;
+this alone does not establish that all game-state timing matches hardware.
+
+At 39582 the game selects voice 68 (`$05C3CC`). All 5356 bytes reach the FIFO
+in source order, with no reset during that submission; the final interrupt
+refill disables IRQ at 39688. Its encoded duration is approximately 1.812125
+seconds. The earlier 7:51 instance of this same sample was corrupted; this
+11-minute instance is not. Do not conflate the interrupted reaction, PSG hit
+sound and subsequent voice into a single decoder failure.
+
+### Core checks and reference limits
+
+- Scheduling CPU execution up to predicted ADPCM refill deadlines instead of
+  just scanline boundaries did **not** prevent the reentrant call. It moved the
+  first insertion and produced 4846 bytes for the first 4782-byte voice. This
+  experimental scheduler patch was archived under ignored build output and
+  removed from the runtime source and dependency checkout.
+- Clearing a pending ADPCM IRQ when writes refill the FIFO above the current
+  16-byte threshold did **not** affect either observed corrupted stream.
+  This diagnostic change was also reverted; it is not a verified fix.
+- The PicoDrive-based neighboring emulator was run from a separate scratch
+  harness using the recording's canonical Pico inputs. The first target voice
+  starts at 28140 and submits exactly 4782 source bytes, finishing refill at
+  28234. Its PCM refill scheduling is batched every eight scanlines; the absence
+  of this collision is not proof of hardware behavior. Later scenes diverge,
+  so its 11-minute position is not claimed as a matching comparison.
+- Source review finds different FIFO interrupt models in PicoDrive, BlastEm
+  and MAME. Their implementations are comparison material, not hardware
+  ground truth. The published documentation does not resolve the FIFO IRQ
+  threshold/control-bit semantics needed to decide the correct collision timing.
+  In particular, do not invent a meaning for control bit 13 (`$6040` here).
+- A recorded hardware playthrough of this exact scene was not located. That
+  is not proof none exists. A useful next hardware experiment would measure
+  FIFO/IRQ behavior for `$6040`, including thresholds and simultaneous VBlank,
+  rather than relying solely on listening to an unrelated Pico game.
+
+Sources: [notaz's Pico documentation](https://notaz.gp2x.de/docs/picodoc.txt),
+[Pavone's preliminary Pico/Copera research](https://gendev.spritesmind.net/forum/viewtopic.php?p=38147),
+[MAME FIFO implementation](https://github.com/mamedev/mame/blob/master/src/devices/sound/315-5641.cpp),
+[PicoDrive decoder](https://github.com/notaz/picodrive/blob/master/pico/pico/xpcm.c).
+
+Useful scratch evidence is retained in ignored `build/pico-anpanman-audio/`:
+`second-ports.csv`, `focused-ports.csv`, `refill-trace.csv`, `defeatports.csv`,
+`defeatcalls.csv`, `spe-ports.csv`, `guardports.csv`, `guardfull.csv`,
+`level-irq.csv` and the scheduling experiment diff. Harnesses use the existing
+host/movie/debugger APIs. ROMs, user movies, extracted game audio and traces
+are excluded from the repository and release artifacts.
+
+After reverting experiments, the rebuilt Linux core is byte-identical to the
+baseline: SHA-256 `fd6426d5dc7445a611162b6369af930ef87a669472e70f9ffd9fdc2669da9c90`.
+The Windows testbuild was not replaced. There is no new runtime allocation,
+I/O, performance cost, state-layout change or compatibility-ID change.

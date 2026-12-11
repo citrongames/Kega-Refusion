@@ -367,3 +367,13 @@ YM7128B остаётся без реализации из-за неизвест�
 синтетический ROM, Tails/Hello Kitty и контрольные MD/Copera сцены со скоростью.
 Громкость не менялась без аппаратного эталона; точные результаты и ограничения
 записаны в [аудите звука](pico-copera-accuracy.md#interrupted-ordinary-pico-speech--2026-12-11).
+
+### 2026-12-11: remaining Anpanman speech investigation
+
+See [the accuracy audit](pico-copera-accuracy.md#remaining-anpanman-speech-nested-refill--2026-12-11).
+The 7:51 corruption is traced to nested ADPCM refills under current IRQ timing;
+a general hardware-correct remedy remains unconfirmed. Near 11:00 the game
+explicitly stops one reaction early, then submits the following voice intact.
+The user declined a game-specific BPS workaround. Scheduler/IRQ experiments
+were reverted, the current core remains unchanged, and the previous held-reset
+fix remains valid for the separately reproduced reset-noise case.
