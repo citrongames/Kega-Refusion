@@ -36,10 +36,12 @@ inside external toys are not reproduced.
 ## Gamepad interface
 
 In gamepad mode, Pico opens a live workspace inside the main window: the game
-on the left, **Book / Tablet / Devices** on the right. **Console → Sega Pico**
-reopens or selects a panel. The minus button hides the panels; the width slider
+on the left, **Book / Tablet / Devices** on the right. The single **Console → Sega Pico** switch
+opens or hides the workspace and retains its current tab. The back arrow hides
+the panels; the width slider
 reserves more or less room while keeping the game's aspect ratio. The width is
-shared by Book, Tablet and Devices; switching tabs or accessories does not reset it.
+shared by Book, Tablet and Devices; switching tabs or accessories does not reset it. The width is saved on exit
+and restored on the next launch.
 
 Use the existing menu bindings to select controls. Left/right stays within a row;
 Up/down moves between the header, actions, page controls and sliders. Previous/next

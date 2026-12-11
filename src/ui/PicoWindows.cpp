@@ -142,7 +142,7 @@ public:
 // Library-style tabs paint their state without changing layout metrics or fonts.
 class PanelTab final:public QPushButton {
 public:
-    bool dark=true,selected=false;
+    bool dark=true,selected=false,back=false;
     explicit PanelTab(const QString& text,QWidget* parent):QPushButton(text,parent){setMouseTracking(true);}
     void paintEvent(QPaintEvent*)override {
         QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
@@ -151,6 +151,11 @@ public:
         const QRect r=rect().adjusted(2,2,-2,-2);
         if(isDown())p.fillRect(r,dark?QColor(52,100,110):QColor(174,222,230));
         else if(selected||underMouse())p.fillRect(r,dark?QColor(36,61,68):QColor(216,239,242));
+        if(back) {
+            p.setPen(QPen(selected?accent:fg,2));
+            const QPointF arrow(r.center().x()-9,r.center().y());
+            p.drawLine(arrow+QPointF(7,-6),arrow);p.drawLine(arrow,arrow+QPointF(7,6));p.drawLine(arrow,arrow+QPointF(18,0));return;
+        }
         p.setPen(isChecked()?accent:fg);p.drawText(r.adjusted(6,0,-6,-5),Qt::AlignCenter,text());
         if(isChecked()||selected){p.setPen(QPen(accent,3));p.drawLine(r.bottomLeft(),r.bottomRight());}
     }
@@ -195,14 +200,14 @@ struct PicoWindows::Impl {
     PicoWindows* owner;EmulationSession& session;QString root;QWidget* main;
     QWidget *host=nullptr;QPointer<QWidget> workspace;QStackedWidget* stack=nullptr;
     std::array<QScrollArea*,3> scrolls{};std::array<PanelTab*,3> tabs{};
-    QPushButton *penControl=nullptr,*zoneControl=nullptr,*hidePanels=nullptr;
+    QPushButton *penControl=nullptr,*zoneControl=nullptr;PanelTab* hidePanels=nullptr;
     bool choosingZone=false,zoneContact=false;QCheckBox* zonesToggle=nullptr;
     QWidget* mouseBox=nullptr;bool mouseControl=false;unsigned mouseButtons=0;
     QLabel *workspaceHint=nullptr,*zoomLabel=nullptr,*widthLabel=nullptr;PanelSlider *panelSize=nullptr,*zoomSlider=nullptr;FocusRing* focusRing=nullptr;
     QPointer<QWidget> selected;QPointer<QAbstractButton> pressedButton;
     bool couch=false,suspended=false,wanted=true,navigating=true,dark=true,themeApplied=false;
     QString confirmHint,backHint,menuHint,penHint;
-    int tab=0,zone=-1,fontPixels=0;
+    int tab=0,zone=-1,fontPixels=0,widthPercent=50;
     QPointer<QDialog> book,tablet,devices;Surface *bookSurface=nullptr,*padSurface=nullptr;
     QLabel* pageLabel=nullptr;QPushButton *previousPage=nullptr,*nextPage=nullptr;QLabel* message=nullptr;QCheckBox* physical=nullptr;QWidget* accessoryBox=nullptr;
     QWidget *keyboardBox=nullptr,*voiceBox=nullptr;QPushButton* microphone=nullptr;QPushButton* shiftButton=nullptr;QLabel* deviceHint=nullptr;
@@ -290,6 +295,7 @@ struct PicoWindows::Impl {
         if(!focusRing)return;
         bool onTab=false;
         for(auto* t:tabs){t->selected=visible()&&navigating&&!choosingZone&&selected==t;onTab|=selected==t;t->update();}
+        hidePanels->selected=visible()&&navigating&&!choosingZone&&selected==hidePanels;hidePanels->update();onTab|=selected==hidePanels;
         if(!visible()||!navigating||choosingZone||onTab||!selected||!selected->isVisibleTo(workspace)){focusRing->hide();return;}
         QRect bounds(selected->mapTo(workspace,QPoint()),selected->size());
         for(auto* scroll:scrolls)if(scroll->isAncestorOf(selected))bounds=bounds.intersected(QRect(scroll->viewport()->mapTo(workspace,QPoint()),scroll->viewport()->size()));
@@ -310,7 +316,7 @@ struct PicoWindows::Impl {
     }
     void geometry() {
         if(!workspace||!host)return;
-        const int width=std::max(280,host->width()*(panelSize?panelSize->value():50)/100);
+        const int width=std::max(280,host->width()*widthPercent/100);
         workspace->setGeometry(std::max(0,host->width()-width),0,std::min(width,host->width()),host->height());
         const int pixels=std::clamp(host->height()/40,18,32);
         if(fontPixels!=pixels){
@@ -351,7 +357,7 @@ struct PicoWindows::Impl {
         QPalette pal=workspace->palette();pal.setColor(QPalette::Window,bg);pal.setColor(QPalette::WindowText,fg);
         pal.setColor(QPalette::Button,bg.lighter(dark?145:97));pal.setColor(QPalette::ButtonText,fg);
         pal.setColor(QPalette::Text,fg);pal.setColor(QPalette::Base,bg);pal.setColor(QPalette::Highlight,accent);
-        for(auto* t:tabs){t->dark=dark;t->update();}
+        for(auto* t:tabs){t->dark=dark;t->update();}hidePanels->dark=dark;hidePanels->update();
         for(auto* slider:{zoomSlider,panelSize}){slider->dark=dark;slider->update();}
         for(auto* w:{book.data(),tablet.data(),devices.data()})if(w)w->setPalette(pal);
         workspace->setPalette(pal);workspace->setAutoFillBackground(true);focusRing->color=accent;
@@ -377,8 +383,8 @@ struct PicoWindows::Impl {
             auto* outer=new QVBoxLayout(workspace);outer->setContentsMargins(16,12,16,12);outer->setSpacing(12);auto* bar=new QHBoxLayout;
             const char* names[]={"Книга","Планшет","Устройства"};
             for(int i=0;i<3;++i){tabs[i]=new PanelTab(trp(names[i]),workspace);tabs[i]->setCheckable(true);tabs[i]->setMinimumHeight(44);tabs[i]->setObjectName(QStringLiteral("picoPanelTab%1").arg(i));bar->addWidget(tabs[i]);QObject::connect(tabs[i],&QPushButton::clicked,owner,[this,i]{setTab(i);});}
-            auto* close=hidePanels=new QPushButton(workspace);close->setIcon(UiSymbol::icon(UiSymbol::Minus));close->setFixedWidth(36);close->setAccessibleName(trp("Скрыть панели"));close->setToolTip(trp("Скрыть панели"));close->setObjectName("picoHidePanels");bar->addWidget(close);
-            QObject::connect(close,&QPushButton::clicked,owner,[this]{endPress();release();wanted=false;workspace->hide();bookVisibilityChanged();emit owner->workspaceChanged();});outer->addLayout(bar);
+            auto* close=hidePanels=new PanelTab({},workspace);close->back=true;close->setFixedWidth(44);close->setMinimumHeight(44);close->setAccessibleName(trp("Назад"));close->setToolTip(trp("Назад"));close->setObjectName("picoHidePanels");bar->addWidget(close);
+            QObject::connect(close,&QPushButton::clicked,owner,[this]{owner->setWorkspaceOpen(false);});outer->addLayout(bar);
             auto* controls=new QHBoxLayout;penControl=new QPushButton(trp("Управлять пером"),workspace);penControl->setObjectName("picoControlPen");controls->addWidget(penControl);
             QObject::connect(penControl,&QPushButton::clicked,owner,[this]{if(!returnToPanel())mode(false);});
             zoneControl=new QPushButton(trp("Выбрать зону"),workspace);zoneControl->setObjectName("picoChooseZone");controls->addWidget(zoneControl);
@@ -387,9 +393,9 @@ struct PicoWindows::Impl {
             for(int i=0;i<3;++i){scrolls[i]=new QScrollArea(stack);scrolls[i]->setWidgetResizable(true);stack->addWidget(scrolls[i]);QObject::connect(scrolls[i]->verticalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});QObject::connect(scrolls[i]->horizontalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});}
             auto* scales=new QGridLayout;scales->setHorizontalSpacing(16);
             zoomLabel=new QLabel(workspace);zoomSlider=new PanelSlider(workspace);zoomSlider->setObjectName("picoZoom");zoomSlider->setRange(100,400);zoomSlider->setSingleStep(25);zoomSlider->setValue(100);zoomSlider->setAccessibleName(trp("Масштаб"));zoomSlider->setMinimumHeight(32);
-            panelSize=new PanelSlider(workspace);panelSize->setObjectName("picoPanelWidth");panelSize->setRange(40,75);panelSize->setSingleStep(5);panelSize->setValue(50);panelSize->setAccessibleName(trp("Ширина панели"));panelSize->setMinimumHeight(32);widthLabel=new QLabel(workspace);
+            panelSize=new PanelSlider(workspace);panelSize->setObjectName("picoPanelWidth");panelSize->setRange(40,75);panelSize->setSingleStep(5);panelSize->setValue(widthPercent);panelSize->setAccessibleName(trp("Ширина панели"));panelSize->setMinimumHeight(32);widthLabel=new QLabel(workspace);
             scales->addWidget(zoomLabel,0,0);scales->addWidget(zoomSlider,0,1);scales->addWidget(widthLabel,1,0);scales->addWidget(panelSize,1,1);scales->setColumnStretch(1,1);outer->addLayout(scales);
-            QObject::connect(panelSize,&QSlider::valueChanged,owner,[this](int){updateScaleLabels();geometry();});
+            QObject::connect(panelSize,&QSlider::valueChanged,owner,[this](int value){owner->setWorkspaceWidthPercent(value);});
             QObject::connect(zoomSlider,&QSlider::valueChanged,owner,[this](int value){if(auto* s=surface()){s->zoom=value/100.0;if(value==100)s->pan={};s->update();}updateScaleLabels();});
             workspaceHint=new QLabel(workspace);workspaceHint->setWordWrap(true);workspaceHint->setMinimumHeight(52);workspaceHint->setObjectName("picoWorkspaceHint");outer->addWidget(workspaceHint);
             focusRing=new FocusRing(workspace);workspace->hide();theme();
@@ -480,7 +486,7 @@ struct PicoWindows::Impl {
             return;
         }
         if(nav==MenuNavigation::Back){
-            if(selected==tabs[tab]){release();wanted=false;workspace->hide();bookVisibilityChanged();emit owner->workspaceChanged();}
+            if(selected==tabs[tab])owner->setWorkspaceOpen(false);
             else select(tabs[tab]);
             return;
         }
@@ -764,6 +770,19 @@ void PicoWindows::setWorkspaceSuspended(bool suspended) {
 }
 void PicoWindows::setWorkspaceTheme(bool dark){if(d->dark==dark&&d->themeApplied)return;d->dark=dark;d->theme();}
 bool PicoWindows::workspaceVisible()const{return d->visible();}
+bool PicoWindows::workspaceOpen()const{return d->couch&&d->profile&&d->wanted;}
+void PicoWindows::setWorkspaceOpen(bool open){
+    if(open){if(d->couch&&d->profile)d->showWorkspace(d->tab);return;}
+    d->endPress();d->release();d->wanted=false;
+    if(d->workspace){d->workspace->hide();d->bookVisibilityChanged();}
+    emit workspaceChanged();
+}
+int PicoWindows::workspaceWidthPercent()const{return d->widthPercent;}
+void PicoWindows::setWorkspaceWidthPercent(int percent){
+    percent=std::clamp(percent,40,75);if(d->widthPercent==percent)return;
+    d->widthPercent=percent;
+    if(d->panelSize){QSignalBlocker block(d->panelSize);d->panelSize->setValue(percent);d->updateScaleLabels();d->geometry();}
+}
 bool PicoWindows::workspaceNavigating()const{return d->visible()&&d->navigating;}
 bool PicoWindows::workspacePenActive()const{return d->visible()&&!d->navigating&&(d->tab<2||d->mouseControl);}
 int PicoWindows::workspaceWidth()const{return d->visible()?d->workspace->width():0;}

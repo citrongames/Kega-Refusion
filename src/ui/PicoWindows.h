@@ -16,6 +16,10 @@ public:
     void setWorkspaceSuspended(bool suspended);
     void setWorkspaceTheme(bool dark);
     bool workspaceVisible() const;
+    bool workspaceOpen() const;
+    void setWorkspaceOpen(bool open);
+    int workspaceWidthPercent() const;
+    void setWorkspaceWidthPercent(int percent);
     bool workspaceNavigating() const;
     bool workspacePenActive() const;
     bool workspaceMouseActive() const;

@@ -311,6 +311,16 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     require(view->gameRect().right()<=view->width()-pico->workspaceWidth()+1,"Pico panel covers game viewport");
     auto* next=child<QPushButton>(window,"picoNextPage");wait([&]{return next->isEnabled();},"Pico zones not loaded");
     auto* panel=child<QWidget>(window,"picoWorkspace");
+    auto* picoToggle=child<QAction>(window,"gamepadPicoAction");
+    require(picoToggle->isCheckable()&&!picoToggle->menu()&&picoToggle->isChecked(),"Pico menu is not a single checked switch");
+    pico->showTablet();input->systemMenuRequested();settle();
+    require(menu->isVisible()&&picoToggle->isChecked(),"suspended panel lost checked state");
+    picoToggle->trigger();require(!picoToggle->isChecked()&&!pico->workspaceOpen(),"Pico switch did not close panels");
+    picoToggle->trigger();settle();require(pico->workspaceVisible()&&!menu->isVisible(),"Pico switch did not reopen panels");
+    require(child<QPushButton>(window,"picoPanelTab1")->isChecked(),"Pico switch forgot active tab");
+    auto* backArrow=child<QPushButton>(window,"picoHidePanels");require(backArrow->text().isEmpty(),"Pico back arrow has an unwanted caption");
+    backArrow->click();require(!picoToggle->isChecked(),"back arrow did not uncheck Pico switch");
+    picoToggle->trigger();pico->showBook();settle();
     QDir().mkpath("build/pico-couch");window.grab().save("build/pico-couch/book.png");
     auto* panelWidth=child<QSlider>(window,"picoPanelWidth");panelWidth->setValue(60);settle();
     const int commonWidth=pico->workspaceWidth();
@@ -437,6 +447,13 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     }
     session.closeGame();wait([&]{return !pico->active();},"Pico unload");require(!pico->workspaceVisible()&&pico->workspaceWidth()==0,"unload retained panel");
     require(!navigationLeak,"background gamepad leaked through panel navigation");
+    require(!picoToggle->isVisible(),"Pico switch remained visible without a Pico game");
+    panelWidth->setValue(61);window.close();settings.sync();
+    require(settings.value("ui/picoPanelWidth").toInt()==61,"panel width was not saved on exit");
+    {
+        EmulationSession restoredSession(corePath,dataPath);MainWindow restored(restoredSession,dataPath,true);
+        require(restored.findChild<PicoWindows*>()->workspaceWidthPercent()==61,"panel width was not restored by a new window");
+    }
     std::printf("PASS Pico workspace: page/pen movie (%llu frames), replay, right stick, held keys, navigation isolation, resize/themes, 300 switches %.2f ms, %d widgets stable\n",(unsigned long long)tape.size(),ms,widgetCount);
     session.shutdown();
 }

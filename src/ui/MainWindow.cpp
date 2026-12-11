@@ -833,6 +833,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::audioReset, audio_, &AudioOutput::clear, Qt::DirectConnection);
     connect(audio_, &AudioOutput::clockFeedback, &session_, &EmulationSession::updateAudioClock, Qt::DirectConnection);
     picoWindows_=new PicoWindows(session_,dataPath_,this);
+    picoWindows_->setWorkspaceWidthPercent(settings_.value(QStringLiteral("ui/picoPanelWidth"),50).toInt());
     connect(input_, &InputManager::picoPenMoved,picoWindows_,&PicoWindows::movePen);
     connect(picoWindows_,&PicoWindows::mouseMotion,this,[this](double dx,double dy){deliverMouseMotion(0,dx,dy);});
     connect(picoWindows_,&PicoWindows::mouseButtonsChanged,this,[this](unsigned buttons){
@@ -841,6 +842,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     });
     connect(picoWindows_, &PicoWindows::workspaceChanged,this,[this]{
         view_->setPicoPanelWidth(picoWindows_->workspaceWidth());
+        if(gamepadPicoAction_){gamepadPicoAction_->setVisible(picoWindows_->active());gamepadPicoAction_->setChecked(picoWindows_->workspaceOpen());}
         updatePicoHints();
         if(!gamepadMenuVisible_)restoreInputFocus();
         updateInputEnabled();
@@ -1038,7 +1040,10 @@ void MainWindow::createGamepadMenu() {
     gamepadSlotsMenu_->addAction(saveFileAction_);gamepadSlotsMenu_->addAction(loadFileAction_);
     auto* console=new QMenu(Localization::text(QStringLiteral("Консоль")),this);
     console->addMenu(discDriveMenu_);
-    console->addMenu(picoMenu_);
+    gamepadPicoAction_=console->addAction(QStringLiteral("Sega Pico"));
+    gamepadPicoAction_->setObjectName(QStringLiteral("gamepadPicoAction"));gamepadPicoAction_->setCheckable(true);
+    gamepadPicoAction_->setVisible(false);
+    connect(gamepadPicoAction_,&QAction::triggered,this,[this](bool on){picoWindows_->setWorkspaceOpen(on);if(on)showGamepadMenu(false);});
     console->addAction(pauseAction_);console->addAction(resetAction_);console->addAction(hardResetAction_);
     console->addMenu(regionMenu_);console->addMenu(gameSpeedMenu_);
     console->addAction(fastForwardAction_);console->addAction(rewindAction_);
@@ -4998,6 +5003,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     }
     if (luaScriptsDialog_ && !luaScriptsDialog_->confirmDiscardEdits()) { event->ignore(); return; }
     if (volumeSaveTimer_ && volumeSaveTimer_->isActive()) flushVolumePreference();
+    settings_.setValue(QStringLiteral("ui/picoPanelWidth"),picoWindows_->workspaceWidthPercent());
     settings_.setValue(QStringLiteral("window/fullscreen"), isFullScreen());
     settings_.setValue(QStringLiteral("window/geometry"),
                        isFullScreen() && !windowedGeometry_.isEmpty() ?

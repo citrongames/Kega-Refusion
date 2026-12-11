@@ -87,6 +87,7 @@ protected:
 private:
     PicoWindows* picoWindows_ = nullptr;
     QMenu* picoMenu_ = nullptr;
+    QAction* gamepadPicoAction_ = nullptr;
     QMenu* gamepadExportPage_ = nullptr;
     QAction* picoSeparator_ = nullptr;
     void buildMenus();
