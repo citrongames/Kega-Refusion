@@ -38,7 +38,7 @@ public:
     QList<ScriptView> scriptViews() const;
     QStringList logMessages() const;
     QString scriptsDirectory() const;
-    void addScript(const QString& path);
+    void addScript(const QString& path, bool runImmediately = false);
     bool perform(quint64 id, Operation operation, bool discardEdits = false);
     void clearLog();
 

@@ -85,7 +85,8 @@ static void testGamepadLua(const QString& dataPath) {
         QElapsedTimer animation;animation.start();while(animation.elapsed()<600){settle();QThread::msleep(5);}
         menu.grab().save(out);
     }
-    child<QAction>(*page,"gamepadScriptCloseWindow")->trigger();settle();require(events.last().kind==ScriptUiEventKind::Close&&menu.activePage()==windows,"close did not retire submenu");
+    require(!page->findChild<QAction*>("gamepadScriptCloseWindow"),"couch menu retained Close window");
+    desktop->close();settle();require(events.last().kind==ScriptUiEventKind::Close&&menu.activePage()==windows,"desktop close did not retire submenu");
     panels.rejectEvent(events.last());settle();require(!desktop->isVisible(),"rejected couch close displayed native window");
     snapshot.windows.clear();++snapshot.revision;panels.applySnapshot(snapshot);settle();require(windows->findChildren<QMenu*>().isEmpty(),"stopped script retained window menus");
     std::puts("PASS couch Lua: file picker, lifecycle, shared controls, pending/ack/rejection, epochs, native modes, bounded reuse");
@@ -120,9 +121,11 @@ end))
     require(menu->activePage()==child<QMenu>(*menu,"gamepadScripts"),"Lua menu action opened desktop dialog");
     auto* scripts=child<LuaScriptsDialog>(window,"luaScriptsDialog");require(!scripts->isVisible(),"desktop scripts dialog visible in couch mode");
     child<QAction>(*menu,"gamepadScriptOpen")->trigger();emit menu->filePicker()->fileSelected(script);
-    wait([&]{return scripts->scriptViews().size()==1&&scripts->scriptViews().first().canRun;},"Lua file prepare");settle();
-    auto* scriptPage=child<QMenu>(*menu,"gamepadScript");menu->openPage(scriptPage);child<QAction>(*scriptPage,"gamepadScriptRun")->trigger();
-    wait([&]{return !window.findChildren<QWidget*>("luaScriptPanel").isEmpty()&&scripts->scriptViews().first().canRestart;},"real Lua panel creation");
+    wait([&]{return scripts->scriptViews().size()==1&&!window.findChildren<QWidget*>("luaScriptPanel").isEmpty()&&scripts->scriptViews().first().canRestart;},"Lua file did not start automatically");
+    auto* scriptPage=child<QMenu>(*menu,"gamepadScript");
+    const auto scriptId=scripts->scriptViews().first().id;
+    scripts->addScript(script,true);settle();
+    require(scripts->scriptViews().size()==1&&scripts->scriptViews().first().id==scriptId&&scripts->scriptViews().first().canRestart,"reselecting running script restarted or duplicated it");
     auto* windows=child<QMenu>(*menu,"gamepadScriptWindows");menu->openPage(windows);auto* page=child<QMenu>(*windows,"gamepadScriptWindow");menu->openPage(page);
     auto button=[&]{for(auto* a:page->actions())if(a->property("scriptControl")=="click")return a;return static_cast<QAction*>(nullptr);};
     for(int i=0;i<20&&menu->selectedAction()!=button();++i)menu->navigate(MenuNavigation::Down);
@@ -135,7 +138,8 @@ end))
     child<QAction>(window,"gamepadModeAction")->trigger();settle();require(!desktop->isVisible(),"desktop Lua tool survived couch transition");
     child<QAction>(window,"luaScriptsAction")->trigger();menu->openPage(scriptPage);child<QAction>(*scriptPage,"gamepadScriptStop")->trigger();
     wait([&]{return scripts->scriptViews().first().canRun&&!menu->findChild<QMenu*>("gamepadScriptWindow");},"stop left stale Lua submenu");
-    child<QAction>(*scriptPage,"gamepadScriptRun")->trigger();wait([&]{return scripts->scriptViews().first().canRestart;},"second start");
+    child<QAction>(*menu,"gamepadScriptOpen")->trigger();emit menu->filePicker()->fileSelected(script);
+    wait([&]{return scripts->scriptViews().first().canRestart;},"reopening stopped script did not start it");
     window.openRom(romPath);wait([&]{return scripts->scriptViews().first().canRun;},"game change did not stop old script");
     child<QAction>(window,"luaScriptsAction")->trigger();require(!menu->findChild<QMenu*>("gamepadScriptWindow"),"new game retained old script window");
     session.closeGame();session.shutdown();

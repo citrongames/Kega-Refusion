@@ -13,8 +13,10 @@ Implemented the requested presentation adapter: Actions → Scripts uses the
 existing loader, script entries, commands and bounded log. Script windows become
 submenus for buttons, checkboxes, text, numbers, selectors and readable labels;
 rows are flattened and graphs stay desktop-only. Switching modes retains values
-and pending event acknowledgement. Back navigates; Close window sends the same
-close event as the desktop window. No Lua API/core/state-format changes.
+and pending event acknowledgement. Selected files start automatically through
+the shared asynchronous preparation path. Back only navigates; the couch menus
+have no Close window action. Stop removes the script's windows.
+No Lua API/core/state-format changes.
 
 Validation: Linux offscreen suite (seven tests) and native Windows couch control
 and real-core tests passed. Generated original ROM/script fixtures cover loading,

@@ -639,7 +639,7 @@ void LuaScriptsDialog::openScript() {
     dialog->setSupportedSchemes({QStringLiteral("file")});
     choosingFile_ = true;
     updateControls();
-    connect(dialog, &QFileDialog::fileSelected, this, &LuaScriptsDialog::addScript);
+    connect(dialog, &QFileDialog::fileSelected, this, [this](const QString& path) { addScript(path); });
     connect(dialog, &QFileDialog::finished, this, [this] {
         choosingFile_ = false;
         updateControls();
@@ -650,7 +650,7 @@ void LuaScriptsDialog::openScript() {
     dialog->open();
 }
 
-void LuaScriptsDialog::addScript(const QString& path) {
+void LuaScriptsDialog::addScript(const QString& path, bool runImmediately) {
     if (path.isEmpty() || entries_.size() >= ScriptLimits::MaxScripts) return;
     const auto absolute = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
 #ifdef Q_OS_WIN
@@ -661,6 +661,7 @@ void LuaScriptsDialog::addScript(const QString& path) {
     for (const auto& script : entries_) {
         if (script.path.compare(absolute, pathCase) == 0) {
             scripts_->setCurrentItem(script.item);
+            if (runImmediately && script.status != ScriptStatus::Running) startScript();
             return;
         }
     }
@@ -672,6 +673,13 @@ void LuaScriptsDialog::addScript(const QString& path) {
     entries_.append({id, absolute, item, {}, {}});
     setRowStatus(entries_.last());
     scripts_->setCurrentItem(item);
+    if (runImmediately && executionAvailable_) {
+        // Prepare reads the source and assets asynchronously once, with the
+        // same cancellation and machine-revision checks as a manual start.
+        entries_.last().activity = Activity::Idle;
+        startScript();
+        return;
+    }
     fileTask<SourceResult>(this, [absolute] { return readSource(absolute); },
         [this, id](const SourceResult& result) {
             auto* script = entry(id);

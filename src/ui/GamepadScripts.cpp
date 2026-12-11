@@ -41,7 +41,7 @@ struct GamepadScripts::Impl {
         noWindows=information(windows,loc("Список пуст"));
         journal=root->addMenu(loc("Журнал скриптов"));journal->setObjectName("gamepadScriptLog");
         QObject::connect(load,&QAction::triggered,&owner,[this] {
-            ui.chooseFile(loc("Открыть скрипт…"),scripts.scriptsDirectory(),{"lua"},[this](const QString& path){scripts.addScript(path);return true;});
+            ui.chooseFile(loc("Открыть скрипт…"),scripts.scriptsDirectory(),{"lua"},[this](const QString& path){scripts.addScript(path,true);return true;});
         });
         QObject::connect(&scripts,&LuaScriptsDialog::scriptsChanged,&owner,[this]{schedule();});
         QObject::connect(&scripts,&LuaScriptsDialog::logChanged,&owner,[this]{schedule();});
@@ -134,8 +134,6 @@ struct GamepadScripts::Impl {
             }
             a->setProperty("gamepadLiteralText",true);a->setProperty("scriptControl",c.id);page.controls.append(a);
         }
-        auto* close=page.menu->addAction(loc("Закрыть окно"));close->setObjectName("gamepadScriptCloseWindow");
-        QObject::connect(close,&QAction::triggered,&owner,[this,e=event(w,epoch,{},ScriptUiEventKind::Close)]{send(e);});
     }
     void refreshWindows() {
         const auto snapshot=panels.controlsSnapshot();QSet<QString> live;noWindows->setVisible(snapshot.windows.isEmpty());

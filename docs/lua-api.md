@@ -17,7 +17,8 @@ the emulator's `docs` folder.
 ## Gamepad interface
 
 Open **Actions → Scripts** to select a `.lua` file, run, stop or restart it,
-remove it from the list, or read its log. This uses the same scripts and runtime
+remove it from the list, or read its log. Selecting a file starts it automatically
+when script execution is available. This uses the same scripts and runtime
 as the desktop window.
 
 **Script windows** presents each script-created window as a submenu. Buttons,
@@ -26,9 +27,9 @@ callbacks; labels and group headings remain readable. Left/Right adjusts a
 numeric value. Text fields open the on-screen keyboard. Graphs remain available
 in desktop mode and are omitted from these menus.
 
-Back leaves a submenu without closing the script window. Use **Close window**
-to notify the script that its window was closed. Switching interface modes
-preserves the controls and their values; native script windows are hidden in
+Back leaves a submenu without closing the script window. Stop the script to
+remove its windows. Switching interface modes preserves the controls and their
+values; native script windows are hidden in
 gamepad mode. No changes to existing scripts are required.
 
 ## Events and lifecycle
