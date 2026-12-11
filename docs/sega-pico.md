@@ -40,17 +40,22 @@ on the left, **Book / Tablet / Devices** on the right. **Console → Sega Pico**
 reopens or selects a panel. The minus button hides the panels; the width slider
 reserves more or less room while keeping the game's aspect ratio.
 
-Use the existing menu bindings to select controls. Previous/next section switches
-tabs; Back returns to the current tab, then hides the panels. Select **Control pen**
-to give the controls back to the game. The right stick moves the pen with the Pico
-sensitivity/deadzone settings. Contact uses the existing **Pen contact** binding
-in Controls → Pico, including its keyboard/gamepad alternatives. The usual Pico
-red button and directions continue to work. Open the normal menu with its assigned
-button to return to panel navigation through Console → Sega Pico.
+Use the existing menu bindings to select controls. Left/right stays within a row;
+Up/down moves between the header, actions, page controls and sliders. Previous/next
+section switches tabs. Back returns to the current tab, then hides the panels.
+**Zoom** and **Panel width** have separate, labelled sliders.
 
-The small zone arrows move the pen to the previous/next known touch zone without
-pressing it. Use the existing contact binding to touch. These are navigation hints,
-not replacements for the game's own hit detection. Mouse interaction and page
+Select **Control pen** to give the controls back to the game. The right stick moves
+the pen with the Pico sensitivity/deadzone settings. Contact uses the existing
+**Pen contact** binding in Controls → Pico, including its keyboard/gamepad alternatives.
+The usual Pico red button and directions continue to work. **Esc**, the assigned menu
+button or **Return to panel** leaves pen control directly; no trip through the main
+menu is needed. Guide/PS/Home uses the existing Menu binding, not a second binding.
+
+**Select a zone** highlights a mapped touch area. Arrows select another zone;
+Confirm holds the pen at its centre until released, and Back returns to the controls.
+This mode uses the same pen input as manual pointing, not a shortcut in the game.
+The button is unavailable on pages without mapped zones. Mouse interaction and page
 zoom/panning remain available.
 
 Devices show only the identified cartridge's accessories. Keyboard and telephone

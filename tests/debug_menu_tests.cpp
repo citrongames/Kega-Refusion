@@ -299,7 +299,7 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     QFile file(path);require(file.open(QIODevice::WriteOnly)&&file.write(rom)==rom.size(),"workspace fixture");file.close();
     const auto zones=DataFolders::path(dataPath,"pico-zones");QDir().mkpath(zones);
     QFile zoneFile(QDir(zones).filePath(hash.toHex()+".pico-zones.json"));require(zoneFile.open(QIODevice::WriteOnly),"zone file");
-    zoneFile.write(R"({"version":1,"coordinate_space":"raw-pen-10bit","book":{"bounds":[60,760,413,1011],"last_page":2},"pages":[{"page":0,"rectangles":[{"id":1,"bounds":[100,800,200,900]}]},{"page":1,"hardware_page":2,"rectangles":[]}]})");zoneFile.close();
+    zoneFile.write(R"({"version":1,"coordinate_space":"raw-pen-10bit","book":{"bounds":[60,760,413,1011],"last_page":2},"pages":[{"page":0,"rectangles":[{"id":1,"bounds":[100,800,200,900]},{"id":2,"bounds":[220,800,320,900]}]},{"page":1,"hardware_page":2,"rectangles":[]}]})");zoneFile.close();
     EmulationSession session(corePath,dataPath);MainWindow window(session,dataPath,true);window.resize(1280,800);window.show();window.activateWindow();
     auto* pico=window.findChild<PicoWindows*>();auto* input=window.findChild<InputManager*>();auto* view=window.findChild<GameView*>();auto* menu=window.findChild<GamepadMenu*>();
     auto settle=[](int ms=80){QElapsedTimer t;t.start();while(t.elapsed()<ms){QApplication::processEvents();QThread::msleep(1);}};
@@ -314,11 +314,30 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     QDir().mkpath("build/pico-couch");window.grab().save("build/pico-couch/book.png");
     input->setBackgroundGamepadEnabled(true);bool navigationLeak=false;
     unsigned mask=0;QObject::connect(input,&InputManager::maskChanged,&window,[&](unsigned player,unsigned value){if(!player){mask=value;if(pico->workspaceNavigating()&&value)navigationLeak=true;}});
+    // Horizontal input on the header stays on the header; confirming retains it.
+    pico->navigate(MenuNavigation::Right);pico->confirm(true);pico->confirm(false);settle();
+    require(child<QPushButton>(window,"picoPanelTab1")->isChecked(),"header right jumped out of tabs");
+    pico->navigate(MenuNavigation::Right);pico->confirm(true);pico->confirm(false);settle();
+    require(child<QPushButton>(window,"picoPanelTab2")->isChecked(),"header order changed after switch");
+    pico->navigate(MenuNavigation::Left);pico->confirm(true);pico->confirm(false);settle();
+    require(child<QPushButton>(window,"picoPanelTab1")->isChecked(),"header left jumped down");
+    pico->showBook();settle();
+    // Down/up returns to the active tab rather than an arbitrary nearby widget.
+    pico->navigate(MenuNavigation::Down);pico->navigate(MenuNavigation::Up);pico->confirm(true);pico->confirm(false);
+    require(pico->workspaceNavigating(),"header confirmation accidentally entered pen control");
     tap(Qt::Key_Down);require(mask==0,"panel navigation leaked into game");
+    pico->navigate(MenuNavigation::Down);pico->navigate(MenuNavigation::Down);
+    auto* zoom=child<QSlider>(window,"picoZoom");pico->navigate(MenuNavigation::Right);
+    require(zoom->value()==125,"zoom not reachable in navigation order");
+    pico->navigate(MenuNavigation::Left);require(zoom->value()==100,"zoom adjustment failed");
     int movieMode=0;QObject::connect(&session,&EmulationSession::movieStatusChanged,&window,[&](int mode,const QString&,quint64,quint64,double){movieMode=mode;});
     const auto movie=QDir(dataPath).filePath("workspace.krm");session.startMovieRecording(movie);wait([&]{return movieMode==1;},"movie start");
+    child<QPushButton>(window,"picoChooseZone")->click();settle();
+    require(pico->workspaceNavigating()&&!pico->workspacePenActive(),"zone selection not isolated from gameplay");
+    pico->navigate(MenuNavigation::Right);window.grab().save("build/pico-couch/zone-selection.png");pico->confirm(true);settle(120);pico->confirm(false);settle();
+    pico->navigate(MenuNavigation::Back);require(pico->workspaceVisible()&&pico->workspaceNavigating(),"zone back hid panels");
     next->click();wait([&]{return session.picoPage()==2;},"page not reaching running core");settle(100);
-    child<QPushButton>(window,"picoControlPen")->click();settle();require(pico->workspacePenActive(),"pen focus");
+    child<QPushButton>(window,"picoControlPen")->click();settle();require(pico->workspacePenActive(),"pen focus");window.grab().save("build/pico-couch/pen-control.png");
     auto mapping=input->mapping(ConsoleProfile::Pico,0);mapping.setKeyboardBinding(8,0,Qt::Key_J);input->setMapping(ConsoleProfile::Pico,0,mapping);
     pico->movePen(.1,-.1);press(*view,Qt::Key_J);settle(150);require(mask&(1u<<8),"existing pen binding not honored");
     QKeyEvent up(QEvent::KeyRelease,Qt::Key_J,Qt::NoModifier);QApplication::sendEvent(view,&up);settle();require(!(mask&(1u<<8)),"pen binding stuck");
@@ -328,17 +347,20 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     SDL_JoystickSetVirtualAxis(joy,2,26000);settle(150);require(movements>2,"right stick did not move Pico pen");
     SDL_JoystickSetVirtualAxis(joy,2,0);settle();
     session.stopMovie();wait([&]{return movieMode==0&&!session.movieFileOperationPending()&&QFileInfo::exists(movie);},"movie save");
-    MovieTape tape;QString error;require(tape.load(movie,error),qPrintable(error));bool gotPage=false,gotPen=false;int nearFrames=0;
-    for(quint64 frame=0;frame<tape.size();++frame){MovieInput in;require(tape.inputAt(frame,in),"read Pico movie");gotPage|=in.pico[1]==2;gotPen|=(in.pico[2]&3)==3;if(in.pico[2]&2)++nearFrames;}
-    require(gotPage&&gotPen&&nearFrames>5,"page/pen absent from canonical recording");
+    MovieTape tape;QString error;require(tape.load(movie,error),qPrintable(error));bool gotPage=false,gotPen=false,gotZone=false;int nearFrames=0;
+    for(quint64 frame=0;frame<tape.size();++frame){MovieInput in;require(tape.inputAt(frame,in),"read Pico movie");gotPage|=in.pico[1]==2;gotPen|=(in.pico[2]&3)==3;gotZone|=(in.pico[2]&3)==3&&qFromLittleEndian<quint16>(in.pico.data()+4)==270;if(in.pico[2]&2)++nearFrames;}
+    require(gotPage&&gotPen&&gotZone&&nearFrames>5,"page/pen/selected zone absent from canonical recording");
     session.playMovie(movie);wait([&]{return movieMode==2;},"Pico playback start");settle(200);session.stopMovie();wait([&]{return movieMode==0;},"Pico playback stop");
-    // Menu pauses normally; returning preserves the panel but releases contact.
-    tap(Qt::Key_Escape);require(menu->isVisible()&&!pico->workspaceVisible(),"main menu did not suspend Pico workspace");
+    // One menu press returns from pen control directly to the panel.
+    tap(Qt::Key_Escape);require(pico->workspaceNavigating()&&!menu->isVisible(),"pen exit did not return to panel");
+    input->systemMenuRequested();settle();require(menu->isVisible()&&!pico->workspaceVisible(),"main menu did not suspend Pico workspace");
     const int before=movements;SDL_JoystickSetVirtualAxis(joy,2,26000);settle(120);require(movements==before,"pen moved through menu");SDL_JoystickSetVirtualAxis(joy,2,0);
     tap(Qt::Key_Escape);require(!menu->isVisible()&&pico->workspaceVisible(),"Pico workspace not restored");
     const auto devicesMovie=QDir(dataPath).filePath("devices.krm");session.startMovieRecording(devicesMovie);wait([&]{return movieMode==1;},"device movie start");
     pico->showDevices();require(pico->workspaceNavigating(),"device navigation");
     pico->setGame(hash,0x80000100u);pico->showDevices();settle();window.grab().save("build/pico-couch/keyboard.png");
+    auto* hidePanels=child<QPushButton>(window,"picoHidePanels");
+    require(hidePanels->mapTo(panel,QPoint(hidePanels->width(),0)).x()<=panel->width(),"header controls exceed panel width");
     auto* shift=child<QPushButton>(window,"picoKey12");shift->click();require(shift->isChecked(),"virtual shift latch");
     auto* key=child<QPushButton>(window,"picoKey1c");int releases=0;QObject::connect(key,&QPushButton::released,&window,[&]{++releases;});
     QMouseEvent down(QEvent::MouseButtonPress,QPointF(key->rect().center()),QPointF(key->mapToGlobal(key->rect().center())),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(key,&down);require(shift->isChecked(),"mouse navigation cleared virtual Shift");

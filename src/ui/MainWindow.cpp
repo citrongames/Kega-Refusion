@@ -1168,6 +1168,7 @@ void MainWindow::createGamepadMenu() {
     });
     connect(this, &MainWindow::volumeChanged, this, [this] { if (gamepadMenuVisible_) refreshGamepadMenu(); });
     connect(input_, &InputManager::systemMenuRequested, this, [this] {
+        if (!gamepadMenuVisible_ && picoWindows_->returnToWorkspaceNavigation()) return;
         if (!gamepadMode_) setGamepadMode(true);
         else showGamepadMenu(!gamepadMenuVisible_);
         if(gamepadMenuVisible_){if(gamepadExportPage_)gamepadMenu_->openPage(gamepadExportPage_);gamepadMenu_->useNavigation();}
@@ -4403,10 +4404,15 @@ void MainWindow::releaseInput(bool preserveMenuModes) {
 void MainWindow::updatePicoHints() {
     if(picoWindows_ && picoWindows_->workspaceVisible()) {
         const auto mapping=input_->mapping(ConsoleProfile::Pico,0);
+        const auto deviceKey=input_->assignedDeviceKey(0);
         auto label=[&](int target,int key){
             QStringList parts;
             if(key)parts<<QKeySequence(key).toString(QKeySequence::NativeText);
-            for(int slot=0;slot<2;++slot){const auto b=mapping.padBinding(target,slot);if(b.kind!=PadBinding::None)parts<<input_->bindingName(ConsoleProfile::Pico,mapping.deviceKey,target,b);}
+            if(target==MenuCommand)parts<<QStringLiteral("Esc");
+            if(!deviceKey.isEmpty()&&deviceKey!=QStringLiteral("none"))for(int slot=0;slot<2;++slot){
+                const auto binding=mapping.padBinding(target,slot);
+                if(binding.kind!=PadBinding::None)parts<<input_->bindingName(ConsoleProfile::Pico,deviceKey,target,binding);
+            }
             parts.removeDuplicates();return parts.isEmpty()?Localization::text(QStringLiteral("Не назначено")):parts.join(QStringLiteral(" / "));
         };
         picoWindows_->setWorkspaceHints(gamepadMenu_->confirmLabel(),gamepadMenu_->backLabel(),label(MenuCommand,input_->commandKey(MenuCommand)),label(8,mapping.keyboardBinding(8,0)));
@@ -4715,6 +4721,7 @@ void MainWindow::handleInputCommand(int command, bool pressed, bool keyboard) {
     case NextSlotCommand: setSlot(stateSlot_ + 1); break;
     case PreviousSlotCommand: setSlot(stateSlot_ + 9); break;
     case MenuCommand:
+        if (!gamepadMenuVisible_ && picoWindows_ && picoWindows_->returnToWorkspaceNavigation()) break;
         if (gamepadMode_) { showGamepadMenu(!gamepadMenuVisible_);if(gamepadMenuVisible_)gamepadMenu_->useNavigation();break; }
         if (isFullScreen()) toggleFullscreenMenu();
         else {
@@ -4873,7 +4880,9 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     }
     if (key == Qt::Key_Escape && modifiers == Qt::NoModifier && gamepadMode_) {
         if (shortcutOverride) event->accept();
-        else if (pressed && !keyEvent->isAutoRepeat()) {showGamepadMenu(true);gamepadMenu_->useNavigation();}
+        else if (pressed && !keyEvent->isAutoRepeat()) {
+            if(!picoWindows_ || !picoWindows_->returnToWorkspaceNavigation()){showGamepadMenu(true);gamepadMenu_->useNavigation();}
+        }
         return true;
     }
     if (key == Qt::Key_Escape && modifiers == Qt::NoModifier && isFullScreen()) {

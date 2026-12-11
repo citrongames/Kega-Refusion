@@ -21,6 +21,7 @@ public:
     bool workspaceMouseActive() const;
     int workspaceWidth() const;
     void navigate(MenuNavigation);
+    bool returnToWorkspaceNavigation();
     void confirm(bool pressed);
     void cancelWorkspaceInput();
     void movePen(double dx, double dy);

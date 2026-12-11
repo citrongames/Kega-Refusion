@@ -2060,6 +2060,14 @@
     "Левая кнопка мыши": "Left mouse button",
     "Правая кнопка мыши": "Right mouse button",
     "Средняя кнопка мыши": "Middle mouse button",
-    "Правый стик — мышь · %1 — левая кнопка · %2 — меню": "Right stick — mouse · %1 — left button · %2 — menu"
+    "Правый стик — мышь · %1 — левая кнопка · %2 — меню": "Right stick — mouse · %1 — left button · %2 — menu",
+    "Зона %1 из %2 · Стрелки — выбрать · %3 — нажать · %4 — назад": "Zone %1 of %2 · Arrows — select · %3 — press · %4 — back",
+    "Правый стик — мышь · %1 — левая кнопка · %2 — к панели": "Right stick — mouse · %1 — left click · %2 — panel",
+    "Правый стик — перо · %1 — нажатие · %2 — к панели": "Right stick — pen · %1 — contact · %2 — panel",
+    "Вернуться к панели": "Return to panel",
+    "Выбрать зону": "Select a zone",
+    "Масштаб: %1%": "Zoom: %1%",
+    "Ширина панели: %1%": "Panel width: %1%",
+    "На этой странице нет размеченных зон": "No touch zones mapped on this page"
   }
 }
