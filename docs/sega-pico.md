@@ -38,7 +38,8 @@ inside external toys are not reproduced.
 In gamepad mode, Pico opens a live workspace inside the main window: the game
 on the left, **Book / Tablet / Devices** on the right. **Console → Sega Pico**
 reopens or selects a panel. The minus button hides the panels; the width slider
-reserves more or less room while keeping the game's aspect ratio.
+reserves more or less room while keeping the game's aspect ratio. The width is
+shared by Book, Tablet and Devices; switching tabs or accessories does not reset it.
 
 Use the existing menu bindings to select controls. Left/right stays within a row;
 Up/down moves between the header, actions, page controls and sliders. Previous/next

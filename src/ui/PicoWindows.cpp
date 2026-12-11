@@ -124,9 +124,20 @@ protected:
 // A paint-only focus border: no per-navigation style/font reconstruction.
 class FocusRing final:public QWidget {
 public:
-    QColor color=OsdPalette::accent();
-    explicit FocusRing(QWidget* parent):QWidget(parent){setAttribute(Qt::WA_TransparentForMouseEvents);setAttribute(Qt::WA_NoSystemBackground);hide();}
-    void paintEvent(QPaintEvent*)override{QPainter p(this);p.setPen(QPen(color,3));p.setBrush(Qt::NoBrush);p.drawRoundedRect(rect().adjusted(2,2,-2,-2),5,5);}
+    QColor color=OsdPalette::accent();QRect target;
+    explicit FocusRing(QWidget* parent):QWidget(parent){
+        setObjectName("picoFocusRing");setAttribute(Qt::WA_TransparentForMouseEvents);hide();
+    }
+    void setTarget(const QRect& rect) {
+        if(target==rect)return;
+        const QRect old=target;target=rect;
+        update(QRegion(old.adjusted(-2,-2,2,2))|QRegion(target.adjusted(-2,-2,2,2)));
+    }
+    void paintEvent(QPaintEvent*)override {
+        if(target.isEmpty())return;
+        QPainter p(this);p.setPen(QPen(color,3));p.setBrush(Qt::NoBrush);
+        p.drawRoundedRect(target.adjusted(2,2,-2,-2),5,5);
+    }
 };
 // Library-style tabs paint their state without changing layout metrics or fonts.
 class PanelTab final:public QPushButton {
@@ -191,7 +202,7 @@ struct PicoWindows::Impl {
     QPointer<QWidget> selected;QPointer<QAbstractButton> pressedButton;
     bool couch=false,suspended=false,wanted=true,navigating=true,dark=true,themeApplied=false;
     QString confirmHint,backHint,menuHint,penHint;
-    int tab=0,zone=-1,fontPixels=0;std::array<int,3> panelWidths{50,50,65};
+    int tab=0,zone=-1,fontPixels=0;
     QPointer<QDialog> book,tablet,devices;Surface *bookSurface=nullptr,*padSurface=nullptr;
     QLabel* pageLabel=nullptr;QPushButton *previousPage=nullptr,*nextPage=nullptr;QLabel* message=nullptr;QCheckBox* physical=nullptr;QWidget* accessoryBox=nullptr;
     QWidget *keyboardBox=nullptr,*voiceBox=nullptr;QPushButton* microphone=nullptr;QPushButton* shiftButton=nullptr;QLabel* deviceHint=nullptr;
@@ -282,7 +293,11 @@ struct PicoWindows::Impl {
         if(!visible()||!navigating||choosingZone||onTab||!selected||!selected->isVisibleTo(workspace)){focusRing->hide();return;}
         QRect bounds(selected->mapTo(workspace,QPoint()),selected->size());
         for(auto* scroll:scrolls)if(scroll->isAncestorOf(selected))bounds=bounds.intersected(QRect(scroll->viewport()->mapTo(workspace,QPoint()),scroll->viewport()->size()));
-        focusRing->setGeometry(bounds.adjusted(-2,-2,2,2));focusRing->show();focusRing->raise();
+        // Keep the transparent overlay stationary and restore the underlying
+        // controls in both dirty regions. No moving, unpainted centre and no
+        // WA_NoSystemBackground bypass of parent-background propagation.
+        focusRing->setGeometry(workspace->rect());
+        focusRing->setTarget(bounds.adjusted(-2,-2,2,2));focusRing->show();focusRing->raise();
     }
     void mode(bool navigation) {
         if(!navigation)leaveZones();
@@ -314,7 +329,6 @@ struct PicoWindows::Impl {
     void setTab(int index) {
         if(!workspace)return;
         leaveZones();release();mouseControl=false;tab=std::clamp(index,0,2);zone=-1;
-        {QSignalBlocker block(panelSize);panelSize->setValue(panelWidths[tab]);}
         stack->setCurrentIndex(tab);geometry();
         for(int i=0;i<3;++i)tabs[i]->setChecked(i==tab);
         penControl->setVisible(tab<2);zoneControl->setVisible(tab==0);
@@ -375,7 +389,7 @@ struct PicoWindows::Impl {
             zoomLabel=new QLabel(workspace);zoomSlider=new PanelSlider(workspace);zoomSlider->setObjectName("picoZoom");zoomSlider->setRange(100,400);zoomSlider->setSingleStep(25);zoomSlider->setValue(100);zoomSlider->setAccessibleName(trp("Масштаб"));zoomSlider->setMinimumHeight(32);
             panelSize=new PanelSlider(workspace);panelSize->setObjectName("picoPanelWidth");panelSize->setRange(40,75);panelSize->setSingleStep(5);panelSize->setValue(50);panelSize->setAccessibleName(trp("Ширина панели"));panelSize->setMinimumHeight(32);widthLabel=new QLabel(workspace);
             scales->addWidget(zoomLabel,0,0);scales->addWidget(zoomSlider,0,1);scales->addWidget(widthLabel,1,0);scales->addWidget(panelSize,1,1);scales->setColumnStretch(1,1);outer->addLayout(scales);
-            QObject::connect(panelSize,&QSlider::valueChanged,owner,[this](int width){panelWidths[tab]=width;updateScaleLabels();geometry();});
+            QObject::connect(panelSize,&QSlider::valueChanged,owner,[this](int){updateScaleLabels();geometry();});
             QObject::connect(zoomSlider,&QSlider::valueChanged,owner,[this](int value){if(auto* s=surface()){s->zoom=value/100.0;if(value==100)s->pan={};s->update();}updateScaleLabels();});
             workspaceHint=new QLabel(workspace);workspaceHint->setWordWrap(true);workspaceHint->setMinimumHeight(52);workspaceHint->setObjectName("picoWorkspaceHint");outer->addWidget(workspaceHint);
             focusRing=new FocusRing(workspace);workspace->hide();theme();
@@ -432,14 +446,29 @@ struct PicoWindows::Impl {
         add({penControl,zoneControl});
         if(tab==0)add({previousPage,nextPage,zonesToggle});
         if(tab==2) {
-            // Accessory grids retain spatial rows; toolbar order never depends
-            // on a diagonal distance to a control in another section.
+            // One section, not fake rows made from top coordinates: keyboard
+            // Enter, red and call buttons can span several visual rows.
             auto list=controls();list.removeIf([&](QWidget* w){return !devices->isAncestorOf(w);});
-            std::stable_sort(list.begin(),list.end(),[&](QWidget* a,QWidget* b){const auto pa=a->mapTo(devices,QPoint()),pb=b->mapTo(devices,QPoint());return pa.y()==pb.y()?pa.x()<pb.x():pa.y()<pb.y();});
-            QList<QWidget*> row;int y=-10000;
-            for(auto* w:list){int top=w->mapTo(devices,QPoint()).y();if(top-y>8&&!row.isEmpty()){add(row);row.clear();}if(row.isEmpty())y=top;row.append(w);}add(row);
+            add(list);
         }
         add({zoomSlider});add({panelSize});return rows;
+    }
+    QWidget* deviceNeighbour(QWidget* from,MenuNavigation nav)const {
+        const QRect source(from->mapTo(devices,QPoint()),from->size());
+        const bool horizontal=nav==MenuNavigation::Left||nav==MenuNavigation::Right;
+        QWidget* best=nullptr;double score=1e30;
+        for(auto* candidate:controls()) {
+            if(candidate==from||!devices->isAncestorOf(candidate))continue;
+            const QRect rect(candidate->mapTo(devices,QPoint()),candidate->size());
+            const QPoint delta=rect.center()-source.center();
+            const int forward=nav==MenuNavigation::Left?-delta.x():nav==MenuNavigation::Right?delta.x():nav==MenuNavigation::Up?-delta.y():delta.y();
+            if(forward<=2)continue;
+            const int overlap=horizontal?std::min(source.bottom(),rect.bottom())-std::max(source.top(),rect.top()):std::min(source.right(),rect.right())-std::max(source.left(),rect.left());
+            const int sideways=horizontal?std::abs(delta.y()):std::abs(delta.x());
+            const double cost=(overlap>=0?0:100000)+forward+sideways*2.5;
+            if(cost<score){score=cost;best=candidate;}
+        }
+        return best;
     }
     void navigate(MenuNavigation nav) {
         if(!visible()||!navigating)return;
@@ -460,9 +489,23 @@ struct PicoWindows::Impl {
         const auto rows=navigationRows();int row=-1,col=-1;
         for(int i=0;i<rows.size();++i){int c=rows[i].indexOf(selected);if(c>=0){row=i;col=c;break;}}
         if(row<0){select(tabs[tab]);return;}
+        if(tab==2&&devices->isAncestorOf(selected)) {
+            if(auto* neighbour=deviceNeighbour(selected,nav)){select(neighbour);return;}
+            if(nav==MenuNavigation::Up){select(tabs[tab]);return;}
+            if(nav==MenuNavigation::Down){select(panelSize);return;}
+            return;
+        }
         if(nav==MenuNavigation::Left||nav==MenuNavigation::Right){col=std::clamp(col+(nav==MenuNavigation::Right?1:-1),0,int(rows[row].size())-1);select(rows[row][col]);return;}
         const int next=row+(nav==MenuNavigation::Down?1:-1);if(next<0||next>=rows.size())return;
         if(next==0){select(tabs[tab]);return;}
+        if(tab==2&&devices->isAncestorOf(rows[next].first())) {
+            // Enter/leave the device section at its visible top/bottom edge.
+            auto list=rows[next];const bool down=nav==MenuNavigation::Down;
+            std::stable_sort(list.begin(),list.end(),[&](QWidget* a,QWidget* b){
+                const auto pa=a->mapTo(devices,QPoint()),pb=b->mapTo(devices,QPoint());
+                return pa.y()==pb.y()?pa.x()<pb.x():down?pa.y()<pb.y():pa.y()>pb.y();
+            });select(list.first());return;
+        }
         select(rows[next][std::min(col,int(rows[next].size())-1)]);
     }
     void confirm(bool pressed) {
@@ -503,7 +546,7 @@ struct PicoWindows::Impl {
         buttons->setSpacing(10);buttons->addStretch();auto* directions=new QGridLayout;
         directions->setSpacing(3);directions->setAlignment(Qt::AlignCenter);buttons->addLayout(directions);
         for(auto pair:{std::pair<const char*,int>{"Вверх",0},{"Вниз",1},{"Влево",2},{"Вправо",3},{"Красная кнопка",4}}) {
-            auto* b=new QPushButton(trp(pair.first),devices);
+            auto* b=new QPushButton(trp(pair.first),devices);b->setObjectName(QStringLiteral("picoDirection%1").arg(pair.second));
             if(pair.second<4) {
                 b->setAccessibleName(trp(pair.first));b->setText({});b->setIcon(UiSymbol::icon(UiSymbol::Shape(UiSymbol::Up+pair.second)));
                 b->setFixedSize(34,30);
@@ -641,7 +684,6 @@ void PicoWindows::setGame(const QByteArray& hash,unsigned profile){d->release();
         }
     }
     bool keyboard=(profile&(1u<<8)) || ((profile>>9)&3)==2;
-    d->panelWidths[2]=keyboard?65:50;
     d->mouseBox->setVisible(((profile>>9)&3)!=0);
     d->devices->findChild<QPushButton*>("picoControlMouse")->setVisible(d->couch);
     d->physical->setVisible(keyboard);d->keyboardBox->setVisible(keyboard);

@@ -312,6 +312,43 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     auto* next=child<QPushButton>(window,"picoNextPage");wait([&]{return next->isEnabled();},"Pico zones not loaded");
     auto* panel=child<QWidget>(window,"picoWorkspace");
     QDir().mkpath("build/pico-couch");window.grab().save("build/pico-couch/book.png");
+    auto* panelWidth=child<QSlider>(window,"picoPanelWidth");panelWidth->setValue(60);settle();
+    const int commonWidth=pico->workspaceWidth();
+    pico->showTablet();settle();require(panelWidth->value()==60&&pico->workspaceWidth()==commonWidth,"tablet changed common panel width");
+    pico->showDevices();settle();require(panelWidth->value()==60&&pico->workspaceWidth()==commonWidth,"devices changed common panel width");
+    pico->showBook();settle();require(panelWidth->value()==60&&pico->workspaceWidth()==commonWidth,"book changed common panel width");
+    panelWidth->setValue(50);settle();
+    auto verifyDeviceNavigation=[&](const char* description){
+        pico->showDevices();settle();
+        auto* deviceRoot=child<QPushButton>(window,"picoDirection0")->parentWidget();
+        QList<QAbstractButton*> wanted;
+        for(auto* b:deviceRoot->findChildren<QAbstractButton*>())if(b->isVisibleTo(panel)&&b->isEnabled())wanted.append(b);
+        QAbstractButton* chosen=nullptr;QList<QMetaObject::Connection> connections;
+        for(auto* b:wanted)connections.append(QObject::connect(b,&QAbstractButton::pressed,&window,[&,b]{chosen=b;}));
+        auto expectSelected=[&](const char* name){chosen=nullptr;pico->confirm(true);pico->cancelWorkspaceInput();require(chosen==child<QPushButton>(window,name),"direction pad neighbour is not the expected visible button");};
+        pico->navigate(MenuNavigation::Down);expectSelected("picoDirection0");
+        pico->navigate(MenuNavigation::Down);expectSelected("picoDirection1");
+        pico->navigate(MenuNavigation::Left);expectSelected("picoDirection2");
+        pico->navigate(MenuNavigation::Right);expectSelected("picoDirection3");
+        pico->navigate(MenuNavigation::Right);expectSelected("picoDirection4");
+        pico->navigate(MenuNavigation::Left);expectSelected("picoDirection3");
+        QSet<QAbstractButton*> reached;QList<QList<MenuNavigation>> paths{{}};
+        for(int i=0;i<paths.size();++i){
+            pico->showDevices();pico->navigate(MenuNavigation::Down);
+            for(auto nav:paths[i])pico->navigate(nav);
+            chosen=nullptr;pico->confirm(true);pico->cancelWorkspaceInput();
+            if(!chosen||reached.contains(chosen))continue;
+            reached.insert(chosen);
+            auto* ring=child<QWidget>(window,"picoFocusRing");
+            require(ring->geometry()==panel->rect()&&!ring->testAttribute(Qt::WA_NoSystemBackground),"focus overlay moved/copies stale button pixels");
+            for(auto nav:{MenuNavigation::Left,MenuNavigation::Right,MenuNavigation::Up,MenuNavigation::Down}){auto path=paths[i];path.append(nav);paths.append(path);}
+        }
+        for(const auto& c:connections)QObject::disconnect(c);
+        for(auto* b:wanted)if(!reached.contains(b)){std::fprintf(stderr,"Unreachable %s control: %s (%s)\n",description,qPrintable(b->objectName()),qPrintable(b->text()));require(false,"device controls unreachable with arrows");}
+        require(reached.size()==wanted.size(),"device navigation coverage mismatch");
+        std::printf("PASS %s directional navigation: %d controls\n",description,int(reached.size()));
+        pico->showDevices();
+    };
     input->setBackgroundGamepadEnabled(true);bool navigationLeak=false;
     unsigned mask=0;QObject::connect(input,&InputManager::maskChanged,&window,[&](unsigned player,unsigned value){if(!player){mask=value;if(pico->workspaceNavigating()&&value)navigationLeak=true;}});
     // Horizontal input on the header stays on the header; confirming retains it.
@@ -358,7 +395,9 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     tap(Qt::Key_Escape);require(!menu->isVisible()&&pico->workspaceVisible(),"Pico workspace not restored");
     const auto devicesMovie=QDir(dataPath).filePath("devices.krm");session.startMovieRecording(devicesMovie);wait([&]{return movieMode==1;},"device movie start");
     pico->showDevices();require(pico->workspaceNavigating(),"device navigation");
-    pico->setGame(hash,0x80000100u);pico->showDevices();settle();window.grab().save("build/pico-couch/keyboard.png");
+    pico->setGame(hash,0x80000100u);pico->showDevices();settle();
+    require(panelWidth->value()==50,"keyboard reset common width");
+    verifyDeviceNavigation("keyboard");window.grab().save("build/pico-couch/keyboard.png");
     auto* hidePanels=child<QPushButton>(window,"picoHidePanels");
     require(hidePanels->mapTo(panel,QPoint(hidePanels->width(),0)).x()<=panel->width(),"header controls exceed panel width");
     auto* shift=child<QPushButton>(window,"picoKey12");shift->click();require(shift->isChecked(),"virtual shift latch");
@@ -366,19 +405,20 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     QMouseEvent down(QEvent::MouseButtonPress,QPointF(key->rect().center()),QPointF(key->mapToGlobal(key->rect().center())),Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);QApplication::sendEvent(key,&down);require(shift->isChecked(),"mouse navigation cleared virtual Shift");
     QMouseEvent release(QEvent::MouseButtonRelease,QPointF(key->rect().center()),QPointF(key->mapToGlobal(key->rect().center())),Qt::LeftButton,Qt::NoButton,Qt::NoModifier);QApplication::sendEvent(key,&release);
     pico->confirm(true);settle(120);require(key->isDown(),"controller did not hold virtual key");pico->setWorkspaceSuspended(true);require(!key->isDown()&&releases>=2,"virtual key stuck when closing panel");pico->setWorkspaceSuspended(false);
-    pico->setGame(hash,0x80000000u|SPE_ACCESSORY_PHONE_KEYPAD13);pico->showDevices();settle();window.grab().save("build/pico-couch/phone.png");
+    pico->setGame(hash,0x80000000u|SPE_ACCESSORY_PHONE_KEYPAD13);pico->showDevices();settle();verifyDeviceNavigation("phone");window.grab().save("build/pico-couch/phone.png");
     require(child<QPushButton>(window,"picoAccessory0")->text()=="0", "phone numbering");
     auto* phoneKey=child<QPushButton>(window,"picoAccessory0");phoneKey->pressed();settle(100);phoneKey->released();settle();
     session.stopMovie();wait([&]{return movieMode==0&&!session.movieFileOperationPending()&&QFileInfo::exists(devicesMovie);},"device movie save");
     MovieTape deviceTape;require(deviceTape.load(devicesMovie,error),qPrintable(error));bool keyboardRecorded=false,phoneRecorded=false;
     for(quint64 frame=0;frame<deviceTape.size();++frame){MovieInput in;deviceTape.inputAt(frame,in);keyboardRecorded|=in.pico[17]==0x1c&&in.pico[20]==1&&in.pico[18]==0x12;phoneRecorded|=in.pico[8]&1;}
     require(keyboardRecorded&&phoneRecorded,"virtual keyboard/phone not recorded");
-    pico->setGame(hash,0x80000400u);pico->showDevices();settle();
+    pico->setGame(hash,0x80000400u);pico->showDevices();settle();verifyDeviceNavigation("mouse");
     double mouseX=0;unsigned mouseButtons=0;
     QObject::connect(pico,&PicoWindows::mouseMotion,&window,[&](double dx,double){mouseX+=dx;});
     QObject::connect(pico,&PicoWindows::mouseButtonsChanged,&window,[&](unsigned bits){mouseButtons=bits;});
     child<QPushButton>(window,"picoControlMouse")->click();settle();require(pico->workspaceMouseActive(),"Pico mouse mode missing");pico->movePen(.1,0);require(mouseX==40,"Pico mouse relative routing");
     pico->showDevices();child<QPushButton>(window,"picoMouseButton0")->pressed();require(mouseButtons==1,"Pico mouse button");pico->cancelWorkspaceInput();require(mouseButtons==0,"Pico mouse release");
+    pico->setGame(hash,0x80000800u);pico->showDevices();settle();verifyDeviceNavigation("voice");
     pico->showTablet();settle();window.grab().save("build/pico-couch/tablet.png");
     const int widgetCount=window.findChildren<QWidget*>().size();QElapsedTimer timing;timing.start();
     for(int i=0;i<100;++i){pico->showDevices();pico->showTablet();pico->showBook();}
