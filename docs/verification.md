@@ -1461,8 +1461,29 @@ compact evidence remain under ignored `build/release-0.40.0/`.
   sizes and SHA-256 digests match the local archives, `SHA256SUMS.txt` and generated
   `update.json`. Metadata contains the exact approved body and canonical final
   versioned binary URLs.
-- **Not published.** The public latest release remains `v0.51.1`; updater discovery
+- **Status at draft preparation: not published.** The public latest release remained `v0.51.1`; updater discovery
   of 0.60.0 and public asset downloads must be checked only after a separate user
   command authorizes publication. No public `v0.60.0` tag was pushed in preparation.
 - Evidence: ignored `build/release-0.60.0/` build/test logs, package/source reports,
   old-installer upgrade reports, approved-notes hash and draft verification.
+
+
+### 0.60.0 publication — 2026-12-11
+
+Published release 478057491 as stable/latest only after the user's separate
+explicit publication command. The approved notes and all five assets are unchanged.
+The public `v0.60.0` tag resolves to the tested build/source commit
+`af47b859ef704a0fb7cae89acd7dc1fa7416872c`.
+
+- Public `/releases/latest` redirects to `v0.60.0`.
+- Public `update.json` and `SHA256SUMS.txt` were downloaded without authentication
+  and match the approved local files. Binary URLs, sizes and digests are correct.
+- Both Windows and Linux archives were streamed from their public download URLs;
+  full byte counts and SHA-256 match the tested packages and GitHub asset digests.
+- Compiled the unchanged `v0.51.1` UpdateService with a read-only probe, reporting
+  application version 0.51.1. Its real threaded Qt network check discovered
+  **0.60.0** and returned the exact approved notes from the public endpoint.
+  The installation entry point is disabled in this probe; no user installation
+  was modified. Earlier isolated upgrade checks cover the installation step.
+- Evidence: `build/release-0.60.0/public-verification.json`,
+  `publication-authorization.json` and `updater-discovery.log` (ignored).
