@@ -2101,6 +2101,12 @@
     "Записей: %1": "Entries: %1",
     "Источников: %1": "Sources: %1",
     "Найдено файлов описания: %1": "Description files found: %1",
-    "Не удалось прочитать файл": "Could not read the file"
+    "Не удалось прочитать файл": "Could not read the file",
+    "Новые паки включены по умолчанию. Переключение применяется сразу; файлы не удаляются. Основные папки меняются в разделе «Папки».": "New packs are enabled by default. Changes take effect immediately; files are not deleted. Change the main folders in Folders.",
+    "Включено: %1 из %2": "Enabled: %1 of %2",
+    "Включить": "Enable",
+    "Пак отключён": "Disabled",
+    "Отключить пак": "Disable",
+    "Включить пак": "Enable"
   }
 }

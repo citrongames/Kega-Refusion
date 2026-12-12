@@ -1,4 +1,5 @@
 #include "PicoWindows.h"
+#include "PackSettings.h"
 #include "UiSymbol.h"
 #include "OsdPalette.h"
 #include "core/EmulationSession.h"
@@ -679,7 +680,9 @@ struct PicoWindows::Impl : PicoPanels {
     }
     void loadBook(){bookReady=false;refreshPager();if(bookJob.isRunning()){pendingBook=true;bookJob.cancel();return;}pendingBook=false;loadingHash=hash;if(hash.isEmpty())return;
         auto zones=DataFolders::path(root,"pico-zones"),images=DataFolders::path(root,"pico-pages");auto id=hash;
-        bookJob.setFuture(background<PicoBook::Book>([zones,images,id](const QPromise<PicoBook::Book>& promise){return PicoBook::load(zones,images,id,[&promise]{return promise.isCanceled();});}));}
+        QSettings packs(QDir(root).filePath("settings.ini"),QSettings::IniFormat);
+        const bool useZones=packs.value(PackSettings::picoKey(true),true).toBool(),useImages=packs.value(PackSettings::picoKey(false),true).toBool();
+        bookJob.setFuture(background<PicoBook::Book>([zones,images,id,useZones,useImages](const QPromise<PicoBook::Book>& promise){return PicoBook::load(zones,images,id,[&promise]{return promise.isCanceled();},useZones,useImages);}));}
     void configureControls() {
         create();{QSignalBlocker block(physical);physical->setChecked(false);}accessoryBox->setVisible((profile&255)!=0);
         unsigned mask=spe_accessory_port_button_mask(SPEAccessoryTransport(profile&255));

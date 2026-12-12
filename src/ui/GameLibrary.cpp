@@ -408,13 +408,13 @@ GameLibrary::Media GameLibrary::media(const QString& path)const{
 QVector<GameLibrary::MediaSource> GameLibrary::mediaSources() const {
     return mediaCatalog_?mediaCatalog_->sources():QVector<MediaSource>{};
 }
-void GameLibrary::configureMedia(const QStringList& packs,bool force){
-    if(!force&&mediaConfigured_&&packs_==packs&&mediaLanguage_==Localization::currentLanguage())return;
+void GameLibrary::configureMedia(const QStringList& packs,bool force,const QStringList& disabled){
+    if(!force&&mediaConfigured_&&packs_==packs.mid(0,32)&&disabledMediaSources_==disabled&&mediaLanguage_==Localization::currentLanguage())return;
     mediaLanguage_=Localization::currentLanguage();
-    packs_=packs.mid(0,32);mediaConfigured_=true;retire(metadata_);retire(pictures_);images_.clear();imageRequest_.clear();
+    packs_=packs.mid(0,32);disabledMediaSources_=disabled;mediaConfigured_=true;retire(metadata_);retire(pictures_);images_.clear();imageRequest_.clear();
     metadata_=std::make_shared<Job>();auto job=metadata_;const QString overrides=cachePath_+".media";const QString mediaCache=cachePath_+".hashes";const auto language=Localization::currentLanguage();
-    job->work=[job=job.get(),packs=packs_,overrides,mediaCache,language]()mutable{
-        job->catalog=LibraryMediaCatalog::load(packs,mediaCache,language,job->cancel,job->error);
+    job->work=[job=job.get(),packs=packs_,disabled,overrides,mediaCache,language]()mutable{
+        job->catalog=LibraryMediaCatalog::load(packs,mediaCache,language,job->cancel,job->error,disabled);
         QDir dir(overrides);int count=0;
         QDirIterator files(dir.absolutePath(),{"*.json"},QDir::Files);qint64 overrideBytes=0;
         while(files.hasNext()){if(job->cancel||count++>=MaxEntries||overrideBytes>=16*1024*1024)break;

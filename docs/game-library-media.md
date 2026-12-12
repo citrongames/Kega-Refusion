@@ -9,7 +9,13 @@ In desktop mode, **Settings → Packs** lists connected sources, supported syste
 record/image counts and unavailable folders or metadata errors. Select an entry
 to see its path or open its folder. **Check** rescans local files in the background;
 opening the page reuses the library's loaded catalog. **Add local pack…** connects
-an extracted folder; **Disconnect** removes its registration without deleting files.
+an extracted folder; **Disable / Enable** switches any listed pack, including packs inside the main
+folder, without deleting files or removing the entry. A folder row switches all
+currently listed packs in that folder; newly discovered packs are enabled by
+default. Choices persist across restarts. Paths inside the main folder are
+stored relatively to preserve portability; external paths are separate per OS.
+Pico pages and touch zones can also be switched independently and reload in
+open Pico panels.
 These actions take effect immediately, independently of the settings dialog's
 OK/Cancel buttons. The main media folder and Pico folders remain configured in
 **Settings → Folders**. Pico counts refer to description files, not a validation

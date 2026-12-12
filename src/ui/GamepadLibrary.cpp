@@ -1,4 +1,5 @@
 #include "GamepadLibrary.h"
+#include "PackSettings.h"
 #include <QScopeGuard>
 #include "GamepadMenu.h"
 #include "GamepadForm.h"
@@ -756,7 +757,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     font(16,true);label(QRect(margin,height()-int(39*s),width()-2*margin,int(30*s)),help,text);
 }
 
-void GamepadLibrary::configureMedia(){auto packs=settings_.value("library/artworkPacks").toStringList();const auto shared=mediaRoot_;packs.prepend(QDir(shared).filePath("thumbnails"));packs.prepend(shared);catalog_.configureMedia(packs);}
+void GamepadLibrary::configureMedia(){auto packs=settings_.value("library/artworkPacks").toStringList();const auto shared=mediaRoot_;packs.prepend(QDir(shared).filePath("thumbnails"));packs.prepend(shared);catalog_.configureMedia(packs,false,PackSettings::disabled(settings_,mediaRoot_));}
 void GamepadLibrary::editMedia(){
     const QString path=selection()<rows_.size()&&!rows_[selection()].directory?rows_[selection()].path:QString();
     auto data=catalog_.media(path);const auto originalData=data;hide();

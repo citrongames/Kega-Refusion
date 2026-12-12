@@ -1,5 +1,6 @@
 #include "ui/LibraryMediaCatalog.h"
 #include "ui/PacksSettingsPage.h"
+#include "ui/PackSettings.h"
 #include "i18n/Localization.h"
 #include <QTreeWidget>
 #include <QPushButton>
@@ -105,6 +106,17 @@ int main(int argc,char** argv){QApplication app(argc,argv);try{
     GameLibrary again(tmp.filePath("library.json"));again.configureMedia({pack});wait(again);again.requestImages({renamed},true);wait(again);
     check(again.media(renamed).description=="Personal note","manual override lost after rename");
     check(again.media(renamed).publisher=="Publisher"&&!again.media(renamed).cover.isEmpty()&&again.image(renamed)&&!again.image(renamed)->isNull(),"partial override erased imported fields");
+    // Disabled sources stay discoverable but contribute no data, including cached metadata.
+    const auto alt=pack+"/Sega Genesis/Named_Boxarts";QDir().mkpath(alt);check(cover.save(alt+"/Catalog Game (USA).png"),"alternate cover");
+    const auto off=QStringList{art.chopped(1),alt,pack+"/Metadata.xml",pack+"/signatures/CD.dat"};
+    auto disabledDb=LibraryMediaCatalog::load({pack},tmp.filePath("hashes"),"en",cancel,error,off);
+    auto noCover=disabledDb->resolve(original,"Mega Drive",cancel);
+    check(noCover.media.cover.isEmpty()&&!noCover.media.snapshot.isEmpty()&&noCover.media.description=="Good \"local\" description","disabled source still supplies artwork / cached metadata");
+    check(disabledDb->resolve(tmp.filePath("cd/disk.cue"),"Sega CD",cancel).media.cover.isEmpty(),"disabled DAT still identifies disc");
+    int disabledSources=0;for(const auto& source:disabledDb->sources())disabledSources+=!source.enabled;check(disabledSources==4,"disabled sources vanished from inventory");
+    auto enabledDb=LibraryMediaCatalog::load({pack},tmp.filePath("hashes"),"en",cancel,error);
+    for(const auto& source:enabledDb->sources())check(source.enabled,"new / recognized pack is not enabled by default");
+    check(enabledDb->resolve(original,"Mega Drive",cancel).media.cover==art+"Catalog Game (USA).jpg"&&enabledDb->resolve(original,"Mega Drive",cancel).media.description=="More detailed LaunchBox description","re-enable did not restore pack data");
     // The settings page uses the same worker/catalog as the game library.
     using Source=GameLibrary::MediaSource;
     int covers=0,metadata=0,identification=0;
@@ -122,18 +134,40 @@ int main(int argc,char** argv){QApplication app(argc,argv);try{
         auto* tree=page.findChild<QTreeWidget*>("installedPacks");auto* refresh=page.findChild<QPushButton*>("checkPacks");
         const auto settled=[&]{wait(again);QElapsedTimer timer;timer.start();while(!refresh->isEnabled()&&timer.elapsed()<5000){QApplication::processEvents();QThread::msleep(1);}check(refresh->isEnabled(),"pack page completion");};
         settled();check(tree&&tree->topLevelItemCount()==5,"pack page roots / Pico materials");
-        check(tree->topLevelItem(1)->childCount()==6,"pack page catalog children");
+        check(tree->topLevelItem(1)->childCount()==7,"pack page catalog children");
         bool missing=false;for(const auto& source:again.mediaSources())if(source.kind==Source::Root&&source.path.endsWith("missing-pack"))missing=!source.error.isEmpty();check(missing,"missing root reported as available");
         check(tree->topLevelItem(3)->text(2).endsWith('1')&&tree->topLevelItem(4)->text(2).endsWith('1'),"Pico inventory count");
         tree->setCurrentItem(tree->topLevelItem(0));check(!page.findChild<QPushButton*>("disconnectPack")->isEnabled(),"main folder can be disconnected");
         QFile::remove(art+"Catalog Game (USA).jpg");refresh->click();settled();
         bool refreshed=false;for(const auto& source:again.mediaSources())if(source.kind==Source::MisterCovers&&source.system=="Mega Drive")refreshed=source.images==0;check(refreshed,"explicit recheck reused stale inventory");
         tree->setCurrentItem(tree->topLevelItem(1));page.findChild<QPushButton*>("disconnectPack")->click();settled();
-        check(!settings.value("library/artworkPacks").toStringList().contains(pack)&&QFileInfo::exists(pack+"/Metadata.xml"),"disconnect deleted files or failed to persist");
-        check(tree->topLevelItemCount()==4,"disconnected root remains in page");
+        check(settings.value("library/artworkPacks").toStringList().contains(pack)&&QFileInfo::exists(pack+"/Metadata.xml"),"toggle removed registration or files");
+        check(tree->topLevelItemCount()==5&&tree->topLevelItem(1)->childCount()==7,"disabled packs vanished from page");
+        for(const auto& source:again.mediaSources())if(source.kind!=Source::Root)check(!source.enabled,"group toggle missed a pack");
+        check(page.findChild<QPushButton*>("disconnectPack")->isEnabled(),"disabled group cannot be enabled again");
+        page.findChild<QPushButton*>("disconnectPack")->click();settled();
+        for(const auto& source:again.mediaSources())check(source.enabled,"group enable missed a pack");
+        // A pack in the default folder is toggled by its own path, not its registration.
+        QSettings portable(tmp.filePath("portable.ini"),QSettings::IniFormat);
+        PackSettings::setEnabled(portable,pack,{art.chopped(1)},false);portable.sync();
+        QSettings reopened(tmp.filePath("portable.ini"),QSettings::IniFormat);
+        check(PackSettings::disabled(reopened,pack).contains(PackSettings::pathKey(art.chopped(1))),"disabled choice lost after reopening settings");
+        check(PackSettings::disabled(reopened,tmp.filePath("moved-packs")).contains(PackSettings::pathKey(tmp.filePath("moved-packs/docs/Genesis/Artwork"))),"default pack toggle is not portable");
+        PacksSettingsPage mainPage(again,portable,pack,pages,zones);wait(again);QApplication::processEvents();
+        auto* mainTree=mainPage.findChild<QTreeWidget*>("installedPacks");QTreeWidgetItem* disabledItem=nullptr;
+        for(int i=0;i<mainTree->topLevelItem(0)->childCount();++i){auto* row=mainTree->topLevelItem(0)->child(i);if(row->data(0,Qt::UserRole).toString()==art.chopped(1))disabledItem=row;}
+        check(disabledItem,"disabled default pack missing");mainTree->setCurrentItem(disabledItem);auto* toggle=mainPage.findChild<QPushButton*>("disconnectPack");check(toggle->isEnabled(),"default pack toggle disabled");toggle->click();wait(again);QApplication::processEvents();
+        check(PackSettings::disabled(portable,pack).isEmpty(),"default pack re-enable failed");
+        int picoChanges=0;QObject::connect(&mainPage,&PacksSettingsPage::picoPacksChanged,[&]{++picoChanges;});
+        for(int i=1;i<=2;++i){mainTree->setCurrentItem(mainTree->topLevelItem(i));toggle->click();check(!portable.value(PackSettings::picoKey(i==2),true).toBool(),"Pico toggle not stored");toggle->click();check(portable.value(PackSettings::picoKey(i==2),false).toBool(),"Pico re-enable failed");}
+        check(picoChanges==4,"Pico reload not requested");
         page.refresh(true); // Closing during background discovery must not touch dead widgets.
     }
     wait(again);
+    const auto fresh=pack+"/GameGear/Named_Boxarts";QDir().mkpath(fresh);check(cover.save(fresh+"/New Game.png"),"new pack image");
+    auto withNew=LibraryMediaCatalog::load({pack},tmp.filePath("hashes"),"en",cancel,error,off);bool newEnabled=false;
+    for(const auto& source:withNew->sources())if(source.path==fresh)newEnabled=source.enabled;
+    check(newEnabled,"newly recognized pack inherited another pack's disabled state");
     // Do not accept XML entity expansion or select a retail image by an unrelated filename.
     write(pack+"/Metadata.xml","<!DOCTYPE LaunchBox [<!ENTITY x 'expanded'>]><LaunchBox><Game><Name>&x;</Name></Game></LaunchBox>");
     QString malformed;auto rejected=LibraryMediaCatalog::load({pack},tmp.filePath("hashes-other"),"en",cancel,malformed);check(!malformed.isEmpty(),"DTD accepted");

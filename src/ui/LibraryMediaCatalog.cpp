@@ -1,4 +1,5 @@
 #include "LibraryMediaCatalog.h"
+#include "PackSettings.h"
 #include "core/RomArchive.h"
 #include "pico/Header.h"
 #include "i18n/Localization.h"
@@ -67,9 +68,11 @@ QString stamp(const QString& p){QFileInfo f(p);return QString::number(f.size())+
 }
 
 std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList& roots,const QString& cachePath,
-    const QString& language,const std::atomic_bool& cancel,QString& error){
+    const QString& language,const std::atomic_bool& cancel,QString& error,const QStringList& disabled){
     auto db=std::make_shared<LibraryMediaCatalog>();db->cachePath_=cachePath;
     using Source=GameLibrary::MediaSource;
+    QSet<QString> disabledPaths;for(const auto& path:disabled)disabledPaths.insert(PackSettings::pathKey(path));
+    const auto enabled=[&](const QString& path){return !disabledPaths.contains(PackSettings::pathKey(path));};
     for(const auto& root:roots){const QFileInfo f(root);Source source;source.path=QDir::cleanPath(f.absoluteFilePath());
         if(!f.isDir()||!f.isReadable()||f.isSymLink())source.error=Localization::text(QStringLiteral("Папка недоступна"));
         db->sources_.push_back(source);
@@ -91,13 +94,13 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
             if(QStringList{"Screenshot - Gameplay","Named_Snaps","Named_Titles"}.contains(part))role="snapshot";
             if(QStringList{"North America","Europe","Japan","World"}.contains(part))region=part;
         }
-        const int beforeArt=artCount;
+        const int beforeArt=artCount;const bool artEnabled=enabled(path);
         if(!artSystem.isEmpty()&&!role.isEmpty())for(const auto& image:d.entryInfoList({"*.jpg","*.png","*.jpeg","*.webp"},QDir::Files|QDir::NoSymLinks,QDir::Name)){
             if(++artCount>MaxRecords)break;
             QString title=image.completeBaseName();title.remove(QRegularExpression("-\\d{2,3}$"));
-            db->artwork_[nameKey(artSystem,title)].push_back({image.absoluteFilePath(),region,title,role=="cover"});
+            if(artEnabled)db->artwork_[nameKey(artSystem,title)].push_back({image.absoluteFilePath(),region,title,role=="cover"});
         }
-        if(std::min(artCount,MaxRecords)>beforeArt)db->sources_.push_back({role=="cover"?Source::Covers:Source::Snapshots,path,artSystem,{},0,std::min(artCount,MaxRecords)-beforeArt});
+        if(std::min(artCount,MaxRecords)>beforeArt)db->sources_.push_back({role=="cover"?Source::Covers:Source::Snapshots,path,artSystem,{},0,std::min(artCount,MaxRecords)-beforeArt,artEnabled});
         if(QFileInfo::exists(d.filePath("index.tsv"))&&QFileInfo::exists(d.filePath("gameinfo.tsv")))folders<<path;
         if(QFileInfo::exists(d.filePath("Metadata.xml")))xmls<<d.filePath("Metadata.xml");
         for(const auto& f:d.entryInfoList({"*.dat"},QDir::Files,QDir::Name))if(dats.size()<64)dats<<f.absoluteFilePath();
@@ -112,6 +115,7 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
         if(pack.system.isEmpty())continue;
         const bool cover=dir.dirName()=="Artwork";const bool snap=dir.dirName()=="Screenshots"||dir.dirName()=="Titles";
         if(!cover&&!snap)continue;
+        if(!enabled(folder)){db->sources_.push_back({cover?Source::MisterCovers:Source::MisterSnapshots,folder,pack.system,{},0,0,false});continue;}
         tsv(dir.filePath("gameinfo.tsv"),cancel,[&](const QStringList& c){
             if(c.size()<2||!safeKey(c[0])||retained>MaxText)return;
             GameLibrary::Media m;m.name=plain(c[1]).left(256);m.year=c.value(2).left(16);m.genre=plain(c.value(3)).left(256);m.developer=plain(c.value(4)).left(256);m.players=c.value(5).left(32);
@@ -139,7 +143,7 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
     // Standard libretro/No-Intro/Redump clrmamepro DATs provide stronger hashes,
     // canonical release names and first-data-track identification for CDs.
     for(const auto& path:dats){if(cancel)break;QFile f(path);
-        db->sources_.push_back({Source::Identification,path,{},{},0,0});auto& source=db->sources_.last();
+        db->sources_.push_back({Source::Identification,path,{},{},0,0,enabled(path)});auto& source=db->sources_.last();
         if(!f.open(QIODevice::ReadOnly)||f.size()>MaxText){source.error=Localization::text(QStringLiteral("Не удалось прочитать файл"));continue;}
         QString system,name,region;bool game=false;
         const QRegularExpression field("([a-z0-9_]+)\\s+(?:\"([^\"]*)\"|([^\\s()]+))");
@@ -148,6 +152,7 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
             if(line==")"){game=false;continue;}
             QHash<QString,QString> values;auto matches=field.globalMatch(line);while(matches.hasNext()){auto m=matches.next();values[m.captured(1)]=m.captured(2).isNull()?m.captured(3):m.captured(2);}
             if(!game&&values.contains("name"))system=systemName(values["name"]);
+            if(!source.enabled&&!system.isEmpty()){source.system=system;break;}
             if(!game||system.isEmpty())continue;
             if(line.startsWith("name "))name=values["name"].left(512);
             if(line.startsWith("region "))region=values["region"].left(64);
@@ -160,7 +165,8 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
         }
     }
     for(const auto& path:xmls.mid(0,8)){if(cancel)break;
-        db->sources_.push_back({Source::Metadata,path,{},{},0,0});auto& source=db->sources_.last();
+        db->sources_.push_back({Source::Metadata,path,{},{},0,0,enabled(path)});auto& source=db->sources_.last();
+        if(!source.enabled)continue;
         const auto cache=cachePath+".launchbox-"+QString::fromLatin1(QCryptographicHash::hash(path.toUtf8(),QCryptographicHash::Sha256).toHex().left(16));
         const QString revision=stamp(path);QFile cached(cache);bool loaded=false;
         if(cached.open(QIODevice::ReadOnly)&&cached.size()<=MaxText){const auto obj=QJsonDocument::fromJson(cached.readAll()).object();

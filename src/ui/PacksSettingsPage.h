@@ -9,10 +9,13 @@ class QTreeWidget;
 class QLabel;
 class QPushButton;
 class PacksSettingsPage final : public QWidget {
+    Q_OBJECT
 public:
     PacksSettingsPage(GameLibrary& catalog,QSettings& settings,QString mediaRoot,QString pagesRoot,QString zonesRoot,QWidget* parent=nullptr);
     ~PacksSettingsPage() override;
     void refresh(bool force=false);
+signals:
+    void picoPacksChanged();
 private:
     GameLibrary& catalog_;
     QSettings& settings_;

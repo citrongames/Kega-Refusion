@@ -23,14 +23,14 @@ bool iniBounds(QSettings& ini,const QString& group,QRectF& out) {
     }return bounds(a,out);
 }
 }
-Book load(const QString& zoneRoot,const QString& imageRoot,const QByteArray& sha256, const std::function<bool()>& canceled) {
+Book load(const QString& zoneRoot,const QString& imageRoot,const QByteArray& sha256, const std::function<bool()>& canceled,bool useZones,bool useImages) {
     Book result;for(int i=0;i<7;++i)result.pages[i].hardware=unsigned(i);
     if(sha256.size()!=32)return result;
     const QString hex=QString::fromLatin1(sha256.toHex());QJsonObject zones;
     if(canceled && canceled())return {};
     // One direct lookup. Never enumerate other games' maps or maintain an index.
     QFile file(QDir(zoneRoot).filePath(hex+QStringLiteral(".pico-zones.json")));
-    if(file.exists()) {
+    if(useZones && file.exists()) {
         if(!file.open(QIODevice::ReadOnly) || file.size()>MaxMap) {
             result.error=QStringLiteral("Invalid Pico zone file");
         } else {
@@ -76,7 +76,7 @@ Book load(const QString& zoneRoot,const QString& imageRoot,const QByteArray& sha
     }
     // Existing image manifests remain independent of JSON zones.
     const QString dir=QDir(imageRoot).filePath(hex),manifest=QDir(dir).filePath("pack.ini");
-    if(QFileInfo(manifest).isFile() && QFileInfo(manifest).size()<65536) {
+    if(useImages && QFileInfo(manifest).isFile() && QFileInfo(manifest).size()<65536) {
         QSettings ini(manifest,QSettings::IniFormat);
         if(ini.value("pack/version").toInt()==2 && ini.value("pack/rom_sha256").toString().compare(hex,Qt::CaseInsensitive)==0) {
             if(result.title.isEmpty())result.title=ini.value("pack/title").toString();

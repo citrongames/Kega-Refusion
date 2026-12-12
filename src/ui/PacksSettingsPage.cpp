@@ -1,5 +1,6 @@
 #include "PacksSettingsPage.h"
 #include "GameLibrary.h"
+#include "PackSettings.h"
 #include "GamepadDialogs.h"
 #include "i18n/Localization.h"
 #include <QDesktopServices>
@@ -46,10 +47,10 @@ PacksSettingsPage::PacksSettingsPage(GameLibrary& catalog,QSettings& settings,QS
     path_=new QLabel(this);path_->setObjectName("packPath");path_->setTextFormat(Qt::PlainText);path_->setWordWrap(true);path_->setTextInteractionFlags(Qt::TextSelectableByMouse);layout->addWidget(path_);
     auto* actions=new QHBoxLayout;
     auto* add=new QPushButton(text("Добавить локальный пак…"),this);add->setObjectName("addLocalPack");actions->addWidget(add);
-    remove_=new QPushButton(text("Отключить"),this);remove_->setObjectName("disconnectPack");actions->addWidget(remove_);
+    remove_=new QPushButton(text("Отключить пак"),this);remove_->setObjectName("disconnectPack");actions->addWidget(remove_);
     open_=new QPushButton(text("Открыть папку"),this);open_->setObjectName("openPackFolder");actions->addWidget(open_);
     check_=new QPushButton(text("Проверить"),this);check_->setObjectName("checkPacks");actions->addWidget(check_);layout->addLayout(actions);
-    auto* note=new QLabel(text("Подключение и отключение применяются сразу; файлы не удаляются. Основные папки меняются в разделе «Папки»."),this);note->setWordWrap(true);layout->addWidget(note);
+    auto* note=new QLabel(text("Новые паки включены по умолчанию. Переключение применяется сразу; файлы не удаляются. Основные папки меняются в разделе «Папки»."),this);note->setWordWrap(true);layout->addWidget(note);
     connect(list_,&QTreeWidget::itemSelectionChanged,this,[this]{selectionChanged();});
     connect(check_,&QPushButton::clicked,this,[this]{refresh(true);});
     connect(open_,&QPushButton::clicked,this,[this]{if(auto* item=list_->currentItem()){
@@ -57,8 +58,11 @@ PacksSettingsPage::PacksSettingsPage(GameLibrary& catalog,QSettings& settings,QS
         QDesktopServices::openUrl(QUrl::fromLocalFile(f.isDir()?f.absoluteFilePath():f.absolutePath()));
     }});
     connect(remove_,&QPushButton::clicked,this,[this]{if(auto* item=list_->currentItem()){
-        const auto root=item->data(0,Qt::UserRole+1).toString();if(root.isEmpty())return;
-        auto packs=settings_.value("library/artworkPacks").toStringList();packs.removeAll(root);settings_.setValue("library/artworkPacks",packs);refresh();
+        const bool enabled=!item->data(0,Qt::UserRole+2).toBool();
+        const auto picoKey=item->data(0,Qt::UserRole+3).toString();
+        if(!picoKey.isEmpty()){settings_.setValue(picoKey,enabled);emit picoPacksChanged();rebuild();return;}
+        const auto paths=item->data(0,Qt::UserRole+1).toStringList();if(paths.isEmpty())return;
+        PackSettings::setEnabled(settings_,mediaRoot_,paths,enabled);refresh();
     }});
     connect(add,&QPushButton::clicked,this,[this]{
         auto packs=settings_.value("library/artworkPacks").toStringList();
@@ -73,7 +77,7 @@ PacksSettingsPage::PacksSettingsPage(GameLibrary& catalog,QSettings& settings,QS
 }
 PacksSettingsPage::~PacksSettingsPage(){if(cancel_)cancel_->store(true);}
 void PacksSettingsPage::refresh(bool force){
-    auto roots=settings_.value("library/artworkPacks").toStringList();roots.prepend(QDir(mediaRoot_).filePath("thumbnails"));roots.prepend(mediaRoot_);catalog_.configureMedia(roots,force);
+    auto roots=settings_.value("library/artworkPacks").toStringList();roots.prepend(QDir(mediaRoot_).filePath("thumbnails"));roots.prepend(mediaRoot_);catalog_.configureMedia(roots,force,PackSettings::disabled(settings_,mediaRoot_));
     if(picoLoading_)return;
     picoLoading_=true;cancel_=std::make_shared<std::atomic_bool>(false);const auto cancel=cancel_;
     const auto paths=QStringList{pagesRoot_,zonesRoot_};
@@ -96,27 +100,35 @@ void PacksSettingsPage::refresh(bool force){
 void PacksSettingsPage::rebuild(){
     const auto selected=list_->currentItem()?list_->currentItem()->data(0,Qt::UserRole).toString():QString();list_->clear();
     const bool loading=catalog_.mediaLoading();const auto sources=catalog_.mediaSources();
+    const auto disabled=PackSettings::disabled(settings_,mediaRoot_);
     auto roots=settings_.value("library/artworkPacks").toStringList();roots.prepend(mediaRoot_);
     QVector<QTreeWidgetItem*> groups;
     for(int i=0;i<roots.size();++i){const auto root=clean(roots[i]);auto* row=new QTreeWidgetItem(list_,{i?QFileInfo(root).fileName():text("Библиотека (основная папка)"),{},loading?text("Проверка…"):text("Паки не найдены")});
-        row->setData(0,Qt::UserRole,root);row->setData(0,Qt::UserRole+1,i?roots[i]:QString());row->setToolTip(0,QDir::toNativeSeparators(root));groups<<row;
-        if(!loading)for(const auto& source:sources)if(source.kind==GameLibrary::MediaSource::Root&&clean(source.path)==root&&!source.error.isEmpty())row->setText(2,source.error);
+        row->setData(0,Qt::UserRole,root);row->setToolTip(0,QDir::toNativeSeparators(root));groups<<row;
+        if(!loading)for(const auto& source:sources)if(source.kind==GameLibrary::MediaSource::Root&&PackSettings::pathKey(source.path)==PackSettings::pathKey(root)&&!source.error.isEmpty())row->setText(2,source.error);
     }
-    if(!loading)for(const auto& source:sources){if(source.kind==GameLibrary::MediaSource::Root)continue;
-        const auto path=clean(source.path);int owner=-1,best=0;
-        for(int i=0;i<groups.size();++i){const auto root=groups[i]->data(0,Qt::UserRole).toString();if((path==root||path.startsWith(root.endsWith('/')?root:root+'/'))&&root.size()>best){owner=i;best=root.size();}}
+    for(const auto& source:sources){if(source.kind==GameLibrary::MediaSource::Root)continue;
+        const auto path=clean(source.path),key=PackSettings::pathKey(path);int owner=-1,best=0;
+        for(int i=0;i<groups.size();++i){const auto root=PackSettings::pathKey(groups[i]->data(0,Qt::UserRole).toString());if((key==root||key.startsWith(root.endsWith('/')?root:root+'/'))&&root.size()>best){owner=i;best=root.size();}}
         if(owner<0)continue;
         auto* group=groups[owner];
-        QString status=source.error;if(status.isEmpty()){
+        const bool enabled=!disabled.contains(PackSettings::pathKey(source.path));
+        QString status=enabled?source.error:text("Пак отключён");if(status.isEmpty()){
             if(source.kind==GameLibrary::MediaSource::MisterCovers||source.kind==GameLibrary::MediaSource::MisterSnapshots)status=text("%1 записей, %2 изображений").arg(source.records).arg(source.images);
             else if(source.kind==GameLibrary::MediaSource::Covers||source.kind==GameLibrary::MediaSource::Snapshots)status=text("Изображений: %1").arg(source.images);
             else status=text("Записей: %1").arg(source.records);
         }
-        auto* row=new QTreeWidgetItem(group,{type(source.kind),source.system,status});row->setData(0,Qt::UserRole,path);row->setData(0,Qt::UserRole+1,group->data(0,Qt::UserRole+1));row->setToolTip(0,QDir::toNativeSeparators(path));row->setToolTip(2,status);
-        group->setText(2,text("Источников: %1").arg(group->childCount()));
+        auto* row=new QTreeWidgetItem(group,{type(source.kind),source.system,status});row->setData(0,Qt::UserRole,path);row->setData(0,Qt::UserRole+1,QStringList{path});row->setData(0,Qt::UserRole+2,enabled);row->setToolTip(0,QDir::toNativeSeparators(path));row->setToolTip(2,status);
+    }
+    for(auto* group:groups){
+        QStringList paths;int active=0;
+        for(int i=0;i<group->childCount();++i){auto* row=group->child(i);paths<<row->data(0,Qt::UserRole).toString();active+=row->data(0,Qt::UserRole+2).toBool();}
+        group->setData(0,Qt::UserRole+1,paths);group->setData(0,Qt::UserRole+2,active>0);
+        if(!paths.isEmpty())group->setText(2,loading?text("Проверка…"):text("Включено: %1 из %2").arg(active).arg(paths.size()));
     }
     for(int i=0;i<2;++i){const int count=i?zoneCount_:pageCount_;const auto path=i?zonesRoot_:pagesRoot_;
-        auto* row=new QTreeWidgetItem(list_,{i?text("Зоны Pico"):text("Страницы Pico"),"Sega Pico",picoLoading_?text("Проверка…"):count<0?text("Папка недоступна"):text("Найдено файлов описания: %1").arg(count)});row->setData(0,Qt::UserRole,path);row->setToolTip(0,QDir::toNativeSeparators(path));}
+        const auto key=PackSettings::picoKey(i!=0);const bool enabled=settings_.value(key,true).toBool();
+        auto* row=new QTreeWidgetItem(list_,{i?text("Зоны Pico"):text("Страницы Pico"),"Sega Pico",!enabled?text("Пак отключён"):picoLoading_?text("Проверка…"):count<0?text("Папка недоступна"):text("Найдено файлов описания: %1").arg(count)});row->setData(0,Qt::UserRole,path);row->setData(0,Qt::UserRole+2,enabled);row->setData(0,Qt::UserRole+3,key);row->setToolTip(0,QDir::toNativeSeparators(path));}
     list_->expandAll();
     QTreeWidgetItemIterator it(list_);while(*it){if((*it)->data(0,Qt::UserRole).toString()==selected){list_->setCurrentItem(*it);break;}++it;}
     if(!list_->currentItem())list_->setCurrentItem(list_->topLevelItem(0));
@@ -124,5 +136,7 @@ void PacksSettingsPage::rebuild(){
 }
 void PacksSettingsPage::selectionChanged(){
     auto* item=list_->currentItem();const auto path=item?item->data(0,Qt::UserRole).toString():QString();path_->setText(QDir::toNativeSeparators(path));
-    remove_->setEnabled(item&&!item->data(0,Qt::UserRole+1).toString().isEmpty());open_->setEnabled(!path.isEmpty());
+    const bool pico=item&&!item->data(0,Qt::UserRole+3).toString().isEmpty();
+    remove_->setText(item&&!item->data(0,Qt::UserRole+2).toBool()?text("Включить пак"):text("Отключить пак"));
+    remove_->setEnabled(item&&(pico||(!catalog_.mediaLoading()&&!item->data(0,Qt::UserRole+1).toStringList().isEmpty())));open_->setEnabled(!path.isEmpty());
 }

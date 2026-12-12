@@ -35,8 +35,9 @@ public:
         Kind kind=Root;
         QString path, system, error;
         int records=0, images=0;
+        bool enabled=true;
     };
-    void configureMedia(const QStringList& packs, bool force=false);
+    void configureMedia(const QStringList& packs, bool force=false, const QStringList& disabled={});
     QVector<MediaSource> mediaSources() const;
     bool mediaLoading() const { return bool(metadata_); }
     Media media(const QString& path) const;
@@ -65,7 +66,7 @@ private:
     QHash<QString,Media> overrides_,resolvedMedia_;
     QHash<QString,QString> contentIds_;
     std::shared_ptr<LibraryMediaCatalog> mediaCatalog_;
-    QStringList packs_;
+    QStringList packs_, disabledMediaSources_;
     QString mediaLanguage_;
     bool mediaConfigured_=false;
     std::shared_ptr<Job> metadata_,previewWrites_,mediaEdit_;

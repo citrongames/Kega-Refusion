@@ -117,6 +117,9 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
  QImage image(app.arguments().contains("--resources")?QSize(2048,1456):QSize(353,251),QImage::Format_RGB32);image.fill(QColor(220,240,240));{QPainter painter(&image);painter.fillRect(176,0,177,251,QColor(35,45,65));}require(image.save(images+"/"+hash.toHex()+"/page.png"),"image fixture");
  write(images+"/"+hash.toHex()+"/pack.ini",QByteArray("[pack]\nversion=2\nrom_sha256=")+hash.toHex()+"\n[page.0]\nimage=page.png\n");
  parsed=PicoBook::load(zones,images,hash);require(parsed.images&&!parsed.pages[0].image.isEmpty(),"separate SPE image manifest");
+ parsed=PicoBook::load(zones,images,hash,{},false,false);require(!parsed.images&&!parsed.zones&&parsed.pages[0].image.isEmpty(),"disabled Pico packs still used");
+ parsed=PicoBook::load(zones,images,hash,{},false,true);require(parsed.images&&!parsed.zones,"Pico images independently enabled");
+ parsed=PicoBook::load(zones,images,hash,{},true,false);require(parsed.zones&&!parsed.images,"Pico zones independently enabled");
  QString error;require(DataFolders::save(dir.path(),{{"pico-zones",zones},{"pico-pages",images}},error),qPrintable(error));
  write(dir.path()+"/fixture.pco",rom);EmulationSession session(argv[1],dir.path());QWidget main;main.show();PicoWindows windows(session,dir.path(),&main);
  windows.setGame(hash,0x80000100);windows.showDevices();QElapsedTimer clock;clock.start();QDialog* pageWindow=nullptr;QDialog* devices=nullptr;QDialog* tablet=nullptr;
@@ -124,6 +127,10 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
  require(pageWindow&&devices&&tablet&&pageWindow->isVisible()&&tablet->isVisible(),"book and tablet open automatically");auto* next=pageWindow->findChild<QPushButton*>(QStringLiteral("picoNextPage"));auto* previous=pageWindow->findChild<QPushButton*>(QStringLiteral("picoPreviousPage"));auto* pageLabel=pageWindow->findChild<QLabel*>(QStringLiteral("picoPageLabel"));
  while(clock.elapsed()<5000&&!next->isEnabled())pump();require(next->isEnabled()&&!previous->isEnabled(),"asynchronous book and cover boundary");
  next->click();next->click();require(!next->isEnabled()&&previous->isEnabled()&&pageLabel->text()==QStringLiteral("2 / 2"),"next stops at cartridge last_page");
+ QSettings packSettings(dir.path()+"/settings.ini",QSettings::IniFormat);packSettings.setValue("packs/picoZonesEnabled",false);packSettings.setValue("packs/picoPagesEnabled",false);windows.reloadPacks();clock.restart();
+ while(clock.elapsed()<5000&&!next->isEnabled())pump();next->click();next->click();require(pageLabel->text()==QStringLiteral("2 / 6"),"Pico runtime pack disable not applied");
+ packSettings.setValue("packs/picoZonesEnabled",true);packSettings.setValue("packs/picoPagesEnabled",true);windows.reloadPacks();clock.restart();
+ while(clock.elapsed()<5000&&!next->isEnabled())pump();next->click();next->click();require(pageLabel->text()==QStringLiteral("2 / 2"),"Pico runtime pack re-enable not applied");
  pump();QDir().mkpath("build/pico-ui-bios");pageWindow->grab().save("build/pico-ui-bios/missing-page.png");
  auto* legends=devices->findChild<QComboBox*>("picoKeyboardLegends");
  auto* keyQ=devices->findChild<QPushButton*>("picoKey15");

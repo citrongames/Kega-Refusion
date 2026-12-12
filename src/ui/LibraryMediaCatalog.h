@@ -9,7 +9,7 @@ public:
     struct Fingerprint { QString sha1, crc; qint64 size=0; QString system; };
     struct Result { QString contentId; GameLibrary::Media media; };
     static std::shared_ptr<LibraryMediaCatalog> load(const QStringList& roots,
-        const QString& cachePath, const QString& language, const std::atomic_bool& cancel, QString& error);
+        const QString& cachePath, const QString& language, const std::atomic_bool& cancel, QString& error, const QStringList& disabled={});
     Result resolve(const QString& path, const QString& system, const std::atomic_bool& cancel);
     GameLibrary::Media lookup(const Fingerprint&, const QString& system) const;
     void flush();

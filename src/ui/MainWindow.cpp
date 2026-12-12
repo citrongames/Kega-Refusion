@@ -3715,6 +3715,7 @@ void MainWindow::editSettings(int initialPage) {
         if(row==kPacksSettingsPage&&!packsPage&&packsPlaceholder){
             packsPage=new PacksSettingsPage(*gamepadMenu_->library()->catalog(),settings_,
                 DataFolders::path(dataPath_,QStringLiteral("library-media")),DataFolders::path(dataPath_,QStringLiteral("pico-pages")),DataFolders::path(dataPath_,QStringLiteral("pico-zones")),pages);
+            connect(packsPage,&PacksSettingsPage::picoPacksChanged,packsPage,[this]{if(picoWindows_)picoWindows_->reloadPacks();});
             pages->removeWidget(packsPlaceholder);delete packsPlaceholder;pages->insertWidget(kPacksSettingsPage,packsPage);
         }
         if (row == kControlsSettingsPage && !controls) {
