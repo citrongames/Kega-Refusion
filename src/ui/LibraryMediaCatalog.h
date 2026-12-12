@@ -13,12 +13,14 @@ public:
     Result resolve(const QString& path, const QString& system, const std::atomic_bool& cancel);
     GameLibrary::Media lookup(const Fingerprint&, const QString& system) const;
     void flush();
+    const QVector<GameLibrary::MediaSource>& sources() const { return sources_; }
     bool empty() const { return packs_.isEmpty() && releases_.isEmpty(); }
 private:
     struct Pack { QString system; QHash<QString,GameLibrary::Media> games;
         QHash<QString,QString> checksums,names; };
     struct Release { QString name,system,region; qint64 size=0; };
     QVector<Pack> packs_;
+    QVector<GameLibrary::MediaSource> sources_;
     QHash<QString,Release> releases_;
     QHash<QString,GameLibrary::Media> launchbox_;
     QHash<QString,QString> launchboxNames_;

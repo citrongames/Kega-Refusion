@@ -1868,3 +1868,19 @@ paintEvent; вкладки сохраняют своё рисование. Не�
 - Проверено на Linux Qt offscreen с английскими/русскими подписями и локальным
   Pan Koujou Rev 1 (без копирования ROM); все 16 кнопок доступны. 300 переключений
   вкладок: 30–49 мс, 288 виджетов без накопления. Windows Release собрана.
+
+### Desktop pack management — 2026-12-12
+
+- Added Settings → Packs to the desktop interface. It uses the same GameLibrary
+  instance and LibraryMediaCatalog import as the gamepad library, with source
+  inventory reported by the existing worker; there is no second media database.
+- Lists MiSTer/LaunchBox/Libretro media, LaunchBox metadata and DAT identities,
+  counts and paths/errors. Supports explicit refresh, opening a folder and
+  registering/disconnecting external folders without deleting their contents.
+  Default media and Pico folders continue to use DataFolders.
+- Pico description-file counts run in a cancellable background job; no image
+  decoding, new idle timer or emulation work. The page is constructed lazily.
+- library_media_tests cover worker inventory, cached metadata counts, missing
+  roots, explicit rescan after file changes, disconnection/file preservation,
+  Pico counts and closing during work. The desktop settings navigation test
+  also verifies lazy creation. EN/RU checked against the local testbuild packs.

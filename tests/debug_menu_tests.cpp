@@ -1,3 +1,4 @@
+#include <QTreeWidget>
 #include "ui/NetplaySettingsPage.h"
 #include "ui/NetplayLobby.h"
 #include <QTcpServer>
@@ -1042,6 +1043,9 @@ void testControlsLayout(MainWindow& window) {
         const auto finish = [&] { inspected = true; dialog->reject(); };
         auto* navigation = dialog->findChild<QListWidget*>(QStringLiteral("settingsNavigation"));
         if (!navigation) { check(false, QStringLiteral("settings navigation missing")); finish(); return; }
+        check(navigation->count()==11&&!dialog->findChild<QWidget*>("packsSettingsPage"),QStringLiteral("Packs page missing or eagerly created"));
+        navigation->setCurrentRow(10);QApplication::processEvents();
+        check(dialog->findChild<QWidget*>("packsSettingsPage")&&dialog->findChild<QTreeWidget*>("installedPacks"),QStringLiteral("Packs navigation did not create its page"));
         navigation->setCurrentRow(7);
         QApplication::processEvents();
         auto* viewport = dialog->findChild<QScrollArea*>(QStringLiteral("controlsPageViewport"));

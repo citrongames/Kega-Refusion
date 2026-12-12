@@ -30,7 +30,15 @@ public:
     void validate(const QStringList& paths);
     void stopTransient();
     struct Media { QString name,description,cover,snapshot,year,publisher,developer,genre,region,players; };
-    void configureMedia(const QStringList& packs);
+    struct MediaSource {
+        enum Kind { Root, MisterCovers, MisterSnapshots, Covers, Snapshots, Metadata, Identification };
+        Kind kind=Root;
+        QString path, system, error;
+        int records=0, images=0;
+    };
+    void configureMedia(const QStringList& packs, bool force=false);
+    QVector<MediaSource> mediaSources() const;
+    bool mediaLoading() const { return bool(metadata_); }
     Media media(const QString& path) const;
     void setMedia(const QString& path,const Media& value);
     void requestImages(const QStringList& paths, bool covers=false);
@@ -50,6 +58,7 @@ signals:
     void browserReady(const QString& directory, const QVector<GameLibrary::Entry>& entries, const QString& error);
     void validated(const QStringList& missing);
     void imagesChanged();
+    void mediaSourcesChanged();
 private:
     struct Job;
     QString cachePath_;

@@ -5,6 +5,17 @@ portable `library-media` folder beside the application; absolute overrides are
 stored separately for Windows and Linux. Additional folders can be connected in
 **Library → Actions → Artwork and descriptions → Add local pack…**.
 
+In desktop mode, **Settings → Packs** lists connected sources, supported systems,
+record/image counts and unavailable folders or metadata errors. Select an entry
+to see its path or open its folder. **Check** rescans local files in the background;
+opening the page reuses the library's loaded catalog. **Add local pack…** connects
+an extracted folder; **Disconnect** removes its registration without deleting files.
+These actions take effect immediately, independently of the settings dialog's
+OK/Cancel buttons. The main media folder and Pico folders remain configured in
+**Settings → Folders**. Pico counts refer to description files, not a validation
+of every page image or touch zone.
+
+
 The emulator does not contact a scraper or download images. Download and unpack
 an existing public pack once, then use it offline. ROMs do not need to be renamed,
 moved, or copied into the pack.

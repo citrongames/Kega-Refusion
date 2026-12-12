@@ -86,6 +86,7 @@ add_library(video_renderer STATIC
     src/ui/GamepadForm.cpp src/ui/GamepadForm.h
     src/ui/GamepadDialogs.cpp src/ui/GamepadDialogs.h
     src/ui/GameLibrary.cpp src/ui/GameLibrary.h
+    src/ui/PacksSettingsPage.cpp src/ui/PacksSettingsPage.h
     src/ui/LibraryMediaCatalog.cpp src/ui/LibraryMediaCatalog.h src/ui/GamepadLibrary.cpp src/ui/GamepadLibrary.h
     src/ui/GamepadKeyboardLayouts.cpp src/ui/GamepadKeyboardLayouts.h
     src/ui/GameView.cpp src/ui/GameView.h src/ui/ShaderPreset.cpp src/ui/ShaderPipeline.cpp src/ui/ShaderPipeline.h

@@ -337,7 +337,7 @@ void GameLibrary::stopTransient(){if(metadata_){retire(metadata_);mediaConfigure
 void GameLibrary::drain() {
     retired_.removeIf([](const auto& job){return bool(job->done);});
     launch(scan_);launch(browser_);launch(validation_);launch(pictures_);launch(metadata_);launch(previewWrites_);launch(mediaEdit_);
-    if(metadata_&&metadata_->done){mediaCatalog_=std::move(metadata_->catalog);resolvedMedia_.clear();contentIds_.clear();overrides_=std::move(metadata_->overrides);const auto error=metadata_->error;stop(metadata_);images_.clear();imageRequest_.clear();emit changed();if(!error.isEmpty())emit scanFinished(false,error);}
+    if(metadata_&&metadata_->done){mediaCatalog_=std::move(metadata_->catalog);resolvedMedia_.clear();contentIds_.clear();overrides_=std::move(metadata_->overrides);const auto error=metadata_->error;stop(metadata_);images_.clear();imageRequest_.clear();emit mediaSourcesChanged();emit changed();if(!error.isEmpty())emit scanFinished(false,error);}
     if(mediaEdit_&&mediaEdit_->done){
         for(auto it=mediaEdit_->overrides.cbegin();it!=mediaEdit_->overrides.cend();++it)overrides_.insert(it.key(),it.value());
         for(auto it=mediaEdit_->contentIds.cbegin();it!=mediaEdit_->contentIds.cend();++it)contentIds_.insert(it.key(),it.value());
@@ -405,8 +405,11 @@ GameLibrary::Media GameLibrary::media(const QString& path)const{
         if(!m.players.isNull())result.players=m.players;
     }return result;
 }
-void GameLibrary::configureMedia(const QStringList& packs){
-    if(mediaConfigured_&&packs_==packs&&mediaLanguage_==Localization::currentLanguage())return;
+QVector<GameLibrary::MediaSource> GameLibrary::mediaSources() const {
+    return mediaCatalog_?mediaCatalog_->sources():QVector<MediaSource>{};
+}
+void GameLibrary::configureMedia(const QStringList& packs,bool force){
+    if(!force&&mediaConfigured_&&packs_==packs&&mediaLanguage_==Localization::currentLanguage())return;
     mediaLanguage_=Localization::currentLanguage();
     packs_=packs.mid(0,32);mediaConfigured_=true;retire(metadata_);retire(pictures_);images_.clear();imageRequest_.clear();
     metadata_=std::make_shared<Job>();auto job=metadata_;const QString overrides=cachePath_+".media";const QString mediaCache=cachePath_+".hashes";const auto language=Localization::currentLanguage();
@@ -419,7 +422,7 @@ void GameLibrary::configureMedia(const QStringList& packs){
             const auto o=QJsonDocument::fromJson(file.readAll()).object();const auto path=o["path"].toString();const auto hash=o["contentId"].toString();if(!hash.isEmpty())job->overrides.insert(hash,mediaFromJson(o));else if(!path.isEmpty())job->overrides.insert(identity(path),mediaFromJson(o));
         }
         job->done=true;
-    };launch(job);startPoll();
+    };launch(job);startPoll();emit mediaSourcesChanged();
 }
 void GameLibrary::setMedia(const QString& path,const Media& value){
     // Identification and atomic override writes also belong to a worker.

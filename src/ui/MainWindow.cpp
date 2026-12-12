@@ -25,6 +25,7 @@
 #include "AchievementPositionPicker.h"
 #include "AchievementNetwork.h"
 #include "NetplaySettingsPage.h"
+#include "PacksSettingsPage.h"
 #include "UpdateDialog.h"
 #include "update/UpdateService.h"
 #include "net/NetplayController.h"
@@ -102,6 +103,7 @@ namespace {
 constexpr int kBiosSettingsPage = 6;
 constexpr int kControlsSettingsPage = 7;
 constexpr int kFoldersSettingsPage = 9;
+constexpr int kPacksSettingsPage = 10;
 
 QString expansionModeValue(ExpansionMode mode) {
     switch (mode) {
@@ -184,6 +186,8 @@ QIcon settingsSectionIcon(int section, const QPalette& palette) {
             p.drawLine(QPointF(17,6),QPointF(13,18));
             p.setBrush(color);p.drawEllipse(QPointF(7,8),2,2);
             p.drawEllipse(QPointF(17,6),2,2);p.drawEllipse(QPointF(13,18),2,2);break;
+        case 10: // media pack
+            p.drawRect(QRectF(4,7,16,14));p.drawLine(4,7,9,3);p.drawLine(20,7,15,3);p.drawLine(9,3,15,3);p.drawLine(12,7,12,12);break;
         case 9: // folder
             path.moveTo(3,7);path.lineTo(3,5);path.lineTo(10,5);path.lineTo(12,8);
             path.lineTo(21,8);path.lineTo(21,20);path.lineTo(3,20);path.closeSubpath();
@@ -2863,6 +2867,7 @@ void MainWindow::editSettings(int initialPage) {
                           Localization::text(QStringLiteral("Управление")),
                           Localization::text(QStringLiteral("Сетевая игра")),
                           Localization::text(QStringLiteral("Папки"))});
+    if(!gamepadMenuVisible_)navigation->addItem(Localization::text(QStringLiteral("Паки")));
     for (int row = 0; row < navigation->count(); ++row)
         navigation->item(row)->setIcon(settingsSectionIcon(row, dialog.palette()));
     auto* pages = new QStackedWidget(&dialog);
@@ -3694,8 +3699,11 @@ void MainWindow::editSettings(int initialPage) {
     controlsError->setStyleSheet(QStringLiteral("color: #f08c82;"));
     controlsError->hide();
     ControlsPage* controls = nullptr;
+    QWidget* packsPlaceholder=nullptr;
+    if(!gamepadMenuVisible_){packsPlaceholder=new QWidget(pages);pages->addWidget(packsPlaceholder);}
+    PacksSettingsPage* packsPage=nullptr;
     connect(navigation, &QListWidget::currentRowChanged, &dialog,
-            [this, pages, controlsViewport, controlsError, &controls, &biosCreated, createBiosPage](int row) {
+            [this, pages, controlsViewport, controlsError, &controls, &biosCreated, createBiosPage, packsPlaceholder, &packsPage](int row) {
         if (pages->currentIndex() == kControlsSettingsPage && row != kControlsSettingsPage && controls) {
             controls->cancelCapture();
             controlsError->clear();
@@ -3703,6 +3711,11 @@ void MainWindow::editSettings(int initialPage) {
         if (row == kBiosSettingsPage && !biosCreated) {
             createBiosPage();
             biosCreated = true;
+        }
+        if(row==kPacksSettingsPage&&!packsPage&&packsPlaceholder){
+            packsPage=new PacksSettingsPage(*gamepadMenu_->library()->catalog(),settings_,
+                DataFolders::path(dataPath_,QStringLiteral("library-media")),DataFolders::path(dataPath_,QStringLiteral("pico-pages")),DataFolders::path(dataPath_,QStringLiteral("pico-zones")),pages);
+            pages->removeWidget(packsPlaceholder);delete packsPlaceholder;pages->insertWidget(kPacksSettingsPage,packsPage);
         }
         if (row == kControlsSettingsPage && !controls) {
             controls = new ControlsPage(*input_, controlsViewport);
@@ -3726,7 +3739,7 @@ void MainWindow::editSettings(int initialPage) {
         pages->setCurrentIndex(row);
         controlsError->setVisible(row == kControlsSettingsPage && !controlsError->text().isEmpty());
     });
-    navigation->setCurrentRow(qBound(0, initialPage < 0 ? settingsPage_ : initialPage, kFoldersSettingsPage));
+    navigation->setCurrentRow(qBound(0, initialPage < 0 ? settingsPage_ : initialPage, pages->count()-1));
     layout->addWidget(controlsError);
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
     buttons->setObjectName(QStringLiteral("settingsButtons"));

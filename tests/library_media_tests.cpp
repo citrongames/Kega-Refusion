@@ -1,4 +1,9 @@
 #include "ui/LibraryMediaCatalog.h"
+#include "ui/PacksSettingsPage.h"
+#include "i18n/Localization.h"
+#include <QTreeWidget>
+#include <QPushButton>
+#include <QSettings>
 #include <QApplication>
 #include <QTemporaryDir>
 #include <QFile>
@@ -23,6 +28,20 @@ static QByteArray zipFixture(){
 }
 int main(int argc,char** argv){QApplication app(argc,argv);try{
     std::atomic_bool cancel{false};QString error;
+    if(argc==5&&QByteArray(argv[1])=="--packs-page"){
+        QTemporaryDir tmp;QSettings settings(tmp.filePath("settings.ini"),QSettings::IniFormat);settings.setValue("ui/language",qEnvironmentVariable("KEGA_PACKS_LANGUAGE","en"));settings.sync();
+        Localization::initialize(QString::fromLocal8Bit(argv[4]),tmp.path());
+        GameLibrary catalog(tmp.filePath("library.json"));const QString root=QString::fromLocal8Bit(argv[2]);
+        PacksSettingsPage page(catalog,settings,root,QDir(root).filePath("../pico-pages"),QDir(root).filePath("../pico-zones"));page.resize(850,640);page.show();
+        auto* refresh=page.findChild<QPushButton*>("checkPacks");QElapsedTimer timer;timer.start();
+        while(!refresh->isEnabled()&&timer.elapsed()<120000){QApplication::processEvents();QThread::msleep(1);}check(refresh->isEnabled(),"real pack page timeout");
+        auto* tree=page.findChild<QTreeWidget*>("installedPacks");check(tree->topLevelItem(0)->childCount()>0,"real pack inventory empty");
+        page.grab().save(QString::fromLocal8Bit(argv[3]));
+        for(const auto& source:catalog.mediaSources())std::printf("%d %s: %d entries, %d images; %s\n",int(source.kind),qPrintable(source.system),source.records,source.images,qPrintable(source.error));
+        // Reopening the settings page must reuse the already loaded media database.
+        PacksSettingsPage second(catalog,settings,root,QDir(root).filePath("../pico-pages"),QDir(root).filePath("../pico-zones"));check(!catalog.mediaLoading(),"opening settings reimported media");
+        std::printf("Pack settings ready: %lld ms\n",timer.elapsed());return 0;
+    }
     if(argc==4&&QByteArray(argv[1])=="--prepare"){
         QElapsedTimer timer;timer.start();auto db=LibraryMediaCatalog::load({QString::fromLocal8Bit(argv[2])},QString::fromLocal8Bit(argv[3]),"en",cancel,error);
         std::printf("First import: %lld ms; error: %s\n",timer.elapsed(),qPrintable(error));db.reset();timer.restart();
@@ -86,6 +105,35 @@ int main(int argc,char** argv){QApplication app(argc,argv);try{
     GameLibrary again(tmp.filePath("library.json"));again.configureMedia({pack});wait(again);again.requestImages({renamed},true);wait(again);
     check(again.media(renamed).description=="Personal note","manual override lost after rename");
     check(again.media(renamed).publisher=="Publisher"&&!again.media(renamed).cover.isEmpty()&&again.image(renamed)&&!again.image(renamed)->isNull(),"partial override erased imported fields");
+    // The settings page uses the same worker/catalog as the game library.
+    using Source=GameLibrary::MediaSource;
+    int covers=0,metadata=0,identification=0;
+    for(const auto& source:again.mediaSources()){
+        if(source.kind==Source::MisterCovers){++covers;check(source.records==1&&source.images==1,"pack inventory count");}
+        if(source.kind==Source::Metadata){++metadata;check(source.records==1,"cached metadata inventory count");}
+        if(source.kind==Source::Identification){++identification;check(source.records==1,"DAT inventory count");}
+    }
+    check(covers==2&&metadata==1&&identification==2,"worker inventory missing sources");
+    const auto empty=tmp.filePath("empty"),pages=tmp.filePath("pico-pages"),zones=tmp.filePath("pico-zones");
+    QDir().mkpath(empty);write(pages+"/game/pack.ini","[pages]\n");write(zones+"/game.pico-zones.json","{}");
+    QSettings settings(tmp.filePath("settings.ini"),QSettings::IniFormat);settings.setValue("library/artworkPacks",QStringList{pack,tmp.filePath("missing-pack")});
+    {
+        PacksSettingsPage page(again,settings,empty,pages,zones);page.resize(780,620);page.show();
+        auto* tree=page.findChild<QTreeWidget*>("installedPacks");auto* refresh=page.findChild<QPushButton*>("checkPacks");
+        const auto settled=[&]{wait(again);QElapsedTimer timer;timer.start();while(!refresh->isEnabled()&&timer.elapsed()<5000){QApplication::processEvents();QThread::msleep(1);}check(refresh->isEnabled(),"pack page completion");};
+        settled();check(tree&&tree->topLevelItemCount()==5,"pack page roots / Pico materials");
+        check(tree->topLevelItem(1)->childCount()==6,"pack page catalog children");
+        bool missing=false;for(const auto& source:again.mediaSources())if(source.kind==Source::Root&&source.path.endsWith("missing-pack"))missing=!source.error.isEmpty();check(missing,"missing root reported as available");
+        check(tree->topLevelItem(3)->text(2).endsWith('1')&&tree->topLevelItem(4)->text(2).endsWith('1'),"Pico inventory count");
+        tree->setCurrentItem(tree->topLevelItem(0));check(!page.findChild<QPushButton*>("disconnectPack")->isEnabled(),"main folder can be disconnected");
+        QFile::remove(art+"Catalog Game (USA).jpg");refresh->click();settled();
+        bool refreshed=false;for(const auto& source:again.mediaSources())if(source.kind==Source::MisterCovers&&source.system=="Mega Drive")refreshed=source.images==0;check(refreshed,"explicit recheck reused stale inventory");
+        tree->setCurrentItem(tree->topLevelItem(1));page.findChild<QPushButton*>("disconnectPack")->click();settled();
+        check(!settings.value("library/artworkPacks").toStringList().contains(pack)&&QFileInfo::exists(pack+"/Metadata.xml"),"disconnect deleted files or failed to persist");
+        check(tree->topLevelItemCount()==4,"disconnected root remains in page");
+        page.refresh(true); // Closing during background discovery must not touch dead widgets.
+    }
+    wait(again);
     // Do not accept XML entity expansion or select a retail image by an unrelated filename.
     write(pack+"/Metadata.xml","<!DOCTYPE LaunchBox [<!ENTITY x 'expanded'>]><LaunchBox><Game><Name>&x;</Name></Game></LaunchBox>");
     QString malformed;auto rejected=LibraryMediaCatalog::load({pack},tmp.filePath("hashes-other"),"en",cancel,malformed);check(!malformed.isEmpty(),"DTD accepted");
