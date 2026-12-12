@@ -535,6 +535,27 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     MovieTape deviceTape;require(deviceTape.load(devicesMovie,error),qPrintable(error));bool keyboardRecorded=false,phoneRecorded=false;
     for(quint64 frame=0;frame<deviceTape.size();++frame){MovieInput in;deviceTape.inputAt(frame,in);keyboardRecorded|=in.pico[17]==0x1c&&in.pico[20]==1&&in.pico[18]==0x12;phoneRecorded|=in.pico[8]&1;}
     require(keyboardRecorded&&phoneRecorded,"virtual keyboard/phone not recorded");
+    // Free logical banks reflow; controller-shaped layouts retain their positions.
+    auto* deviceRoot=child<QPushButton>(window,"picoDirection0")->parentWidget();
+    QScrollArea* deviceScroll=nullptr;for(auto* area:panel->findChildren<QScrollArea*>())if(area->widget()==deviceRoot)deviceScroll=area;
+    require(deviceScroll,"device scroll container missing");
+    require(deviceScroll->horizontalScrollBarPolicy()==Qt::ScrollBarAlwaysOff&&deviceScroll->verticalScrollBarPolicy()==Qt::ScrollBarAlwaysOff,"native bars remain in Pico couch panels");
+    for(auto profile:{SPE_ACCESSORY_BANK16_HIGH_FIRST,SPE_ACCESSORY_BANK16_LOW_FIRST,SPE_ACCESSORY_RHYTHM24}){
+        pico->setGame(hash,0x80000000u|profile);pico->showDevices();panelWidth->setValue(40);settle();
+        QSet<int> narrowRows;
+        for(int i=0;i<24;++i){auto* button=child<QPushButton>(window,qPrintable(QString("picoAccessory%1").arg(i)));if(button->isVisibleTo(panel)){narrowRows.insert(button->y());require(button->parentWidget()->rect().contains(button->geometry()),"adaptive button clipped by its group");}}
+        require(deviceScroll->horizontalScrollBar()->maximum()==0,"free buttons overflow narrow panel horizontally");
+        panelWidth->setValue(75);settle();QSet<int> wideRows;
+        for(int i=0;i<24;++i){auto* button=child<QPushButton>(window,qPrintable(QString("picoAccessory%1").arg(i)));if(button->isVisibleTo(panel))wideRows.insert(button->y());}
+        require(wideRows.size()<narrowRows.size(),"free button bank did not reflow when widened");
+    }
+    pico->setGame(hash,0x80000000u|SPE_ACCESSORY_BANK16_HIGH_FIRST);panelWidth->setValue(40);pico->showDevices();settle();
+    verifyDeviceNavigation("bank16");window.grab().save("build/pico-couch/adaptive-buttons.png");
+    pico->setGame(hash,0x80000100u);pico->showDevices();settle();
+    require(deviceScroll->horizontalScrollBar()->maximum()>0,"fixed keyboard unexpectedly reflowed");
+    auto* leftKey=child<QPushButton>(window,"picoKey15");auto* rightKey=child<QPushButton>(window,"picoKey4d");
+    require(leftKey->y()==rightKey->y()&&leftKey->x()<rightKey->x(),"fixed keyboard row order changed");
+    panelWidth->setValue(50);settle();
     pico->setGame(hash,0x80000400u);pico->showDevices();settle();verifyDeviceNavigation("mouse");
     double mouseX=0;unsigned mouseButtons=0;
     QObject::connect(pico,&PicoWindows::mouseMotion,&window,[&](double dx,double){mouseX+=dx;});
@@ -603,6 +624,9 @@ void testPicoWorkspace(const QString& corePath,const QString& dataPath) {
     if(!qEnvironmentVariable("KEGA_PICO_COUCH_ROM").isEmpty()) {
         QString folderError;require(DataFolders::save(dataPath,{{"pico-zones",qEnvironmentVariable("KEGA_PICO_COUCH_ZONES")},{"pico-pages",qEnvironmentVariable("KEGA_PICO_COUCH_PAGES")}},folderError),qPrintable(folderError));
         window.resize(1280,800);window.openRom(qEnvironmentVariable("KEGA_PICO_COUCH_ROM"));settle(3000);pico->showBook();settle(1000);window.grab().save("build/pico-couch/real-game.png");
+        pico->showDevices();settle();window.grab().save("build/pico-couch/real-devices.png");
+        for(auto* b:panel->findChildren<QPushButton*>())if(b->isVisibleTo(panel)&&b->objectName().startsWith("picoAccessory"))
+            require(b->parentWidget()->rect().contains(b->geometry()),"real cartridge button clipped");
     }
     session.closeGame();wait([&]{return !pico->active();},"Pico unload");require(!pico->workspaceVisible()&&pico->workspaceWidth()==0,"unload retained panel");
     require(!navigationLeak,"background gamepad leaked through panel navigation");

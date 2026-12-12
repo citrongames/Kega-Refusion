@@ -178,6 +178,70 @@ public:
     void mouseMoveEvent(QMouseEvent* e)override{if(isSliderDown())pointer(e);}
     void mouseReleaseEvent(QMouseEvent* e)override{if(e->button()==Qt::LeftButton){setSliderDown(false);update();e->accept();}}
 };
+// Only unordered logical button groups use this layout. Physical layouts
+// (direction pad, phone, keyboard, mouse buttons) keep their explicit positions.
+class PanelButtonGrid final:public QLayout {
+public:
+    explicit PanelButtonGrid(QWidget* parent):QLayout(parent){setContentsMargins(0,0,0,0);setSpacing(6);}
+    ~PanelButtonGrid()override{while(auto* item=takeAt(0))delete item;}
+    void addItem(QLayoutItem* item)override{items_.append(item);invalidate();}
+    int count()const override{return items_.size();}
+    QLayoutItem* itemAt(int i)const override{return items_.value(i);}
+    QLayoutItem* takeAt(int i)override{return i>=0&&i<items_.size()?items_.takeAt(i):nullptr;}
+    Qt::Orientations expandingDirections()const override{return Qt::Horizontal;}
+    bool hasHeightForWidth()const override{return true;}
+    QSize minimumSize()const override{return cellSize();}
+    QSize sizeHint()const override{const int w=cellSize().width()*std::min(6,visibleCount())+spacing()*std::max(0,std::min(6,visibleCount())-1);return {w,heightForWidth(w)};}
+    int heightForWidth(int width)const override {
+        const int count=visibleCount();if(!count)return 0;
+        const auto cell=cellSize();const int rows=(count+columns(width)-1)/columns(width);
+        return rows*cell.height()+(rows-1)*spacing();
+    }
+    void setGeometry(const QRect& rect)override {
+        QLayout::setGeometry(rect);const int count=visibleCount();if(!count)return;
+        const auto cell=cellSize();const int cols=columns(rect.width());
+        const int left=rect.x()+std::max(0,(rect.width()-cols*cell.width()-(cols-1)*spacing())/2);
+        int index=0;
+        for(auto* item:items_)if(!item->isEmpty()){
+            item->setGeometry(QRect(left+(index%cols)*(cell.width()+spacing()),rect.y()+(index/cols)*(cell.height()+spacing()),cell.width(),cell.height()));++index;
+        }
+    }
+private:
+    QList<QLayoutItem*> items_;
+    int visibleCount()const{int count=0;for(auto* item:items_)if(!item->isEmpty())++count;return count;}
+    QSize cellSize()const{QSize cell(1,1);for(auto* item:items_)if(!item->isEmpty())cell=cell.expandedTo(item->sizeHint().expandedTo(item->minimumSize()));return cell;}
+    int columns(int width)const{return std::max(1,std::min(visibleCount(),(width+spacing())/std::max(1,cellSize().width()+spacing())));}
+};
+// Gutters belong to the scroll container, not an overlay above its controls.
+// Hidden native bars still own the range; selection and wheel scrolling reuse it.
+class PanelScrollFrame final:public QWidget {
+public:
+    QScrollArea* area;
+    explicit PanelScrollFrame(QWidget* parent):QWidget(parent),area(new QScrollArea(this)){
+        setObjectName("picoScrollHints");setAutoFillBackground(true);
+        auto* layout=new QVBoxLayout(this);layout->setContentsMargins(18,18,18,18);layout->addWidget(area);
+        area->setFrameShape(QFrame::NoFrame);area->setWidgetResizable(true);
+        area->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);area->setVerticalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+        for(auto* bar:{area->horizontalScrollBar(),area->verticalScrollBar()}){
+            QObject::connect(bar,&QScrollBar::valueChanged,this,[this]{updateHints();});
+            QObject::connect(bar,&QScrollBar::rangeChanged,this,[this]{updateHints();});
+        }
+    }
+protected:
+    void paintEvent(QPaintEvent*)override{
+        QPainter p(this);p.setRenderHint(QPainter::Antialiasing);
+        const bool dark=palette().color(QPalette::Window).lightness()<128;
+        p.setPen(QPen(dark?OsdPalette::secondaryText():QColor(84,105,126),2,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        const auto* h=area->horizontalScrollBar();const auto* v=area->verticalScrollBar();
+        const qreal x=width()/2.0,y=height()/2.0;
+        if(h->value()>h->minimum())p.drawPolyline(QPolygonF{QPointF(12,y-7),QPointF(6,y),QPointF(12,y+7)});
+        if(h->value()<h->maximum())p.drawPolyline(QPolygonF{QPointF(width()-12,y-7),QPointF(width()-6,y),QPointF(width()-12,y+7)});
+        if(v->value()>v->minimum())p.drawPolyline(QPolygonF{QPointF(x-7,12),QPointF(x,6),QPointF(x+7,12)});
+        if(v->value()<v->maximum())p.drawPolyline(QPolygonF{QPointF(x-7,height()-12),QPointF(x,height()-6),QPointF(x+7,height()-12)});
+    }
+private:
+    void updateHints(){update(0,0,width(),18);update(0,height()-18,width(),18);update(0,18,18,height()-36);update(width()-18,18,18,height()-36);}
+};
 struct Key {const char* label;int qt;unsigned scan;};
 const Key keys[]={
     {"1",Qt::Key_1,0x16},{"2",Qt::Key_2,0x1e},{"3",Qt::Key_3,0x26},{"4",Qt::Key_4,0x25},{"5",Qt::Key_5,0x2e},{"6",Qt::Key_6,0x36},{"7",Qt::Key_7,0x3d},{"8",Qt::Key_8,0x3e},{"9",Qt::Key_9,0x46},{"0",Qt::Key_0,0x45},
@@ -369,6 +433,7 @@ struct PicoWindows::Impl : PicoPanels {
         for(auto* t:tabs){t->dark=dark;t->update();}hidePanels->dark=dark;hidePanels->update();
         for(auto* slider:{zoomSlider,panelSize}){slider->dark=dark;slider->update();}
         for(auto* w:{book.data(),tablet.data(),devices.data()})if(w)w->setPalette(pal);
+        for(auto* area:scrolls)if(area)area->parentWidget()->setPalette(pal);
         workspace->setPalette(pal);workspace->setAutoFillBackground(true);
         for(auto* surface:{bookSurface,padSurface}){surface->couchStyle=couch;surface->canvasBackground=bg;surface->update();}
         workspace->setStyleSheet(QStringLiteral(
@@ -377,8 +442,6 @@ struct PicoWindows::Impl : PicoPanels {
             "QPushButton:hover,QPushButton:checked{border:1px solid %2;background:%5;} "
             "QPushButton:pressed{border:1px solid %2;background:%6;} QPushButton:disabled,QLabel:disabled{color:%1;} "
             "QScrollArea{border:0;} QToolTip{color:%3;background:%2;} "
-            "QScrollBar:vertical{background:%3;width:10px;} QScrollBar::handle:vertical{background:%1;min-height:24px;} "
-            "QScrollBar::add-line:vertical,QScrollBar::sub-line:vertical{height:0;} "
             "QCheckBox::indicator{width:18px;height:18px;border:1px solid %1;border-radius:3px;} "
             "QCheckBox::indicator:checked{background:%2;border:1px solid %2;}")
             .arg(OsdPalette::border().name(),accent.name(),bg.name(),fg.name(),
@@ -398,7 +461,7 @@ struct PicoWindows::Impl : PicoPanels {
             QObject::connect(penControl,&QPushButton::clicked,owner,[this]{if(!returnToPanel())mode(false);});
             outer->addLayout(controls);
             stack=new QStackedWidget(workspace);outer->addWidget(stack,1);
-            for(int i=0;i<3;++i){scrolls[i]=new QScrollArea(stack);scrolls[i]->setWidgetResizable(true);stack->addWidget(scrolls[i]);QObject::connect(scrolls[i]->verticalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});QObject::connect(scrolls[i]->horizontalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});}
+            for(int i=0;i<3;++i){auto* frame=new PanelScrollFrame(stack);scrolls[i]=frame->area;stack->addWidget(frame);QObject::connect(scrolls[i]->verticalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});QObject::connect(scrolls[i]->horizontalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});}
             auto* scales=new QGridLayout;scales->setHorizontalSpacing(16);
             zoomLabel=new QLabel(workspace);zoomSlider=new PanelSlider(workspace);zoomSlider->setObjectName("picoZoom");zoomSlider->setRange(100,400);zoomSlider->setSingleStep(25);zoomSlider->setValue(100);zoomSlider->setAccessibleName(trp("Масштаб"));zoomSlider->setMinimumHeight(32);
             panelSize=new PanelSlider(workspace);panelSize->setObjectName("picoPanelWidth");panelSize->setRange(40,75);panelSize->setSingleStep(5);panelSize->setValue(widthPercent);panelSize->setAccessibleName(trp("Ширина панели"));panelSize->setMinimumHeight(32);widthLabel=new QLabel(workspace);
@@ -531,7 +594,7 @@ struct PicoWindows::Impl : PicoPanels {
         QObject::connect(devicesButton,&QPushButton::clicked,owner,[this]{if(devices->isVisible())devices->close();else owner->showDevices();});
         tablet=window(trp("Планшет Pico"));tablet->setObjectName(couch?"picoCouchTablet":"picoDesktopTablet");auto* tl=new QVBoxLayout(tablet);padSurface=new Surface(tablet);padSurface->pad=true;padSurface->setObjectName(QStringLiteral("picoTabletSurface"));padSurface->page.bounds={60,508,353,251};tl->addWidget(padSurface);tablet->resize(500,370);
         padSurface->input=[this](QPointF p,bool n,bool d,bool r){pen(padSurface,p,n,d,r);};
-        devices=window(trp("Устройства Pico"));devices->setObjectName(couch?"picoCouchDevices":"picoDesktopDevices");auto* dl=new QVBoxLayout(devices);dl->setAlignment(Qt::AlignTop);auto* buttons=new QHBoxLayout;
+        devices=window(trp("Устройства Pico"));devices->setObjectName(couch?"picoCouchDevices":"picoDesktopDevices");auto* dl=new QVBoxLayout(devices);if(!couch)dl->setAlignment(Qt::AlignTop);auto* buttons=new QHBoxLayout;
         buttons->setSpacing(10);buttons->addStretch();auto* directions=new QGridLayout;
         directions->setSpacing(3);directions->setAlignment(Qt::AlignCenter);buttons->addLayout(directions);
         for(auto pair:{std::pair<const char*,int>{"Вверх",0},{"Вниз",1},{"Влево",2},{"Вправо",3},{"Красная кнопка",4}}) {
@@ -598,8 +661,11 @@ struct PicoWindows::Impl : PicoPanels {
         microphone=new PanelButton(trp("Активность микрофона"),devices);dl->addWidget(microphone);
         auto activity=[this](bool on){input[2]=char(on?(uint8_t(input[2])|16):(uint8_t(input[2])&~16));send();};
         QObject::connect(microphone,&QPushButton::pressed,owner,[activity]{activity(true);});QObject::connect(microphone,&QPushButton::released,owner,[activity]{activity(false);});
-        voiceBox=new QWidget(devices);auto* words=new QGridLayout(voiceBox);words->setContentsMargins(0,0,0,0);for(int i=0;i<10;++i){auto* b=new PanelButton(trp("Слово %1").arg(i+1),devices);words->addWidget(b,i/5,i%5);QObject::connect(b,&QPushButton::clicked,owner,[this,i]{input[19]=char(i+1);send();});}dl->addWidget(voiceBox);
+        voiceBox=new QWidget(devices);QLayout* words=couch?static_cast<QLayout*>(new PanelButtonGrid(voiceBox)):new QGridLayout(voiceBox);words->setContentsMargins(0,0,0,0);for(int i=0;i<10;++i){auto* b=new PanelButton(trp("Слово %1").arg(i+1),voiceBox);if(auto* grid=qobject_cast<QGridLayout*>(words))grid->addWidget(b,i/5,i%5);else words->addWidget(b);QObject::connect(b,&QPushButton::clicked,owner,[this,i]{input[19]=char(i+1);send();});}dl->addWidget(voiceBox);
         auto* hint=deviceHint=new QLabel(trp("Мышь Pico: нажмите на игровой экран для захвата. Голосовые кнопки передают события, а не распознают речь."),devices);hint->setWordWrap(true);dl->addWidget(hint);
+        // AlignTop caps the layout at its unwrapped size hint. A trailing stretch
+        // keeps controls at the top while allowing height-for-width to add rows.
+        if(couch)dl->addStretch();
         for(auto* window : {book.data(),tablet.data(),devices.data()}) {
             for(auto* button : window->findChildren<QAbstractButton*>())button->setFocusPolicy(Qt::NoFocus);
             for(auto* combo : window->findChildren<QComboBox*>())combo->setFocusPolicy(Qt::NoFocus);
@@ -624,12 +690,23 @@ struct PicoWindows::Impl : PicoPanels {
             button->setText(phone ? (i<10 ? QString::number(i) : i==10 ? QStringLiteral("*") :
                 i==11 ? QStringLiteral("#") : trp("Звонить")) : trp("Кнопка %1").arg(i+1));
         }
-        if(auto* grid=qobject_cast<QGridLayout*>(accessoryBox->layout())) {
-            for(unsigned i=0;i<24;++i){auto* b=accessoryButtons[i];grid->removeWidget(b);
+        // A bank of anonymous buttons has no physical row/column semantics.
+        // Recreate layout items only when switching between fixed and free layouts.
+        const bool adaptive=couch&&!phone;
+        auto* layout=accessoryBox->layout();
+        if(adaptive!=(dynamic_cast<PanelButtonGrid*>(layout)!=nullptr)){
+            while(auto* item=layout->takeAt(0))delete item;
+            delete layout;
+            layout=adaptive?static_cast<QLayout*>(new PanelButtonGrid(accessoryBox)):new QGridLayout(accessoryBox);
+            layout->setContentsMargins(0,0,0,0);layout->setSpacing(adaptive?6:3);
+        }else while(auto* item=layout->takeAt(0))delete item;
+        if(auto* grid=qobject_cast<QGridLayout*>(layout)){
+            grid->setAlignment(Qt::AlignHCenter|Qt::AlignTop);
+            for(unsigned i=0;i<24;++i){auto* b=accessoryButtons[i];
                 if(phone && i<13){const int row=i==0||i==10||i==11?3:i==12?4:int(i-1)/3;const int col=i==0?1:i==10?0:i==11?2:i==12?1:int(i-1)%3;if(i==12)grid->addWidget(b,row,0,1,3,Qt::AlignHCenter);else grid->addWidget(b,row,col);}
                 else grid->addWidget(b,i/6,i%6);
             }
-        }
+        }else for(auto* button:accessoryButtons)layout->addWidget(button);
         bool keyboard=(profile&(1u<<8)) || ((profile>>9)&3)==2;
         mouseBox->setVisible(((profile>>9)&3)!=0);
         devices->findChild<QPushButton*>("picoControlMouse")->setVisible(couch);
