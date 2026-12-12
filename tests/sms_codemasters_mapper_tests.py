@@ -114,10 +114,10 @@ def compatibility(corepath,directory):
  passed=(
   results[0]['recording_abi']=='kegarefusion-recording-v3-peripherals-v1-sms-codemasters-v1-reset-phase-v1-sms-vdp-v1'
   and results[1]['recording_abi']=='kegarefusion-recording-v3-peripherals-v1-reset-phase-v1-sms-vdp-v1'
-  and results[2]['recording_abi']=='kegarefusion-recording-v3-peripherals-v1-reset-phase-v1-md-vdp-v6'
+  and results[2]['recording_abi']=='kegarefusion-recording-v3-peripherals-v1-reset-phase-v1-md-vdp-v6-bus-refresh-v2'
   and results[0]['network_abi']=='kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-codemasters-v1-sms-pause-v1-reset-phase-v1-sms-vdp-v1'
   and results[1]['network_abi']=='kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-pause-v1-reset-phase-v1-sms-vdp-v1'
-  and results[2]['network_abi']=='kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-reset-phase-v1-md-vdp-v6')
+  and results[2]['network_abi']=='kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-reset-phase-v1-md-vdp-v6-bus-refresh-v2')
  return {'pass':passed,'cases':results}
 
 if __name__=='__main__':

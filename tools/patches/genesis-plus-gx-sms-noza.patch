@@ -1,0 +1,486 @@
+--- a/core/cart_hw/sms_cart.h
++++ b/core/cart_hw/sms_cart.h
+@@ -43,6 +43,17 @@
+ #define HW_3D_GLASSES     0x01
+ #define HW_TEREBI_OEKAKI  0x02
+ 
++/* Noza is a Master System with a switchable palette and flash decoder. */
++#define NOZA_MENU 1
++#define NOZA_GAME 2
++#define NOZA_GG   4
++extern uint8 sms_noza_pending;
++extern uint8 sms_noza_flags;
++extern void sms_noza_jump(void);
++extern void sms_noza_port_w(unsigned int port, unsigned char data);
++extern unsigned char sms_noza_port_r(unsigned int port);
++extern void vdp_noza_palette(int refresh);
++
+ /* Function prototypes */
+ #define SMS_IRATA_FLASH_SIZE 0x80000
+ extern void sms_cart_new_content(void);
+--- a/core/cart_hw/sms_cart.c
++++ b/core/cart_hw/sms_cart.c
+@@ -73,6 +73,7 @@
+ #define MAPPER_MULTI_32K        (0x40)
+ #define MAPPER_MULTI_32K_16K    (0x41)
+ #define MAPPER_HICOM            (0x42)
++#define MAPPER_NOZA             (0x80)
+ 
+ typedef struct
+ {
+@@ -717,11 +718,168 @@
+ enum { IRATA_READ, IRATA_UNLOCK1, IRATA_UNLOCK2, IRATA_PROGRAM,
+        IRATA_ERASE1, IRATA_ERASE2, IRATA_ERASE_CONFIRM, IRATA_ID };
+ 
++/* The Evolution flash is wired as eight 2 MiB groups. Its self-test
++ * selects each group through $DE and reads 128 16 KiB banks via $FFFF.
++ * The launcher uses the same group plus a 256-byte offset from $61/$62.
++ * In the supplied software offsets are always aligned to 16 KiB. */
++static struct
++{
++  uint8 low, high, group, gate, mode, launch;
++  uint8 r63, r88, r8c, r8d, r8e, r8f, rcd;
++} noza;
++uint8 sms_noza_pending;
++uint8 sms_noza_flags;
++
++static unsigned int noza_group(void)
++{
++  return ((noza.group & 0x20) << 18) | ((noza.group & 0x0c) << 19);
++}
++
++static void noza_window(int window)
++{
++  int i;
++  unsigned int base = 0;
++  unsigned int bank = slot.fcr[window + 1];
++  if (noza.mode & 2)
++  {
++    base = noza_group() | ((noza.high & 0x1f) << 16) | ((noza.low & 0xc0) << 8);
++    bank &= 0x3f;
++  }
++  else
++  {
++    if (noza.gate & 0x80) base = noza_group();
++    bank &= 0x7f;
++  }
++  for (i = 0; i < 16; ++i)
++  {
++    unsigned int offset = (window || i) ? ((bank << 14) + (i << 10)) : 0;
++    z80_readmap[window * 16 + i] = cart.rom + ((base + offset) & 0xffffff);
++  }
++}
++
++static void noza_map(void)
++{
++  noza_window(0);
++  noza_window(1);
++  noza_window(2);
++}
++
++static void noza_video(int refresh)
++{
++  sms_noza_flags = (noza.mode & 2) ? NOZA_GAME : NOZA_MENU;
++  if ((noza.r88 & 0x80) && noza.r8d == 0x47 && !noza.r8e &&
++      noza.r8f == 0x36 && noza.r63 == 0x18 && (noza.mode & 2))
++    sms_noza_flags |= NOZA_GG;
++  vdp_noza_palette(refresh);
++}
++
++/* $3FFE leaves the three-byte JP in the old space. The cartridge's
++ * interrupt bridges visit the menu and return without reinitializing
++ * the running game's Sega registers. Only a fresh launch resets them. */
++void sms_noza_jump(void)
++{
++  noza.mode = sms_noza_pending;
++  sms_noza_pending = 0;
++  if ((noza.mode & 2) && noza.launch)
++  {
++    noza.launch = 0;
++    slot.fcr[0] = slot.fcr[1] = 0;
++    slot.fcr[2] = 1;
++    slot.fcr[3] = 2;
++  }
++  noza_map();
++  noza_video(0);
++}
++
++static void write_mapper_noza(unsigned int address, unsigned char data)
++{
++  if (address >= 0xc000)
++  {
++    z80_writemap[address >> 10][address & 0x3ff] = data;
++    if (address >= 0xfffc)
++    {
++      slot.fcr[address & 3] = data;
++      if (address != 0xfffc) noza_window(address - 0xfffd);
++    }
++  }
++  else if (address == 0x3ffe)
++  {
++    if (data == 0x85 || data == 0x87 || data == 0x97 || data == 0xc7)
++      sms_noza_pending = data;
++  }
++  else if (address == 0x3ff9 && !(noza.mode & 2))
++  {
++    noza.gate = data;
++    noza_map();
++  }
++}
++
++static uint8 *noza_register(uint8 port)
++{
++  switch (port)
++  {
++    case 0x61: return &noza.low;
++    case 0x62: return &noza.high;
++    case 0x63: return &noza.r63;
++    case 0x88: return &noza.r88;
++    case 0x8c: return &noza.r8c;
++    case 0x8d: return &noza.r8d;
++    case 0x8e: return &noza.r8e;
++    case 0x8f: return &noza.r8f;
++    case 0xcd: return &noza.rcd;
++    default: return NULL;
++  }
++}
++
++void sms_noza_port_w(unsigned int port, unsigned char data)
++{
++  port &= 0xff;
++  if (!(noza.mode & 2))
++  {
++    uint8 *latch = noza_register(port);
++    if (latch)
++    {
++      *latch = data;
++      if (port == 0x62) noza.launch = 1;
++      return;
++    }
++    if (port == 0xde && (noza.gate & 0x80))
++    {
++      noza.group = data;
++      noza_map();
++      return;
++    }
++    if (port == 0x89) return;
++  }
++  if (port >= 0xc0) return;
++  if ((sms_noza_flags & NOZA_GG) && port < 7)
++  {
++    io_gg_write(port, data);
++    return;
++  }
++  z80_ms_port_w(port, data);
++}
++
++unsigned char sms_noza_port_r(unsigned int port)
++{
++  port &= 0xff;
++  if (!(noza.mode & 2))
++  {
++    uint8 *latch = noza_register(port);
++    if (latch) return *latch;
++  }
++  if ((sms_noza_flags & NOZA_GG) && port < 7)
++    return io_gg_read(port);
++  if (port >= 0xc0) return io_z80_read(port & 1);
++  return z80_ms_port_r(port);
++}
++
+ static int irata_seeded;
+ 
+ void sms_cart_new_content(void)
+ {
+   irata_seeded = 0;
++  sms_noza_flags = sms_noza_pending = 0;
+ }
+ 
+ uint8 *sms_cart_irata_flash(void)
+@@ -834,7 +992,10 @@
+   uint32 crc = crc32(0, cart.rom, cart.romsize);
+ 
+   /* unmapped memory return $FF on read (mapped to unused cartridge areas $510000-$5103FF & $510400-$5107FF) */
+-  memset(cart.rom + 0x510000, 0xFF, 0x800);
++  const int evolution = (system_hw == SYSTEM_SMS || system_hw == SYSTEM_SMS2) &&
++    cart.romsize == 0x1000000 && (crc == 0xcbd7ff82 || crc == 0x0c90a6ca);
++  /* The normal dummy pages overlap the middle of this flash. */
++  if (!evolution) memset(cart.rom + 0x510000, 0xFF, 0x800);
+ 
+   /* default cartridge ROM mapper */
+   cart_rom.mapper = (cart.romsize > 0xC000) ? MAPPER_SEGA : MAPPER_NONE;
+@@ -930,6 +1091,12 @@
+     }
+   }
+ 
++  if (evolution)
++  {
++    cart_rom.mapper = MAPPER_NOZA;
++    system_hw = SYSTEM_SMS2;
++  }
++
+   /* ROM paging */
+   if (cart_rom.mapper < MAPPER_SEGA)
+   {
+@@ -968,7 +1135,7 @@
+   sram_init();
+ 
+   /* enable cartridge backup memory by default */
+-  sram.on = 1;
++  sram.on = !evolution;
+ 
+   /* default gun offset for Light Phaser */
+   input.x_offset = 20; 
+@@ -981,7 +1148,7 @@
+   }
+ 
+   /* BIOS support */
+-  if (config.bios & 1)
++  if (!evolution && (config.bios & 1))
+   {
+     /* load BIOS file */
+     int bios_size = load_bios(system_hw);
+@@ -1023,9 +1190,17 @@
+   bios_rom.fcr[2] = 1;
+   bios_rom.fcr[3] = 2;
+ 
++  if (cart_rom.mapper == MAPPER_NOZA)
++  {
++    memset(&noza, 0, sizeof(noza));
++    sms_noza_pending = 0;
++    noza_video(0);
++  }
++
+   /* reset cartridge ROM paging */
+   switch (cart_rom.mapper)
+   {
++    case MAPPER_NOZA:
+     case MAPPER_HWASUNG: /* Start in the documented selector-zero layout. */
+     case MAPPER_SEGA:
+     case MAPPER_M2_COLLECTION:
+@@ -1115,6 +1290,9 @@
+ 
+ void sms_cart_switch(uint8 mode)
+ {
++  /* Internal flash remains fitted when software disables the cart slot. */
++  if (cart_rom.mapper == MAPPER_NOZA) mode |= 0x40;
++
+   /* by default, disable cartridge & BIOS ROM */
+   slot.pages = 0;
+ 
+@@ -1527,6 +1705,14 @@
+ {
+   int bufferptr = 0;
+ 
++  if (cart_rom.mapper == MAPPER_NOZA)
++  {
++    save_param(cart_rom.fcr, 4);
++    save_param(&noza, sizeof(noza));
++    save_param(&sms_noza_pending, 1);
++    return bufferptr;
++  }
++
+   /* check if cartridge ROM is disabled */
+   if (io_reg[0x0E] & 0x40)
+   {
+@@ -1561,6 +1747,15 @@
+ int sms_cart_context_load(uint8 *state)
+ {
+   int bufferptr = 0;
++
++  if (cart_rom.mapper == MAPPER_NOZA)
++  {
++    load_param(cart_rom.fcr, 4);
++    load_param(&noza, sizeof(noza));
++    load_param(&sms_noza_pending, 1);
++    noza_video(1);
++    return bufferptr;
++  }
+ 
+   /* check if cartridge ROM is disabled */
+   if (io_reg[0x0E] & 0x40)
+@@ -1774,7 +1969,11 @@
+     }
+ 
+     /* reset ROM paging hardware */
+-    if (slot.mapper == MAPPER_IRATA)
++    if (slot.mapper == MAPPER_NOZA)
++    {
++      noza_map();
++    }
++    else if (slot.mapper == MAPPER_IRATA)
+     {
+       irata_map();
+     }
+@@ -1835,6 +2034,13 @@
+   /* reset Z80 memory handlers */
+   switch (slot.mapper)
+   {
++    case MAPPER_NOZA:
++      z80_readmem = read_mapper_default;
++      z80_writemem = write_mapper_noza;
++      z80_writeport = sms_noza_port_w;
++      z80_readport = sms_noza_port_r;
++      break;
++
+     case MAPPER_IRATA:
+       z80_readmem = read_mapper_default;
+       z80_writemem = write_mapper_irata;
+--- a/core/z80/z80.c
++++ b/core/z80/z80.c
+@@ -3202,7 +3202,11 @@
+ OP(op,c0) { RET_COND( !(F & ZF), 0xc0 );                                                                   } /* RET  NZ          */
+ OP(op,c1) { POP( bc );                                                                                     } /* POP  BC          */
+ OP(op,c2) { JP_COND( !(F & ZF) );                                                                          } /* JP   NZ,a        */
+-OP(op,c3) { JP;                                                                                            } /* JP   a           */
++OP(op,c3) /* JP a */
++{
++  JP;
++  if (UNLIKELY(sms_noza_pending)) sms_noza_jump();
++}
+ OP(op,c4) { CALL_COND( !(F & ZF), 0xc4 );                                                                  } /* CALL NZ,a        */
+ OP(op,c5) { PUSH( bc );                                                                                    } /* PUSH BC          */
+ OP(op,c6) { ADD(ARG());                                                                                    } /* ADD  A,n         */
+--- a/core/vdp_ctrl.c
++++ b/core/vdp_ctrl.c
+@@ -468,7 +468,7 @@
+     case SYSTEM_GGMS:
+     {
+       /* Master System or Game Gear (in MS compatibility mode) VDP  */
+-      vdp_z80_data_w = vdp_z80_data_w_ms;
++      vdp_z80_data_w = (sms_noza_flags & NOZA_MENU) ? vdp_z80_data_w_gg : vdp_z80_data_w_ms;
+       vdp_z80_data_r = vdp_z80_data_r_m4;
+       break;
+     }
+@@ -3561,6 +3561,18 @@
+ /* Z80 bus interface (Master System, Game Gear & SG-1000 VDP)                  */
+ /*-----------------------------------------------------------------------------*/
+ 
++/* Keep the SMS raster. Menu and GG software transfer CRAM in pairs. */
++void vdp_noza_palette(int refresh)
++{
++  int i;
++  vdp_z80_data_w = (sms_noza_flags & (NOZA_MENU | NOZA_GG)) ? vdp_z80_data_w_gg : vdp_z80_data_w_ms;
++  if (refresh)
++  {
++    for (i = 0; i < 32; ++i) color_update_m4(i, *(uint16 *)&cram[i << 1]);
++    color_update_m4(0x40, *(uint16 *)&cram[(0x10 | (border & 15)) << 1]);
++  }
++}
++
+ static void vdp_z80_data_w_ms(unsigned int data)
+ {
+   /* Clear pending flag */
+--- a/core/vdp_render.c
++++ b/core/vdp_render.c
+@@ -1068,7 +1068,7 @@
+ 
+ void color_update_m4(int index, unsigned int data)
+ {
+-  switch (system_hw)
++  switch ((sms_noza_flags & (NOZA_MENU | NOZA_GG)) ? SYSTEM_GG : system_hw)
+   {
+     case SYSTEM_GG:
+     {
+@@ -1592,7 +1592,7 @@
+     v_line = v_line % 256;
+ 
+     /* Pattern name Table */
+-    nt = (uint16 *)&vram[(0x3700 & nt_mask) + ((v_line >> 3) << 6)];
++    nt = (uint16 *)&vram[((sms_noza_flags ? 0x3800 : 0x3700) & nt_mask) + ((v_line >> 3) << 6)];
+   }
+   else
+   {
+@@ -1625,7 +1625,7 @@
+       /* Clear Pattern name table start address */
+       if (bitmap.viewport.h > 192)
+       {
+-        nt = (uint16 *)&vram[(0x3700 & nt_mask) + ((line >> 3) << 6)];
++        nt = (uint16 *)&vram[((sms_noza_flags ? 0x3800 : 0x3700) & nt_mask) + ((line >> 3) << 6)];
+       }
+       else
+       {
+@@ -4611,6 +4611,7 @@
+ 
+ void parse_satb_m4(int line)
+ {
++  const int limit = sms_noza_flags ? MAX_SPRITES_PER_LINE : MODE4_MAX_SPRITES_PER_LINE;
+   int i = 0;
+   uint8 *st;
+ 
+@@ -4669,7 +4670,7 @@
+     if ((ypos >= 0) && (ypos < height))
+     {
+       /* Sprite overflow */
+-      if (count == MODE4_MAX_SPRITES_PER_LINE)
++      if (count == limit)
+       {
+         /* Flag is set only during active area */
+         if ((line >= 0) && (line < bitmap.viewport.h))
+--- a/core/system.c
++++ b/core/system.c
+@@ -1689,8 +1689,8 @@
+   if (h_counter == 0)
+   {
+     /* Horizontal Interrupt is pending */
+-    hint_pending = 0x10;
+-    if (reg[0] & 0x10)
++    hint_pending = (sms_noza_flags & NOZA_MENU) ? 0 : 0x10;
++    if (reg[0] & hint_pending)
+     {
+       /* Cycle-accurate HINT */
+       /* IRQ line is latched between instructions, during instruction last cycle.       */
+@@ -1795,7 +1795,7 @@
+   h_counter = reg[10];
+ 
+   /* Detect pause button input (in Game Gear Mode, NMI is not generated) */
+-  if (system_hw != SYSTEM_GG)
++  if (system_hw != SYSTEM_GG && !(sms_noza_flags & NOZA_GG))
+   {
+     if (input.pad[0] & INPUT_START)
+     {
+@@ -1896,8 +1896,8 @@
+       h_counter = reg[10];
+       
+       /* Horizontal Interrupt is pending */
+-      hint_pending = 0x10;
+-      if (reg[0] & 0x10)
++      hint_pending = (sms_noza_flags & NOZA_MENU) ? 0 : 0x10;
++      if (reg[0] & hint_pending)
+       {
+         /* Cycle-accurate HINT */
+         /* IRQ line is latched between instructions, during instruction last cycle.       */
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3935,6 +3935,8 @@
+       return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-pinball-bup-v1-reset-phase-v1");
+    if (kegarefusion_32x_legacy_roadrash_active())
+       return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-roadrash-loader-v1-reset-phase-v1");
++   if (sms_noza_flags)
++      return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-sms-noza-v1-reset-phase-v1");
+    if (sms_cart_m2_collection_active())
+       return SMS_VDP_ABI("kegarefusion-recording-v3-peripherals-v1-gg-m2-collection-v1-reset-phase-v1");
+    if (sms_cart_korean_alias_active())
+@@ -3976,6 +3978,8 @@
+       return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-pinball-bup-v1-reset-phase-v1");
+    if (kegarefusion_32x_legacy_roadrash_active())
+       return MD_FIFO_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-roadrash-loader-v1-reset-phase-v1");
++   if (sms_noza_flags)
++      return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-sms-noza-v1-reset-phase-v1");
+    if (sms_cart_m2_collection_active())
+       return SMS_VDP_ABI("kegarefusion-network-state-v3-peripherals-v1-gpx-f27655b-x64le-32x-wire-v1-gg-m2-collection-v1-reset-phase-v1");
+    if (sms_cart_korean_alias_active())
+@@ -4999,7 +5003,12 @@
+    /* Force viewport update when SMS border changes after startup undetected */
+    if (     ((system_hw == SYSTEM_MARKIII) || (system_hw & SYSTEM_SMS) || (system_hw == SYSTEM_PBC))
+          && reg[0] != reg0_prev)
+-      bitmap.viewport.changed = 9;
++   {
++      /* Evolution switches R0 and R1 together on launch. Keep the pending
++       * height update for the next SMS frame when forcing a border update. */
++      if (sms_noza_flags) bitmap.viewport.changed |= 9;
++      else bitmap.viewport.changed = 9;
++   }
+ 
+    reg0_prev = reg[0];
+ 

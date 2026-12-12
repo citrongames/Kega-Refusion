@@ -77,3 +77,20 @@ Run `python3 -B tests/sms_korean_alias_tests.py build/linux/core/genesis_plus_gx
 ## Collection survey
 
 Of 657 loose SMS files surveyed by CRC, 18 matched the special Gearsystem entries checked (5 Codemasters, 4 Korean A000, 7 MSX including Nemesis, one Janggun and one 4PAK). The survey did not inventory archive contents.
+
+## TecToy Master System Evolution (Noza)
+
+Two 16 MiB SMS flash revisions select the board by CRC32 (`CBD7FF82` and `0C90A6CA`). The built-in menu occupies the reset address space. Reset returns to it. Do not load an external SMS BIOS into this flash or use its middle as dummy memory.
+
+The menu's flash check and launch trampoline provide the addressing model. While bit 7 of `$3FF9` is set, writes to port `$DE` select a 2 MiB group. In ascending order the selectors are `00 04 08 0C 20 24 28 2C`. The service window reads seven bank bits. On launch the group stays latched and the offset within it comes from ports `$62` and `$61` (bits 20–16 and 15–14 respectively for the aligned starts observed). The game then has six-bit Sega banks relative to that base. No game list, PC intercept or ROM edits are required.
+
+The observed writes to `$3FFE` leave the following absolute jump in the old address space. A service call switches back without resetting the game's banks. The implementation covers this instruction sequence, not arbitrary bus timings for undocumented commands. The menu uses paired palette writes and masks line interrupts. Game Gear software uses paired writes and GG input on the TV raster. Extended modes retain the legacy name-table base.
+
+- [SMS Power discussion and dumps](https://www.smspower.org/forums/14746-MasterSystemEvolution132GamesWasReceivedThisInTheMailThisEvening?start=50)
+- [MiSTer register model](https://github.com/MiSTer-devel/SMS_MiSTer/blob/bb77fbd8deca57e384d276e0ddb0454ee0242d32/rtl/evolution_mapper.vhd), [independent address cross-check](https://github.com/MiSTer-devel/SMS_MiSTer/blob/bb77fbd8deca57e384d276e0ddb0454ee0242d32/rtl/evolution_rom_address.vhd) and [video configuration](https://github.com/MiSTer-devel/SMS_MiSTer/blob/bb77fbd8deca57e384d276e0ddb0454ee0242d32/rtl/system.vhd).
+
+Run `python3 -B tests/sms_noza_mapper_tests.py build/linux/core/genesis_plus_gx_libretro.so` for generated Z80 fixtures. They exercise both board IDs, the group gate, all three game commands, interrupt bridges, bank writes, state restoration and negative detection.
+
+On the real `CBD7FF82` dump, the sum of the first bytes of all 1,024 banks matched the stored word `$6B32`. All 103 top-level choices reached distinct matching game bases. Some choices are collections themselves. Gameplay checks included Acerte o Alvo, Alex Kidd in Shinobi World, Putt & Putter, Domine o Territorio and Sonic Drift 2. Windows state restores reproduced the same video after 40 frames in one game from each section, including 192- and 224-line modes. The second revision was only tested with a generated fixture.
+
+For ordinary SMS regression checks, Aleste (Japan, NTSC) and Micro Machines (Europe, PAL) ran for 2,400 frames each through boot and scripted button input. Video, PCM and final work RAM checksums agreed with the preceding core.
