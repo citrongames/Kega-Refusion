@@ -92,7 +92,7 @@ int main(int argc,char** argv){
     // batches must not arrive under the replacement's identity.
     clock.restart();for(int i=0;i<100;++i)catalog.browse(i%2?games:root.filePath("games/日本"));
     require(clock.elapsed()<250,"browser cancellation blocked GUI");waitUntil([&]{return !catalog.browsing();});
-    QSettings settings(root.filePath("data/settings.ini"),QSettings::IniFormat);settings.setValue("files/lastDirectory",games);settings.setValue("ui/language","en");settings.setValue("recent/files",QStringList{root.filePath("gone.md"),a,b});settings.sync();
+    QSettings settings(root.filePath("data/settings.ini"),QSettings::IniFormat);settings.setValue("files/lastDirectory",games);settings.setValue("ui/language",qEnvironmentVariable("KEGA_TEST_LANGUAGE","en"));settings.setValue("recent/files",QStringList{root.filePath("gone.md"),a,b});settings.sync();
     Localization::initialize(argc>1?QString::fromLocal8Bit(argv[1]):QString(),data);
     GamepadMenu menu;menu.resize(1280,720);menu.setTheme(GamepadMenu::Theme::Dark);menu.configureLibrary(settings,data);menu.show();menu.showLibrary();
     auto* library=menu.library();require(library&&library->isVisible(),"library open failed");
@@ -386,6 +386,70 @@ int main(int argc,char** argv){
             host.grab().save(out+"/end.png");
         }
         host.hide();waitUntil([&]{return browser->catalog()->idle();});
+    }
+    // Each root tab owns its view. Popup navigation reuses the toolbar and
+    // preserves the selected game; file pickers always remain lists.
+    {
+        using Page=GamepadLibrary::Page;using View=GamepadLibrary::View;
+        const auto dir=root.filePath("views");QDir().mkpath(dir);
+        const auto first=dir+"/First.md",second=dir+"/Second.gg";
+        write(first,"view first");write(second,"view second");
+        QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
+        prefs.setValue("recent/files",QStringList{first,second});prefs.setValue("library/folders",QStringList{dir});
+        {
+            GamepadMenu host;host.setTheme(GamepadMenu::Theme::Dark);host.configureLibrary(prefs,dir);
+            host.resize(1280,720);host.show();host.showLibrary();auto* browser=host.library();
+            waitUntil([&]{return browser->catalog()->idle();});settle(250);browser->selectPage(Page::Recent);
+            require(browser->view(Page::Recent)==View::Covers&&browser->view(Page::All)==View::List&&browser->view(Page::Favorites)==View::Covers,"wrong default library views");
+            QString launched;QObject::connect(browser,&GamepadLibrary::openRequested,[&](const QString& path,int,const QString&,qint64){launched=path;});
+            auto choose=[&](View view){
+                focusToolbar(browser);for(int i=0;i<3;++i)browser->navigate(MenuNavigation::Right);
+                browser->navigate(MenuNavigation::Confirm);
+                if(browser->view(browser->page())!=view)browser->navigate(MenuNavigation::Down);
+                browser->navigate(MenuNavigation::Confirm);
+                require(browser->view(browser->page())==view,"view popup did not apply choice");
+            };
+            browser->navigate(MenuNavigation::Right);choose(View::List);browser->activateSelected();
+            require(launched==second,"view change lost selected game");
+            require(browser->view(Page::All)==View::List&&browser->view(Page::Favorites)==View::Covers,"view choice changed another tab");
+            browser->selectPage(Page::All);choose(View::Covers);
+            browser->selectPage(Page::Favorites);choose(View::List);
+            browser->selectPage(Page::Recent);require(browser->view(Page::Recent)==View::List,"return to tab lost view");
+            choose(View::Covers);
+            // A favorite badge changes only the card's upper-right area.
+            browser->selectPage(Page::Recent);const auto before=browser->grab().toImage();
+            QKeyEvent favorite(QEvent::KeyPress,Qt::Key_F,Qt::NoModifier);browser->handleKey(&favorite);
+            const auto after=browser->grab().toImage();
+            const int selected=browser->rows().first().path==second?0:1;
+            const qreal scale=std::clamp(std::min(browser->width()/1100.0,browser->height()/720.0),0.62,2.5);
+            const int margin=int(28*scale),count=std::max(1,int((browser->width()-56*scale)/(245*scale)));
+            const int width=(browser->width()-2*margin)/count;
+            const QRect badge(margin+(selected+1)*width-int(55*scale),int(232*scale),int(35*scale),int(35*scale));
+            require(before.copy(badge)!=after.copy(badge),"cover favorite badge absent from upper-right");
+            choose(View::List);browser->navigate(MenuNavigation::Down);
+            const auto listFavorite=browser->grab().toImage();browser->handleKey(&favorite);
+            const auto listPlain=browser->grab().toImage();
+            const int listWidth=int((browser->width()-3*margin)*.64);
+            const QRect star(margin+listWidth-int(41*scale),int((225+selected*54+7)*scale),int(32*scale),int(35*scale));
+            require(listFavorite.copy(star)!=listPlain.copy(star),"list favorite star absent from right edge");
+            // Closing the chooser with Back returns to View, not Actions.
+            focusToolbar(browser);for(int i=0;i<3;++i)browser->navigate(MenuNavigation::Right);
+            browser->navigate(MenuNavigation::Confirm);browser->navigate(MenuNavigation::Back);
+            browser->navigate(MenuNavigation::Confirm);browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);
+            require(browser->view(Page::Recent)==View::Covers,"view popup Back lost toolbar focus");
+            choose(View::List);
+            require(browser->view(Page::Files)==View::List&&browser->view(Page::Archive)==View::List,"library view leaked into file browser");
+            if(const auto out=qEnvironmentVariable("KEGA_VIEWS_SCREENSHOTS");!out.isEmpty()){
+                QDir().mkpath(out);browser->handleKey(&favorite);browser->grab().save(out+"/list.png");
+                choose(View::Covers);browser->grab().save(out+"/covers.png");
+                host.setTheme(GamepadMenu::Theme::Light);browser->grab().save(out+"/covers-light.png");
+                browser->navigate(MenuNavigation::Confirm);browser->grab().save(out+"/view-menu.png");browser->navigate(MenuNavigation::Back);choose(View::List);
+            }
+            host.hide();waitUntil([&]{return browser->catalog()->idle();});
+        }
+        prefs.sync();QSettings reopened(dir+"/settings.ini",QSettings::IniFormat);
+        GamepadMenu restored;restored.configureLibrary(reopened,dir);auto* browser=restored.library();
+        require(browser->view(Page::Recent)==View::List&&browser->view(Page::All)==View::Covers&&browser->view(Page::Favorites)==View::List,"independent views not restored after restart");
     }
     // Larger inventory: event-loop heartbeats continue and rows are bounded.
     root.mkpath("many");for(int i=0;i<1200;++i)write(root.filePath(QString("many/Game %1.sms").arg(i)),QByteArray("original fixture ")+QByteArray::number(i));

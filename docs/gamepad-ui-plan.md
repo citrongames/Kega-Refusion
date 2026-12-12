@@ -1897,3 +1897,20 @@ paintEvent; вкладки сохраняют своё рисование. Не�
 - Selection inside the main media folder uses relative paths; external source
   paths are stored per OS. Checks cover disabling/re-enabling data, persistence,
   portable identities, main-folder controls, group controls and Pico reload.
+
+
+### Per-section library views — 2026-12-12
+
+- View dropdown after Actions selects Covers or List independently for Recent,
+  All games and Favorites. Defaults: covers / list / covers. Each choice is
+  persisted; changing view retains the selected game and existing navigation.
+- Favorites have a vector star at the upper-right of cover cards and the right
+  edge of list rows. Labels reserve its space; both themes use the OSD accent.
+- Reuses the existing shelf/list, popup and bounded visible-image requests;
+  no extra widgets, timers, catalog scans or emulation work. File pickers stay
+  lists. Opening gamepad mode without a loaded game still opens the library.
+- game_library_tests cover defaults, independent persistence across restart,
+  selection retention, popup Back, badge placement, existing actions/context
+  menus and a 50,000-entry catalog. EN/RU and dark/light rendering checked.
+  The full --gamepad-ui regression suite passes, including no-game entry,
+  pause, fullscreen, focus and shared actions. Linux and Windows builds pass.

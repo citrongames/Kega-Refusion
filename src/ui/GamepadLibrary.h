@@ -13,6 +13,8 @@ class GamepadLibrary final : public QWidget {
     Q_OBJECT
 public:
     enum class Page { Recent, All, Favorites, Files, Folders, Archive };
+    enum class View { Covers, List };
+    View view(Page page) const;
     explicit GamepadLibrary(GamepadMenu* parent, QSettings& settings, const QString& dataPath);
     void open();
     void openFilePicker(const QString& title, const QString& directory, const QStringList& suffixes, bool browseFiles=true);
@@ -63,6 +65,8 @@ private:
     QString query_,filter_,directory_,message_;
     QVector<GameLibrary::Entry> rows_,files_;
     Page page_=Page::Recent;
+    View views_[3]{View::Covers,View::List,View::Covers};
+    void setView(View view);
     int selections_[6]{}, first_=0, toolbar_=-1;
     int tabFocus_=-1, toolbarReturn_=0;
     bool hasSearchClear() const;
@@ -115,12 +119,12 @@ private:
     QStringList toolbarLabels() const;
     QVector<int> toolbarActions() const;
     QVector<int> extraActions() const;
-    int popupCount() const { return systemsOpen_?systemChoices_.size():extraActions().size(); }
+    int popupCount() const { return viewsOpen_?2:systemsOpen_?systemChoices_.size():extraActions().size(); }
     int popupRows() const;
-    int actionGroupBreak() const { return !contextOpen_&&!systemsOpen_&&int(page_)<=int(Page::Favorites)?3:-1; }
+    int actionGroupBreak() const { return !contextOpen_&&!systemsOpen_&&!viewsOpen_&&int(page_)<=int(Page::Favorites)?3:-1; }
     QVector<QRect> toolbarRects() const;
     QRect actionsRect() const;
-    bool actionsOpen_=false,details_=false,systemsOpen_=false,contextOpen_=false;
+    bool actionsOpen_=false,details_=false,systemsOpen_=false,contextOpen_=false,viewsOpen_=false;
     bool canOpenContext(int id) const;
     void startHold();
     void closeActions();
