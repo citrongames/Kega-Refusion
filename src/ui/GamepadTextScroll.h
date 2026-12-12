@@ -1,14 +1,19 @@
 #pragma once
 #include <QEvent>
 #include <QPainter>
+#include <QStaticText>
+#include <QTextOption>
 #include <QVariantAnimation>
 #include <QWidget>
 #include <algorithm>
+#include <cmath>
 
-// One selected caption per surface. No animation for fitting, hidden or
-// unselected text; only the clipped caption rectangle is invalidated.
+// One selected text block per instance. No animation for fitting, hidden or
+// unselected text; only its clipped rectangle is invalidated. Wrapped text
+// retains its layout rather than laying out the paragraph on every tick.
 class GamepadTextScroll final : public QObject {
 public:
+    enum class Flow { Horizontal, Vertical };
     explicit GamepadTextScroll(QWidget& owner) : QObject(&owner), owner_(owner) {
         animation_.setParent(this);
         animation_.setObjectName(QStringLiteral("gamepadTextScroll"));
@@ -24,21 +29,36 @@ public:
     void endPaint() { if (!seen_) reset(); }
     void reset() {
         animation_.stop();
-        text_.clear(); key_ = 0; seen_ = false;
+        text_.clear(); wrappedText_ = QStaticText(); key_ = 0; seen_ = false;
     }
     bool draw(QPainter& painter, const QRect& rect, const QString& text,
-              const QColor& color, bool selected, quintptr key) {
-        if (!selected || text.isEmpty() || rect.width() <= 0 || !owner_.isVisible()) return false;
+              const QColor& color, bool selected, quintptr key, Flow flow = Flow::Horizontal) {
+        if (!selected || text.isEmpty() || rect.width() <= 0 || rect.height() <= 0 || !owner_.isVisible()) return false;
         const QFont font = painter.font();
-        if (key_ != key || text_ != text || font_ != font || rect_.width() != rect.width()) {
-            const int width = painter.fontMetrics().horizontalAdvance(text);
-            if (width <= rect.width()) return false;
+        const bool vertical = flow == Flow::Vertical;
+        if (key_ != key || text_ != text || font_ != font || flow_ != flow ||
+            rect_.width() != rect.width() || (vertical && rect_.height() != rect.height())) {
             animation_.stop();
-            key_ = key; text_ = text; font_ = font; textWidth_ = width + 2;
-            const int overflow = textWidth_ - rect.width();
-            const qreal speed = 42.0 * std::max(1, painter.fontMetrics().height()) / 25.0;
+            int overflow;
+            if (vertical) {
+                wrappedText_ = QStaticText(text);
+                wrappedText_.setTextFormat(Qt::PlainText);
+                QTextOption option(Qt::AlignLeft);option.setWrapMode(QTextOption::WordWrap);
+                wrappedText_.setTextOption(option);
+                wrappedText_.setTextWidth(rect.width());
+                wrappedText_.prepare(QTransform(), font);
+                overflow = int(std::ceil(wrappedText_.size().height())) - rect.height();
+            } else {
+                const int width = painter.fontMetrics().horizontalAdvance(text);
+                if (width <= rect.width()) return false;
+                textWidth_ = width + 2;
+                overflow = textWidth_ - rect.width();
+            }
+            if (overflow <= 0) return false;
+            key_ = key; text_ = text; font_ = font; flow_ = flow;
+            const qreal speed = (vertical ? 24.0 : 42.0) * std::max(1, painter.fontMetrics().height()) / 25.0;
             const int travel = int(std::clamp(1000.0 * overflow / speed, 1.0, 1800000.0));
-            const int pause = 800, duration = 2 * (pause + travel);
+            const int pause = vertical ? 1200 : 800, duration = 2 * (pause + travel);
             animation_.setDuration(duration);
             animation_.setKeyValues({{0.0,0.0}, {qreal(pause)/duration,0.0},
                 {qreal(pause+travel)/duration,qreal(overflow)},
@@ -51,8 +71,9 @@ public:
         painter.setClipRect(rect, Qt::IntersectClip);
         painter.setPen(color);
         const qreal offset = animation_.currentValue().toReal();
-        painter.drawText(QRectF(rect.x()-offset, rect.y(), textWidth_, rect.height()),
-                         Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, text);
+        if (vertical) painter.drawStaticText(QPointF(rect.x(), rect.y()-offset), wrappedText_);
+        else painter.drawText(QRectF(rect.x()-offset, rect.y(), textWidth_, rect.height()),
+                              Qt::AlignVCenter | Qt::AlignLeft | Qt::TextSingleLine, text);
         painter.restore();
         return true;
     }
@@ -66,6 +87,8 @@ private:
     QVariantAnimation animation_;
     QRect rect_;
     QString text_;
+    QStaticText wrappedText_;
+    Flow flow_ = Flow::Horizontal;
     QFont font_;
     quintptr key_ = 0;
     int textWidth_ = 0;
