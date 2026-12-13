@@ -234,10 +234,19 @@ void AudioOutputWorker::playMenuSound(MenuSound sound) {
         if(!menuSink_){
             QAudioFormat format;format.setSampleRate(48000);format.setChannelCount(2);format.setSampleFormat(QAudioFormat::Int16);
             if(!outputDevice_.isFormatSupported(format))return;
-            menuSink_=new QAudioSink(outputDevice_,format,this);menuSink_->setBufferSize(3840);
+            menuSink_=new QAudioSink(outputDevice_,format,this);
+#ifndef Q_OS_LINUX
+            menuSink_->setBufferSize(format.bytesForDuration(20000));
+#endif
         }
         // One finite buffer, one sink, no poller, no late playback queue.
         menuSink_->reset();menuBuffer_.close();menuBuffer_.setData(menuSounds_[cue]);menuBuffer_.open(QIODevice::ReadOnly);
+#ifdef Q_OS_LINUX
+        // Qt 6.4 PulseAudio pulls whole 20 ms blocks. PipeWire can grant less
+        // than requested, and Qt remembers the negotiated size across starts.
+        // Leave room for two blocks even if the server halves the request.
+        menuSink_->setBufferSize(menuSink_->format().bytesForDuration(80000));
+#endif
         menuSink_->setVolume(float(volume_)*0.003f);menuSink_->start(&menuBuffer_);
     },Qt::QueuedConnection);
 }
@@ -494,6 +503,8 @@ QJsonObject AudioOutputWorker::diagnosticSnapshot() {
     for(const auto& pcm:menuSounds_)if(!pcm.isEmpty()){++effects;++ready;}
     playing=menuSink_&&menuSink_->state()==SinkState::ActiveState?1:0;
     return {{"menu_effects",effects},{"menu_ready",ready},{"menu_playing",playing},{"menu_enabled",menuSoundsEnabled_},
+        {"menu_consumed", menuSink_ && menuSink_->state()==SinkState::IdleState &&
+                          menuBuffer_.isOpen() && menuBuffer_.atEnd()},
         {"input_bytes",double(inputBytes_)},{"accepted_bytes",double(writtenBytes_)},
         {"dropped_bytes",double(droppedBytes_)},{"drop_events",dropEvents_},{"pending_bytes",double(queue_.size())},
         {"input_sha256",QString::fromLatin1(inputHash_.result().toHex())},

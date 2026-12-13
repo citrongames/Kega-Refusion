@@ -66,10 +66,10 @@ int main(int argc,char**argv) {
         audio.setMenuSoundsEnabled(true);
         QElapsedTimer menuWait;menuWait.start();QJsonObject menuState;
         do {QCoreApplication::processEvents();menuState=audio.diagnosticSnapshot();
-            if(menuState["menu_ready"].toInt()==3||menuState["menu_effects"].toInt()==0)break;
+            if(menuState["menu_ready"].toInt()==3)break;
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }while(menuWait.elapsed()<3000);
-        require(menuState["menu_effects"].toInt()==0||menuState["menu_ready"].toInt()==3,"menu samples did not preload");
+        require(menuState["menu_ready"].toInt()==3,"menu samples did not preload");
         QElapsedTimer cueTime;cueTime.start();
         for(int i=0;i<3000;++i)audio.playMenuSound(MenuSound(i%3));
         require(cueTime.elapsed()<250,"menu cue submission blocked GUI");
@@ -77,6 +77,23 @@ int main(int argc,char**argv) {
         const auto pcmAfter=audio.diagnosticSnapshot();
         require(pcmAfter["input_bytes"]==pcmBefore["input_bytes"]&&pcmAfter["input_sha256"]==pcmBefore["input_sha256"],"menu cues changed core PCM");
         require(pcmAfter["menu_effects"].toInt()<=3&&pcmAfter["menu_playing"].toInt()==0,"muted menu allocated or played extra effects");
+        // Opt in with an isolated output device. A sink can report ActiveState
+        // forever without ever pulling a byte if the negotiated buffer is too small.
+        if (app.arguments().contains(QStringLiteral("--menu-playback"))) {
+            audio.setVolume(80);
+            for (int i=0; i<9; ++i) {
+                audio.playMenuSound(MenuSound(i%3));
+                menuWait.restart();
+                while (!audio.diagnosticSnapshot()["menu_consumed"].toBool()) {
+                    require(menuWait.elapsed()<2000,"menu audio sink did not consume the cue");
+                    QCoreApplication::processEvents();
+                    std::this_thread::sleep_for(std::chrono::milliseconds(5));
+                }
+                std::this_thread::sleep_for(std::chrono::milliseconds(160));
+            }
+            require(audio.diagnosticSnapshot()["input_bytes"]==pcmBefore["input_bytes"],"menu audio leaked into game PCM");
+            audio.setVolume(0);
+        }
         audio.setMenuSoundsEnabled(false);
         require(audio.diagnosticSnapshot()["menu_effects"].toInt()==0,"disabled menu retained sound outputs");
         audio.setMenuSoundsEnabled(true);
