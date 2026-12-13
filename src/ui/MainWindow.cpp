@@ -1976,7 +1976,8 @@ void MainWindow::buildMenus() {
                 .arg(QApplication::applicationVersion().toHtmlEscaped()) +
             QStringLiteral("<br><a href='https://github.com/citrongames/Kega-Refusion'>GitHub</a>") +
             QStringLiteral("<br><br>") + Localization::text(QStringLiteral("Авторы:")) +
-            QStringLiteral("<br>vova791 — Салата Владимир<br>Codex ChatGPT<br><br>") +
+            QStringLiteral("<br>vova791 — ") + Localization::text(QStringLiteral("Салата Владимир")).toHtmlEscaped() +
+            QStringLiteral("<br>Codex ChatGPT<br><br>") +
             Localization::text(QStringLiteral("Оригинальный код: GPLv3+ с исключением для ядра. Без гарантий.")) +
             QStringLiteral("<br><a href=\"https://github.com/citrongames/Kega-Refusion/blob/master/LICENSING.md\">") +
             Localization::text(QStringLiteral("Лицензии и условия распространения")) +

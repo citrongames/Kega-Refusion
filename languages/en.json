@@ -1290,6 +1290,7 @@
     "ожидается доступный образ BIOS размером 131072 байта": "expected a readable 131072-byte BIOS image",
     "Не найден BIOS 32X: %1.": "32X BIOS not found: %1.",
     "Авторы:": "Authors:",
+    "Салата Владимир": "Vladimir Salata",
     "<b>Kega Refusion</b><br>Компактный эмулятор на базе Genesis Plus GX (Libretro).<br><br>Игры: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K.<br>Sega CD: CUE, ISO, CHD, M3U.<br>MegaLD: MMI.<br>AtGames Firecore: ATF, BIN.<br>Поддерживаются архивы ZIP и 7z.": "<b>Kega Refusion</b><br>A compact emulator based on Genesis Plus GX (Libretro).<br><br>Games: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K.<br>Sega CD: CUE, ISO, CHD, M3U.<br>MegaLD: MMI.<br>AtGames Firecore: ATF, BIN.<br>ZIP and 7z archives are supported.",
     "Сохранить в файл…": "Save to File…",
     "Загрузить из файла…": "Load from File…",
