@@ -398,6 +398,36 @@ void testCapturedPointerEvents() {
     require(correctPlayer, "captured pointer signals used the wrong player");
 }
 
+void testFourThree() {
+    GameView view;
+    view.resize(1920, 1080);
+    view.setAspectMode(GameView::AspectMode::FourThree);
+    for (const QSize size : {QSize(320,224), QSize(256,224), QSize(256,192), QSize(160,144)}) {
+        QImage frame(size, QImage::Format_RGB32);
+        frame.fill(Qt::white);
+        view.setFrame(frame, 1.5);
+        view.setIntegerScaling(false);
+        require(view.gameRect() == QRectF(240,0,1440,1080), "4:3 did not fill 1080p");
+        view.setIntegerScaling(true);
+        const qreal dpr = view.devicePixelRatioF();
+        const int h = int(1080 * dpr / size.height()) * size.height();
+        const int w = qRound(h * 4.0 / 3.0);
+        const QRectF target = view.gameRect();
+        require(qRound(target.width() * dpr) == w && qRound(target.height() * dpr) == h &&
+                qAbs(target.center().x() - 960) * dpr <= 0.51 &&
+                qAbs(target.center().y() - 540) * dpr <= 0.51,
+                "4:3 integer viewport did not use physical scanlines");
+    }
+    view.setIntegerScaling(false);
+    view.setPicoPanelWidth(720);
+    require(view.gameRect() == QRectF(0,90,1200,900), "4:3 overlaps the Pico panel");
+    view.setPicoPanelWidth(0);
+    view.setIntegerScaling(true);
+    view.setMinimumSize(0,0);
+    view.resize(96,96);
+    require(view.gameRect() == QRectF(0,12,96,72), "small 4:3 viewport did not fit");
+}
+
 void testCleanScreenshot() {
     GameView view;
     view.resize(920, 620);
@@ -407,7 +437,7 @@ void testCleanScreenshot() {
     frame.fill(colour);
     view.setFrame(frame, 4.0 / 3.0);
     for (const auto mode : {GameView::AspectMode::Console, GameView::AspectMode::SquarePixels,
-                            GameView::AspectMode::Stretch}) {
+                            GameView::AspectMode::FourThree, GameView::AspectMode::Stretch}) {
         view.setAspectMode(mode);
         const QImage clean = view.captureGameImage();
         require(!clean.isNull() && colorBounds(clean, colour) == clean.rect(),
@@ -475,7 +505,7 @@ void testFilteredSquarePixels() {
         for (bool integer : {false,true}) {
             view.setIntegerScaling(integer);
             for (const auto mode : {GameView::AspectMode::SquarePixels,GameView::AspectMode::Console,
-                                    GameView::AspectMode::Stretch}) {
+                                    GameView::AspectMode::FourThree, GameView::AspectMode::Stretch}) {
                 view.setAspectMode(mode);
                 view.setFrame(raw,4.0/3.0); const QRect expected = colorBounds(render(view),colour);
                 view.setFrame(filtered,4.0/3.0); const QRect actual = colorBounds(render(view),colour);
@@ -1120,6 +1150,7 @@ int main(int argc, char** argv) {
             testScriptOverlay();
             std::puts("Lua script overlay passed"); return 0;
         }
+        testFourThree();
         testMuteStatus();
         if (app.arguments().contains(QStringLiteral("--aspect-only"))) {
             testFilteredSquarePixels();

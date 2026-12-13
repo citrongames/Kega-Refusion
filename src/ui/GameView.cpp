@@ -1514,34 +1514,39 @@ void GameView::setPicoPanelWidth(int width) {
 QRectF GameView::gameRect() const {
     if (frame_.isNull()) return {};
     const int gameWidth = std::max(1, width() - picoPanelWidth_);
-        const QSize native = VideoFrameGeometry::nativeSize(frame_);
-        const double desiredAspect =
-            aspectMode_ == AspectMode::Stretch ? double(gameWidth) / qMax(1, height()) :
-            aspectMode_ == AspectMode::SquarePixels
-                ? double(native.width()) / qMax(1, native.height()) : aspectRatio_;
+    const QSize native = VideoFrameGeometry::nativeSize(frame_);
+    const double desiredAspect =
+        aspectMode_ == AspectMode::Stretch ? double(gameWidth) / qMax(1, height()) :
+        aspectMode_ == AspectMode::FourThree ? 4.0 / 3.0 :
+        aspectMode_ == AspectMode::SquarePixels
+            ? double(native.width()) / qMax(1, native.height()) : aspectRatio_;
 
-        double targetWidth = gameWidth;
-        double targetHeight = targetWidth / desiredAspect;
-        if (targetHeight > height()) {
-            targetHeight = height();
+    double targetWidth = gameWidth;
+    double targetHeight = targetWidth / desiredAspect;
+    if (targetHeight > height()) {
+        targetHeight = height();
+        targetWidth = targetHeight * desiredAspect;
+    }
+
+    if (integerScaling_ && aspectMode_ != AspectMode::Stretch) {
+        // Align 4:3 scanlines to physical pixels even at fractional desktop DPI.
+        // Keep the existing modes' logical zoom steps.
+        const double dpr = aspectMode_ == AspectMode::FourThree ? devicePixelRatioF() : 1.0;
+        const int factor = qFloor(targetHeight * dpr / native.height());
+        if (factor >= 1) {
+            targetHeight = native.height() * factor / dpr;
             targetWidth = targetHeight * desiredAspect;
-        }
-
-        if (integerScaling_ && aspectMode_ != AspectMode::Stretch) {
-            const double baseWidth = native.height() * desiredAspect;
-            const double baseHeight = native.height();
-            const int factor = qFloor(qMin(double(gameWidth) / baseWidth,
-                                           double(height()) / baseHeight));
-            if (factor >= 1) {
-                targetWidth = baseWidth * factor;
-                targetHeight = baseHeight * factor;
+            if (aspectMode_ == AspectMode::FourThree) {
+                const int w = qRound(targetWidth * dpr);
+                const int h = native.height() * factor;
+                return QRectF((qRound(gameWidth * dpr) - w) / 2 / dpr,
+                              (qRound(height() * dpr) - h) / 2 / dpr, w / dpr, h / dpr);
             }
         }
+    }
 
-        return QRectF((gameWidth - targetWidth) / 2.0,
-                            (height() - targetHeight) / 2.0,
-                            targetWidth, targetHeight);
-
+    return QRectF((gameWidth - targetWidth) / 2.0, (height() - targetHeight) / 2.0,
+                  targetWidth, targetHeight);
 }
 
 void GameView::paintEvent(QPaintEvent*) {

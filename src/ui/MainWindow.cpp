@@ -790,9 +790,6 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         settings_.setValue(QStringLiteral("view/shaderPreset"), QString());
         updateShaderActions();
     }
-    const int aspect = settings_.value(QStringLiteral("view/aspect"), 0).toInt();
-    view_->setAspectMode(aspect == 1 ? GameView::AspectMode::SquarePixels :
-                         aspect == 2 ? GameView::AspectMode::Stretch : GameView::AspectMode::Console);
     view_->setIntegerScaling(settings_.value(QStringLiteral("view/integer"), false).toBool());
     const QByteArray geometry = settings_.value(QStringLiteral("window/geometry")).toByteArray();
     if (!geometry.isEmpty()) restoreGeometry(geometry);
@@ -1658,23 +1655,29 @@ void MainWindow::buildMenus() {
     aspectMenu->setObjectName(QStringLiteral("aspectMenu"));
     QActionGroup* aspectGroup = new QActionGroup(this);
     aspectGroup->setExclusive(true);
-    struct AspectChoice { QString label; GameView::AspectMode mode; int value; };
+    using AspectMode = GameView::AspectMode;
+    struct AspectChoice { QString label; AspectMode mode; };
     const AspectChoice choices[] = {
-        {Localization::text(QStringLiteral("Как на консоли")), GameView::AspectMode::Console, 0},
-        {Localization::text(QStringLiteral("Квадратные пиксели")), GameView::AspectMode::SquarePixels, 1},
-        {Localization::text(QStringLiteral("Растянуть")), GameView::AspectMode::Stretch, 2},
+        {Localization::text(QStringLiteral("Как на консоли")), AspectMode::Console},
+        {QStringLiteral("4:3"), AspectMode::FourThree},
+        {Localization::text(QStringLiteral("Квадратные пиксели")), AspectMode::SquarePixels},
+        {Localization::text(QStringLiteral("Растянуть")), AspectMode::Stretch},
     };
     const int aspect = settings_.value(QStringLiteral("view/aspect"), 0).toInt();
     for (const auto& choice : choices) {
         QAction* action = aspectMenu->addAction(choice.label);
         action->setCheckable(true);
-        action->setChecked(choice.value == aspect);
         aspectGroup->addAction(action);
-        connect(action, &QAction::triggered, this, [this, choice] {
+        if (int(choice.mode) == aspect) {
+            action->setChecked(true);
             view_->setAspectMode(choice.mode);
-            settings_.setValue(QStringLiteral("view/aspect"), choice.value);
+        }
+        connect(action, &QAction::triggered, this, [this, mode = choice.mode] {
+            view_->setAspectMode(mode);
+            settings_.setValue(QStringLiteral("view/aspect"), int(mode));
         });
     }
+    if (!aspectGroup->checkedAction()) aspectGroup->actions().first()->setChecked(true);
     QAction* integerAction = viewMenu->addAction(Localization::text(QStringLiteral("Целочисленный масштаб")));
     integerAction->setObjectName(QStringLiteral("integerScaleAction"));
     integerAction->setCheckable(true);

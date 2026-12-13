@@ -51,6 +51,17 @@ QString executableDirectory() {
 void configurePluginPaths() {
     const QString directory = executableDirectory();
     if (directory.isEmpty()) return;
+#ifdef Q_OS_WIN
+    // Qt selects its WGL library during startup. Only look beside the executable,
+    // never in the current directory (which may contain the opened game).
+    const QString glPath = QDir::toNativeSeparators(QDir(directory).filePath(QStringLiteral("opengl32.dll")));
+    if (QFileInfo(glPath).isFile()) {
+        // Qt's Windows platform plugin uses LoadLibraryA for this override.
+        const QByteArray encoded = glPath.toLocal8Bit();
+        if (QString::fromLocal8Bit(encoded) == glPath)
+            qputenv("QT_OPENGL_DLL", encoded);
+    }
+#endif
     QStringList paths;
     const QString bundled = QDir(directory).filePath(QStringLiteral("plugins"));
     if (QDir(bundled).exists()) {

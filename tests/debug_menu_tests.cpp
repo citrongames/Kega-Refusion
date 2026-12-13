@@ -145,6 +145,8 @@ void main() { gl_FragColor = texture2D(Texture, vTexCoord); }
         EmulationSession session(QString(), data.path());
         MainWindow window(session, data.path(), true);
         auto* view = window.findChild<GameView*>();
+        require(view && view->aspectMode() == GameView::AspectMode::Stretch,
+                "saved aspect 2 no longer selects stretch");
         require(view && view->shaderPreset() == newPreset,
                 "retired built-in selection did not migrate");
         QAction* dither = child<QAction>(window, "shaderDither");
@@ -2122,7 +2124,9 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     require(menu->selectedAction()->menu()==child<QMenu>(window,"aspectMenu"),"picture page lost shared aspect submenu");
     menu->navigate(MenuNavigation::Confirm);auto* aspectChoice=menu->selectedAction();
     menu->navigate(MenuNavigation::Down);auto* nextAspect=menu->selectedAction();menu->navigate(MenuNavigation::Confirm);
-    require(nextAspect->isChecked()&&!aspectChoice->isChecked(),"couch aspect selection diverged from desktop QAction group");
+    require(nextAspect->text()==QStringLiteral("4:3") && nextAspect->isChecked() && !aspectChoice->isChecked() &&
+            view->aspectMode()==GameView::AspectMode::FourThree && settings.value("view/aspect").toInt()==3,
+            "couch 4:3 selection diverged from desktop settings");
     menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Back);
     // Controller picker uses the normal shader loader; errors remain in the
     // picker, and parameters share the desktop setting values.

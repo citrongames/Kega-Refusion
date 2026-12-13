@@ -28,7 +28,8 @@ class WaylandMouseCapture;
 class GameView final : public QWidget {
     Q_OBJECT
 public:
-    enum class AspectMode { Console, SquarePixels, Stretch };
+    // Persisted as view/aspect, independent of the menu order.
+    enum class AspectMode { Console = 0, SquarePixels = 1, Stretch = 2, FourThree = 3 };
     enum class RunTimerMode { Off, Time, Frames };
 
     explicit GameView(QWidget* parent = nullptr);
