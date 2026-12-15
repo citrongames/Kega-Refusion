@@ -4,6 +4,8 @@
 
 ## Approval and publication
 
+Public releases are limited to Saturdays and Sundays in Asia/Omsk. Prepare and validate drafts on any day. The weekend window still requires a separate publication command.
+
 Agree the exact English release notes with the user. Build, validate and upload the release as a **draft**. Approval of the notes, approval to prepare a release, and completed checks do not authorize publication. Keep the finished release unpublished until the user gives a **separate explicit command to publish**. Do not change the public latest release during preparation. Record any notes changes and obtain approval again before finalizing them.
 
 ## Version and files
