@@ -19,7 +19,8 @@ enum InputCommand { PauseCommand=16, FastForwardCommand, SaveCommand, LoadComman
                     ResetCommand, FullscreenCommand, MuteCommand, NextSlotCommand,
                     PreviousSlotCommand, MenuCommand, RewindCommand, HardResetCommand, FrameAdvanceCommand,
                     FrameBackCommand, SpeedDecreaseCommand, SpeedIncreaseCommand, SpeedResetCommand,
-                    SaveFileCommand, LoadFileCommand, ScreenshotCommand };
+                    SaveFileCommand, LoadFileCommand, ScreenshotCommand,
+                    VolumeDownCommand, VolumeUpCommand, InputCommandEnd };
 struct PadBinding {
     enum Kind { None, Button, Axis, Hat, Automatic };
     Kind kind = None;
@@ -107,7 +108,7 @@ public:
     int commandKey(int command, int slot = 0) const; // 0 means unbound; slots 0 and 1 are alternatives.
     void setCommandKeyBindings(const QMap<int,QVector<int>>& keys); // Complete map; omitted commands use defaults.
     void setCommandKeys(const QMap<int,int>& keys); // Complete map; omitted commands use defaults.
-    static int defaultCommandKey(int command);
+    static int defaultCommandKey(int command, int slot = 0);
     static bool reservedKeyboardKey(int key);
     bool hasGameplayKey(int key) const;
     bool keyEvent(int key, bool pressed);

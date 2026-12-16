@@ -36,10 +36,10 @@ bool reservedKey(int key) {
     return InputManager::reservedKeyboardKey(key);
 }
 
-QString keyboardName(int first, int second = 0) {
+QString keyboardName(int first, int second = 0, int target = -1) {
     QStringList names;
     for (int key : {first, second})
-        if (key) names.append(QKeySequence(key).toString(QKeySequence::NativeText));
+        if (key) names.append(BindingEditor::keyName(target, key));
     return names.isEmpty() ? QStringLiteral("—") : names.join(QStringLiteral(" / "));
 }
 
@@ -451,7 +451,7 @@ ControlsPage::ControlsPage(InputManager& input, QWidget* parent)
         if (commandTabSelected()) {
             auto visibleCommands=commands;visibleCommands.removeAll(MenuCommand);
             for (int command : visibleCommands)
-                commandKeyDrafts_[command] = {InputManager::defaultCommandKey(command), 0};
+                commandKeyDrafts_[command] = {InputManager::defaultCommandKey(command), InputManager::defaultCommandKey(command, 1)};
             dirtyCommandKeys_ = true;
             for (int command : visibleCommands) {
                 const int key=commandKeyDrafts_.value(command).value(0);
@@ -872,7 +872,7 @@ void ControlsPage::fillCommandTable() {
         const int target = visible[row];
         commandTable_->setRowHeight(row, 30);
         commandTable_->setItem(row, 0, cell(commandName(target), target));
-        commandTable_->setItem(row, 1, cell(keyboardName(commandKeyDrafts_.value(target).value(0), commandKeyDrafts_.value(target).value(1))));
+        commandTable_->setItem(row, 1, cell(keyboardName(commandKeyDrafts_.value(target).value(0), commandKeyDrafts_.value(target).value(1), target)));
         commandTable_->setItem(row, 2, cell(padName(mapping, target)));
         commandTable_->item(row, 1)->setToolTip(commandTable_->item(row, 1)->text());
         commandTable_->item(row, 2)->setToolTip(commandTable_->item(row, 2)->text());
@@ -916,8 +916,8 @@ void ControlsPage::refreshKeyboardCell(int target) {
                                      : commandKeyDrafts_.value(target).value(0);
         const int second = target < 16 ? draft().keyboardBinding(target, 1)
                                       : commandKeyDrafts_.value(target).value(1);
-        table->item(row, keyboardColumn)->setText(keyboardName(first, second));
-        table->item(row, keyboardColumn)->setToolTip(keyboardName(first, second));
+        table->item(row, keyboardColumn)->setText(keyboardName(first, second, target));
+        table->item(row, keyboardColumn)->setToolTip(keyboardName(first, second, target));
         return;
     }
 }

@@ -20,7 +20,7 @@
 
 namespace {
 constexpr int playerCount = int(MaxControllerPlayers); // Slot 2 also stores the legacy chained Justifier.
-constexpr int targetCount = ScreenshotCommand + 1;
+constexpr int targetCount = InputCommandEnd;
 constexpr int captureMilliseconds = 10000;
 constexpr int captureAxisThreshold = 16000;
 
@@ -210,11 +210,7 @@ bool reservedCommandChord(int chord) {
     if (!keypad && modifiers == Qt::ControlModifier &&
         (key == Qt::Key_O || key == Qt::Key_Q)) return true;
     if (!keypad && modifiers == Qt::AltModifier && key == Qt::Key_F4) return true;
-    if (keypad) return false;
-    // These physical combinations control the fixed master volume.
-    if ((key == Qt::Key_Equal || key == Qt::Key_Plus) &&
-        (modifiers == 0 || modifiers == Qt::ShiftModifier)) return true;
-    return key == Qt::Key_Minus && modifiers == 0;
+    return false;
 }
 QString guidString(SDL_Joystick* joystick) {
     char text[33]{};
@@ -499,7 +495,7 @@ struct InputManager::Impl {
             commandKeys[command] = normalizedCommandKey(settings.value(
                 key, InputManager::defaultCommandKey(command)).toInt());
             commandKeysSecondary[command] = normalizedCommandKey(settings.value(
-                QStringLiteral("input/commands/keySecondary/%1").arg(command), 0).toInt());
+                QStringLiteral("input/commands/keySecondary/%1").arg(command), InputManager::defaultCommandKey(command, 1)).toInt());
         }
         sanitizeCommandKeys();
         SDL_SetMainReady(); // Qt owns main(), including in SDL's Windows builds.
@@ -553,7 +549,7 @@ struct InputManager::Impl {
             else settings.setValue(key, value);
             const QString secondaryKey = QStringLiteral("input/commands/keySecondary/%1").arg(command);
             const int secondary = commandKeysSecondary.value(command);
-            if (!secondary) settings.remove(secondaryKey);
+            if (secondary == InputManager::defaultCommandKey(command, 1)) settings.remove(secondaryKey);
             else settings.setValue(secondaryKey, secondary);
         }
     }
@@ -1492,6 +1488,8 @@ QString InputManager::targetName(ConsoleProfile profile, int target, ControllerT
     case SpeedIncreaseCommand: return Localization::text(QStringLiteral("Ускорить на 5%"));
     case SpeedResetCommand: return Localization::text(QStringLiteral("Вернуть 100%"));
     case FullscreenCommand: return Localization::text(QStringLiteral("Полный экран"));
+    case VolumeDownCommand: return Localization::text(QStringLiteral("Уменьшить громкость"));
+    case VolumeUpCommand: return Localization::text(QStringLiteral("Увеличить громкость"));
     case MuteCommand: return Localization::text(QStringLiteral("Без звука"));
     case NextSlotCommand: return Localization::text(QStringLiteral("Следующий слот"));
     case PreviousSlotCommand: return Localization::text(QStringLiteral("Предыдущий слот"));
@@ -1853,7 +1851,13 @@ int InputManager::keyboardChord(const QKeyEvent& event) {
     if (event.modifiers().testFlag(Qt::GroupSwitchModifier)) modifiers |= Qt::AltModifier;
     return normalizedCommandKey(keyboardKey(event) | modifiers);
 }
-int InputManager::defaultCommandKey(int command) {
+int InputManager::defaultCommandKey(int command, int slot) {
+    if (slot == 1) {
+        if (command == VolumeDownCommand) return keypadKey(Qt::Key_Minus);
+        if (command == VolumeUpCommand) return keypadKey(Qt::Key_Plus);
+        return 0;
+    }
+    if (slot != 0) return 0;
     switch (command) {
     case PauseCommand: return Qt::Key_P;
     case FastForwardCommand: return Qt::Key_Tab;
@@ -1862,6 +1866,8 @@ int InputManager::defaultCommandKey(int command) {
     case ResetCommand: return (Qt::ControlModifier | Qt::Key_R).toCombined();
     case FullscreenCommand: return (Qt::AltModifier | Qt::Key_Return).toCombined();
     case MuteCommand: return Qt::Key_M;
+    case VolumeDownCommand: return Qt::Key_Minus;
+    case VolumeUpCommand: return Qt::Key_Equal; // physical =/+ key
     case RewindCommand: return Qt::Key_R;
     case HardResetCommand: return (Qt::ControlModifier | Qt::ShiftModifier | Qt::Key_R).toCombined();
     case FrameAdvanceCommand: return Qt::Key_Period;
@@ -1887,7 +1893,7 @@ void InputManager::setCommandKeyBindings(const QMap<int,QVector<int>>& keys) {
     const auto previous = d->commandKeys;
     const auto previousSecondary = d->commandKeysSecondary;
     for (int command = PauseCommand; command < targetCount; ++command) {
-        const auto bindings = keys.value(command, {defaultCommandKey(command)});
+        const auto bindings = keys.value(command, {defaultCommandKey(command), defaultCommandKey(command, 1)});
         d->commandKeys[command] = normalizedCommandKey(bindings.value(0));
         d->commandKeysSecondary[command] = normalizedCommandKey(bindings.value(1));
     }

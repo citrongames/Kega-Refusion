@@ -1,5 +1,6 @@
 #include "core/LibretroHost.h"
 #include "core/Sega32xBios.h"
+#include "core/MegaDriveBios.h"
 #include "core/SegaCdBios.h"
 #include "core/DataFolders.h"
 
@@ -156,6 +157,85 @@ void sameIdentity(const Identity& actual, const Identity& expected) {
     require(actual.game == expected.game, "renaming BIOS changed the game identity");
     require(actual.core == expected.core, "renaming BIOS changed the core identity");
     require(actual.bios == expected.bios, "renaming BIOS changed recording BIOS fingerprints");
+}
+
+void verifyMdBoot(const QString& corePath, const QString& source, const QString& data,
+                  const QString& bios, const QString& cart) {
+    using namespace MegaDriveBios;
+    QString error;
+    QFile original(source);
+    require(original.open(QIODevice::ReadOnly), "missing Genesis OS fixture");
+    const auto bytes = original.read(2048);
+    require(bytes.size() == 2048 && QDir().mkpath(bios), "invalid MD BIOS fixture");
+    const auto installed = QDir(bios).filePath(QLatin1String(fileName));
+    auto damaged = bytes;
+    damaged[0x208] ^= 1;
+    writeFile(installed, damaged);
+    LibretroHost host(corePath, data);
+    auto pc = [&] {
+        kr_debug_cpu cpu{};
+        require(host.inspectionRegisters(0, KR_DEBUG_M68K, cpu), "unavailable 68K registers");
+        return cpu.pc;
+    };
+    require(host.load(cart,error) && pc() == 0x200 && snapshot(host).bios.isEmpty(),
+            "invalid BIOS prevented direct boot");
+    const auto direct = host.movieConfiguration();
+    requireFrame(host);
+    require(host.saveState(0,error), "direct boot quick save failed");
+    QTemporaryDir imported;
+    require(imported.isValid(), "no BIOS fixture directory");
+    writeFile(imported.filePath("renamed.rom"), bytes + QByteArray(14336,0));
+    require(importDirectory(imported.path(),data,error).isEmpty() && !error.isEmpty() &&
+            find(bios).bytes.isEmpty(), "import overwrote an unknown file");
+    require(QFile::remove(installed) && host.hardReset(error) && pc()==0x200, "missing BIOS blocked reset");
+    require(importDirectory(imported.path(),data,error).size()==1 && find(bios).bytes==bytes,
+            "padded BIOS import failed");
+    require(snapshot(host).bios.isEmpty(), "import changed running session");
+    require(host.hardReset(error) && pc()==0x202, "power cycle did not start Genesis OS");
+    auto config = host.movieConfiguration();
+    require(host.loadState(0,error) && pc()==0x200, "direct quick state rejected after BIOS import");
+    require(host.hardReset(error) && pc()==0x202, "cannot re-enter BIOS");
+    require(host.saveState(1,error), "cannot save an active boot ROM");
+    require(snapshot(host).bios.value(QLatin1String(fileName)).toString()==QLatin1String(sha256),
+            "recording lacks actual MD BIOS");
+    for (int n=0;n<12;++n) requireFrame(host);
+    const auto state = host.captureMovieState();
+    const auto rewind = host.captureRewindState();
+    require(host.saveState(2,error) && !state.isEmpty() && !rewind.isEmpty(), "no state during Genesis OS");
+    auto finishBoot = [&] {
+        for (int n=0;n<260 && pc()!=0x200;++n) host.runFrame(false,false);
+        require(pc()==0x200, "TMSS did not hand off to cartridge");
+    };
+    finishBoot();
+    require(host.restoreMovieState(state,error), "cannot restore Genesis OS state");
+    finishBoot();
+    require(host.loadState(1,error) && pc()==0x202, "quick load failed to restore BIOS mapping");
+    require(host.restoreRewindState(rewind), "rewind failed during BIOS");
+    finishBoot();
+    require(host.loadState(2,error), "quick load failed during license screen");
+    finishBoot();
+    require(host.saveState(3,error), "cannot save after TMSS");
+    host.reset();
+    require(pc()==0x200, "soft reset re-entered TMSS");
+    require(host.prepareMovie(direct,error) && pc()==0x200, "direct-boot recording gained a BIOS");
+    require(host.restoreMovieConfiguration(error) && host.prepareMovie(config,error) && pc()==0x202,
+            "BIOS recording could not reproduce boot");
+    require(host.restoreMovieConfiguration(error), "movie configuration was not restored");
+    host.setExpansionDevices(ExpansionMode::Auto,ExpansionMode::Connected);
+    require(host.hardReset(error) && !snapshot(host).bios.contains(QLatin1String(fileName)) &&
+            snapshot(host).bios.size()==3, "32X boot included standalone TMSS");
+    host.setExpansionDevices(ExpansionMode::Auto,ExpansionMode::Auto);
+    require(QFile::rename(installed,QDir(bios).filePath("Genesis_OS_ROM.bin")) &&
+            host.hardReset(error) && pc()==0x202, "renamed BIOS not detected");
+    require(QFile::remove(QDir(bios).filePath("Genesis_OS_ROM.bin")), "cannot remove test BIOS");
+    require(!host.prepareMovie(config,error) && error.contains("BIOS"), "missing recording BIOS was ignored");
+    config.insert("networkCompatibility", QString::fromLatin1(host.networkCompatibility().toHex()));
+    require(!host.prepareNetwork(config,error) && error.contains("BIOS"), "missing netplay BIOS was ignored");
+    require(host.hardReset(error) && pc()==0x200, "removed BIOS remained enabled");
+    require(!host.loadState(1,error) && pc()==0x200, "boot state accepted without BIOS or changed live game");
+    require(host.loadState(3,error) && pc()==0x200, "post-boot state failed without BIOS");
+    requireFrame(host);
+    require(pc()==0x200, "post-boot state did not resume");
 }
 
 Identity exerciseCd(const QString& corePath, const QString& dataPath, const QString& discPath, bool restoreExisting) {
@@ -392,20 +472,26 @@ void verifyCdChoices(const QString& corePath, const QString& collection, const Q
 int main(int argc, char** argv) {
     QCoreApplication app(argc, argv);
     if (argc < 2 || argc > 4) {
-        std::fprintf(stderr, "usage: bios_host_tests CORE [BIOS_DIRECTORY] [CD_COLLECTION]\n");
+        std::fprintf(stderr, "usage: bios_host_tests CORE [BIOS_DIRECTORY [CD_COLLECTION] | --tmss FILE]\n");
         return 2;
     }
     try {
         QTemporaryDir temp;
         require(temp.isValid(), "cannot create isolated BIOS test directory");
         const QString corePath = QString::fromLocal8Bit(argv[1]);
-        const QString source = findBiosSource(argc, argv);
+        const bool mdOnly = argc == 4 && QByteArray(argv[2]) == "--tmss";
         const QString dataPath = temp.filePath(QStringLiteral("data"));
         const QString biosPath = QDir(dataPath).filePath(QStringLiteral("bios"));
         const QString discPath = temp.filePath(QStringLiteral("original_cd.iso"));
         const QString cartridgePath = temp.filePath(QStringLiteral("original_cart.md"));
         writeFile(discPath, makeDisc());
         writeFile(cartridgePath, makeCartridge());
+        if (mdOnly) {
+            verifyMdBoot(corePath, QString::fromLocal8Bit(argv[3]), dataPath, biosPath, cartridgePath);
+            std::puts("Mega Drive TMSS import, reset, state, movie, network and 32X isolation passed");
+            return 0;
+        }
+        const QString source = findBiosSource(argc, argv);
         copyBios(source, biosPath);
         const Identity canonicalCd = exerciseCd(corePath, dataPath, discPath, false);
         const Identity canonical32x = exercise32x(corePath, dataPath, cartridgePath, false);

@@ -1,15 +1,21 @@
 #pragma once
 #include "InputManager.h"
+#include <QKeySequence>
 #include "i18n/Localization.h"
 namespace BindingEditor {
 inline const QVector<int> commands = {
     PauseCommand, FastForwardCommand, SaveCommand, LoadCommand,
-    ResetCommand, FullscreenCommand, MuteCommand,
+    ResetCommand, FullscreenCommand, MuteCommand, VolumeDownCommand, VolumeUpCommand,
     NextSlotCommand, PreviousSlotCommand, MenuCommand, RewindCommand, HardResetCommand,
     FrameAdvanceCommand, FrameBackCommand,
     SpeedDecreaseCommand, SpeedIncreaseCommand, SpeedResetCommand,
     SaveFileCommand, LoadFileCommand, ScreenshotCommand
 };
+
+inline QString keyName(int target, int key) {
+    if (target == VolumeUpCommand && key == Qt::Key_Equal) return QStringLiteral("+");
+    return QKeySequence(key).toString(QKeySequence::NativeText);
+}
 
 inline QString commandName(int command) {
     switch (command) {
@@ -25,6 +31,8 @@ inline QString commandName(int command) {
     case SpeedIncreaseCommand: return Localization::text(QStringLiteral("Ускорить на 5%"));
     case SpeedResetCommand: return Localization::text(QStringLiteral("Вернуть 100%"));
     case FullscreenCommand: return Localization::text(QStringLiteral("Полный экран"));
+    case VolumeDownCommand: return Localization::text(QStringLiteral("Уменьшить громкость"));
+    case VolumeUpCommand: return Localization::text(QStringLiteral("Увеличить громкость"));
     case MuteCommand: return Localization::text(QStringLiteral("Без звука"));
     case NextSlotCommand: return Localization::text(QStringLiteral("Следующий слот"));
     case PreviousSlotCommand: return Localization::text(QStringLiteral("Предыдущий слот"));

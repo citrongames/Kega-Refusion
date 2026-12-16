@@ -31,6 +31,8 @@ Emulation is based on a modified **Genesis Plus GX** core, with integrated 32X s
 | Paprium | Experimental cartridge support, external MP3 soundtrack and CPU MATE integration |
 | MegaLD / LaserActive Sega PAC | Experimental MMI support; tested in Hi-Roller Battle (Japan/USA), Road Prosecutor and J.B. Harold: Blue Chicago Blues |
 
+For an optional Mega Drive startup screen, use **Emulator settings → BIOS → Mega Drive / Genesis** to import your Genesis OS (TMSS) dump from a folder. The emulator recognizes the 2 KiB ROM and the zero-padded 16 KiB image by content. Standalone Mega Drive games boot directly when no valid BIOS is installed.
+
 Supply your own games and Sega CD BIOS files. **Emulator settings → BIOS** lists recognized Sega CD revisions for each region, with an Automatic choice. Selection takes effect on the next game load or Power cycle. The 32X uses each recognized original G/M/S BIOS when available and a built-in fallback for each missing piece. CD32X still requires the Sega CD BIOS for the selected region. An optional [4/8/16 MiB CD32X program RAM cartridge](docs/cd32x-ram-cartridge.md) supports loaders such as Road Rash Rapido; it is disabled by default.
 
 ## Features
@@ -77,7 +79,7 @@ In **Emulator settings → Controls**, double-click a keyboard or gamepad cell t
 | 0–9 · F5/F8 | Select save slot · save/load slot |
 | Shift+F5 · Shift+F8 | Save to file · load from file |
 | Alt+Enter · Esc | Fullscreen · show/hide fullscreen menu or release captured mouse |
-| + / − · F12 | Master volume · screenshot |
+| + / − or Num + / Num − · F12 | Master volume · screenshot |
 
 Bindings can be changed in **Controls**. Keyboard input follows physical keys, including with a Russian layout.
 

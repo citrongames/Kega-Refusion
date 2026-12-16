@@ -39,6 +39,7 @@
 #include "../core/SegaCdBios.h"
 #include "../core/SegaLdBios.h"
 #include "../core/Sega32xBios.h"
+#include "../core/MegaDriveBios.h"
 #include "../input/InputManager.h"
 
 #include <QAction>
@@ -3396,7 +3397,7 @@ void MainWindow::editSettings(int initialPage) {
     bool biosCreated = false;
     const auto createBiosPage = [this, &dialog, pages, biosPlaceholder, addPage] {
         auto* bios = addPage(QStringLiteral("BIOS"),
-            Localization::text(QStringLiteral("BIOS Sega CD, MegaLD и дополнительные оригинальные BIOS 32X.")));
+            Localization::text(QStringLiteral("BIOS Sega CD и MegaLD, дополнительные BIOS Mega Drive и 32X.")));
         const auto reportBiosImport = [&dialog](const QString& title, const QStringList& imported,
                                                const QString& error, const QString& emptyMessage) {
             QString message;
@@ -3409,6 +3410,47 @@ void MainWindow::editSettings(int initialPage) {
                 GamepadDialogs::information(&dialog, title, message.isEmpty() ? emptyMessage : message);
             }
         };
+
+        auto* mdGroup = new QGroupBox(QStringLiteral("Mega Drive / Genesis"), &dialog);
+        auto* mdLayout = new QVBoxLayout(mdGroup);
+        auto* mdHint = new QLabel(Localization::text(QStringLiteral("Если установлен BIOS, при включении Mega Drive появится заставка SEGA. Без BIOS игра запустится сразу.")), mdGroup);
+        mdHint->setProperty("gamepadHelp", true);
+        mdHint->setWordWrap(true);
+        mdLayout->addWidget(mdHint);
+        auto* mdForm = new QFormLayout;
+        auto* mdStatus = new QLabel(mdGroup);
+        mdStatus->setObjectName(QStringLiteral("biosMdStatus"));
+        mdForm->addRow(QStringLiteral("TMSS:"), mdStatus);
+        mdLayout->addLayout(mdForm);
+        const auto refreshMdBios = [this, mdStatus] {
+            const auto directory = DataFolders::path(dataPath_, QStringLiteral("bios"));
+            const auto image = MegaDriveBios::find(directory);
+            mdStatus->setText(image.bytes.isEmpty() ? Localization::text(QStringLiteral("Без BIOS"))
+                                                    : Localization::text(QStringLiteral("Оригинальный")));
+            mdStatus->setToolTip(QDir::toNativeSeparators(image.path.isEmpty() ? directory : image.path));
+        };
+        auto* mdActions = new QHBoxLayout;
+        auto* checkMd = new QPushButton(Localization::text(QStringLiteral("Проверить")), mdGroup);
+        checkMd->setObjectName(QStringLiteral("checkMdBios"));
+        auto* importMd = new QPushButton(Localization::text(QStringLiteral("Импортировать из папки…")), mdGroup);
+        importMd->setObjectName(QStringLiteral("importMdBios"));
+        mdActions->addWidget(checkMd);
+        mdActions->addWidget(importMd);
+        mdActions->addStretch();
+        mdLayout->addLayout(mdActions);
+        bios->addRow(mdGroup);
+        connect(checkMd, &QPushButton::clicked, &dialog, refreshMdBios);
+        connect(importMd, &QPushButton::clicked, &dialog, [this, &dialog, refreshMdBios, reportBiosImport] {
+            const auto source = GamepadDialogs::getExistingDirectory(
+                &dialog, Localization::text(QStringLiteral("Папка с BIOS Mega Drive")), QDir::homePath());
+            if (source.isEmpty()) return;
+            QString error;
+            const auto imported = MegaDriveBios::importDirectory(source, dataPath_, error);
+            refreshMdBios();
+            reportBiosImport(QStringLiteral("BIOS Mega Drive"), imported, error,
+                             Localization::text(QStringLiteral("Новые BIOS не найдены или уже установлены.")));
+        });
+        refreshMdBios();
 
         auto* cdGroup = new QGroupBox(QStringLiteral("Sega CD"), &dialog);
         auto* cdLayout = new QVBoxLayout(cdGroup);
@@ -4703,7 +4745,7 @@ QAction* MainWindow::commandAction(int command) const {
 
 void MainWindow::refreshCommandShortcuts() {
     keyboardCommands_.clear();
-    for (int command = PauseCommand; command <= ScreenshotCommand; ++command) {
+    for (int command = PauseCommand; command < InputCommandEnd; ++command) {
         const int primary = input_->commandKey(command);
         const int secondary = input_->commandKey(command, 1);
         if (primary) keyboardCommands_.insert(primary, command);
@@ -4720,6 +4762,11 @@ void MainWindow::refreshCommandShortcuts() {
 
 int MainWindow::keyboardCommand(int chord, int key, Qt::KeyboardModifiers modifiers) const {
     int command = keyboardCommands_.value(chord, -1);
+    // The top-row + shares a physical key with =. Explicit Shift chords win.
+    if (command < 0 && (key == Qt::Key_Equal || key == Qt::Key_Plus) &&
+        (modifiers == Qt::NoModifier || modifiers == Qt::ShiftModifier) &&
+        keyboardCommands_.value(Qt::Key_Equal, -1) == VolumeUpCommand)
+        command = VolumeUpCommand;
     // Preserve right Alt (AltGr) and keypad Enter for the traditional fullscreen
     // shortcut. An explicitly assigned chord always takes precedence.
     key &= ~int(Qt::KeypadModifier);
@@ -4761,6 +4808,8 @@ void MainWindow::handleInputCommand(int command, bool pressed, bool keyboard) {
         return;
     }
     switch (command) {
+    case VolumeDownCommand: setVolume(volume_ - 5); break;
+    case VolumeUpCommand: setVolume(volume_ + 5); break;
     case NextSlotCommand: setSlot(stateSlot_ + 1); break;
     case PreviousSlotCommand: setSlot(stateSlot_ + 9); break;
     case MenuCommand:
@@ -4899,21 +4948,13 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             } else ++it;
         }
     }
-    const bool volumeUp = (key == Qt::Key_Equal || key == Qt::Key_Plus) &&
-        (modifiers == Qt::NoModifier || modifiers == Qt::ShiftModifier);
-    const bool volumeDown = key == Qt::Key_Minus && modifiers == Qt::NoModifier;
-    if (volumeUp || volumeDown) {
-        if (shortcutOverride) event->accept();
-        else if (pressed) setVolume(volume_ + (volumeUp ? 5 : -5));
-        return true;
-    }
     const int command = keyboardCommand(chord, key, modifiers);
     if (command >= 0 && (shortcutOverride || pressed)) {
         auto* action = commandAction(command);
         const bool needsGameFocus = command == FastForwardCommand || command == RewindCommand;
         if ((!action || action->isEnabled()) && (!needsGameFocus || (!videoExporting_ && gameplayFocused))) {
             if (shortcutOverride) event->accept();
-            else if (!keyEvent->isAutoRepeat()) {
+            else if (!keyEvent->isAutoRepeat() || command == VolumeDownCommand || command == VolumeUpCommand) {
                 if (needsGameFocus || command == FrameAdvanceCommand || command == FrameBackCommand) {
                     const bool alreadyHeld = heldCommandChords_.key(command, 0) != 0;
                     heldCommandChords_.insert(chord, command);

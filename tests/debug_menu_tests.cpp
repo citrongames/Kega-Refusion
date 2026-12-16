@@ -2844,11 +2844,11 @@ int main(int argc, char** argv) {
             require(currentVolume == initialVolume,
                     "global volume hotkeys did not change master volume");
             press(window, Qt::Key_Plus, Qt::KeypadModifier);
-            require(currentVolume == initialVolume,
-                    "unbound keypad plus changed master volume");
+            require(currentVolume == initialVolume + 5,
+                    "keypad plus failed to raise master volume");
             press(window, Qt::Key_Minus, Qt::KeypadModifier);
             require(currentVolume == initialVolume,
-                    "unbound keypad minus changed master volume");
+                    "keypad minus failed to lower master volume");
             if (master) {
                 require(master->value() == currentVolume,
                         "menu volume slider did not follow hotkeys");

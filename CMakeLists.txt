@@ -60,6 +60,7 @@ add_library(core_host STATIC src/script/ScriptRuntime.cpp src/script/ScriptRunti
     src/core/PapriumMusic.cpp src/core/PapriumMusic.h
     src/core/CoreFileSystem.cpp src/core/CoreFileSystem.h
     src/core/DiscMedia.cpp src/core/DiscMedia.h src/core/SegaCdBios.cpp src/core/SegaCdBios.h
+    src/core/MegaDriveBios.cpp src/core/MegaDriveBios.h
     src/core/Sega32xBios.cpp src/core/Sega32xBios.h
     src/core/SegaLdBios.cpp src/core/SegaLdBios.h
     src/core/RewindBuffer.cpp src/core/RewindBuffer.h

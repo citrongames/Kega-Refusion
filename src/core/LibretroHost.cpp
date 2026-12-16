@@ -16,6 +16,7 @@
 #include "SegaLdBios.h"
 #include "megald/media/media.h"
 #include "Sega32xBios.h"
+#include "MegaDriveBios.h"
 #include "CoreFileSystem.h"
 #include "StateFile.h"
 #include "ScriptStateEnvelope.h"
@@ -39,6 +40,7 @@ thread_local LibretroHost* LibretroHost::active_ = nullptr;
 
 namespace {
 std::atomic<LibretroHost*> coreOwner{nullptr};
+constexpr char bootRomKey[] = "genesis_plus_gx_bios";
 constexpr const char* biosRoleNames[]{"bios_CD_J.bin", "bios_CD_U.bin", "bios_CD_E.bin",
     "32X_G_BIOS.BIN", "32X_M_BIOS.BIN", "32X_S_BIOS.BIN", "bios_LD_J.bin", "bios_LD_U.bin"};
 QString resolvedBiosPath(const QString& biosDirectory, const QString& role, const std::array<QString,3>& selected = {}) {
@@ -56,6 +58,8 @@ QString resolvedBiosPath(const QString& biosDirectory, const QString& role, cons
 // The fallback is part of 32X execution. Bump a role's version if its
 // built-in boot program or deterministic boot behavior changes.
 QString biosFingerprint(const QString& biosDirectory, const QString& role, bool cartridge, const std::array<QString,3>& selected = {}) {
+    if (role == QLatin1String(MegaDriveBios::fileName))
+        return MegaDriveBios::find(biosDirectory).bytes.isEmpty() ? QString() : QString::fromLatin1(MegaDriveBios::sha256);
     int index = 0;
     while (index < 8 && role != QLatin1String(biosRoleNames[index])) ++index;
     if (index == 8) return {};
@@ -934,6 +938,28 @@ bool LibretroHost::applyPowerOnOptions(QString& error, bool applyPending) {
         if (!actual.isEmpty()) CoreFileSystem::addAlias(virtualPath,actual);
         else if (role.startsWith(QLatin1String("32X_")) || role.startsWith(QLatin1String("bios_CD_")))
             CoreFileSystem::hideFile(virtualPath);
+    }
+    // GX also exposes its SMS/GG boot ROMs through this switch. Only supply
+    // TMSS to standalone Mega Drive cartridges, pinning the verified 2 KiB.
+    if (!linkParent_ && variableValues_.count(bootRomKey)) {
+        const auto directory = dataFolder(QStringLiteral("bios"));
+        const auto path = QDir(directory).filePath(QLatin1String(MegaDriveBios::fileName));
+        const bool automatic = !movieConfigurationActive_ && applyPending;
+        const bool standalone = !content_.isEmpty() && discs_.isEmpty() && !megaLd_ &&
+            !contentFirecore_ && !picoProfile_ && !contentNeeds32x_ &&
+            contentExtension_ != "sms" && contentExtension_ != "gg" && contentExtension_ != "sg" &&
+            (automatic ? cdMode_ != ExpansionMode::Connected && x32Mode_ != ExpansionMode::Connected
+                       : variables_["genesis_plus_gx_add_on"] != "sega/mega cd" &&
+                         variables_["genesis_plus_gx_32x_add_on"] != "connected");
+        const bool requested = !automatic && variables_[bootRomKey] == "enabled";
+        const auto image = standalone && (automatic || requested) ? MegaDriveBios::find(directory) : MegaDriveBios::Image{};
+        if (requested && image.bytes.isEmpty()) {
+            error = Localization::text(QStringLiteral("BIOS записи отличаются от установленных."));
+            return false;
+        }
+        CoreFileSystem::removeVirtualFile(path);
+        if (!image.bytes.isEmpty()) CoreFileSystem::addMemoryFile(path, image.bytes);
+        if (!setCoreOption(bootRomKey, image.bytes.isEmpty() ? "disabled" : "enabled", error)) return false;
     }
     // The next cartridge has not been detected yet. Never carry GG output
     // processing into another system; the local preference is applied after load.
@@ -2458,6 +2484,11 @@ QByteArray LibretroHost::movieGameIdentity() const {
     return hash.result();
 }
 void LibretroHost::snapshot32xBios() {
+    // Mode 1 can be selected by the native cartridge database during load.
+    if (hasCdHardware() && variables_.count(bootRomKey)) {
+        variables_[bootRomKey] = "disabled";
+        optionOverrides_[bootRomKey] = "disabled";
+    }
     active32xBiosFingerprints_ = {};
     // Capture only the hardware the core actually attached. The files can be
     // imported or removed while the current boot remains in memory.
@@ -2477,6 +2508,9 @@ QJsonObject LibretroHost::movieBiosFingerprints() const {
         const auto name = QLatin1String(biosRoleNames[i]);
         result.insert(name,biosFingerprint(dataFolder(QStringLiteral("bios")),name,false,cdBiosSelection_));
     }
+    const auto boot = variables_.find(bootRomKey);
+    if (boot != variables_.end() && boot->second == "enabled" && !hasCdHardware() && active32xBiosFingerprints_.isEmpty())
+        result.insert(QLatin1String(MegaDriveBios::fileName), QString::fromLatin1(MegaDriveBios::sha256));
     for (auto it = active32xBiosFingerprints_.begin(); it != active32xBiosFingerprints_.end(); ++it)
         result.insert(it.key(),it.value());
     return result;
@@ -2634,7 +2668,9 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
         const auto value = biosFingerprint(dataFolder(QStringLiteral("bios")),it.key(),!isCd(),cdBiosSelection_);
         if (!value.isEmpty()) installedBios.insert(it.key(),value);
     }
-    if (recordedBios != installedBios) {
+    const bool tmss = configuration.value(QStringLiteral("options")).toObject()
+        .value(QLatin1String(bootRomKey)).toString() == QLatin1String("enabled");
+    if (recordedBios != installedBios || tmss != recordedBios.contains(QLatin1String(MegaDriveBios::fileName))) {
         error = Localization::text(QStringLiteral("BIOS записи отличаются от установленных.")); return false;
     }
     const int recordedDisc = configuration.value(QStringLiteral("discIndex")).toInt(-1);
@@ -2669,6 +2705,7 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
         return false;
     }
     auto newOptions = variables_;
+    if (newOptions.count(bootRomKey) && !tmss) newOptions[bootRomKey] = "disabled";
     const auto cart = newOptions.find(cd32xRamCartKey);
     if (cart != newOptions.end()) cart->second = cartValue;
     if (!options.contains(QStringLiteral("genesis_plus_gx_32x_add_on")) &&
@@ -2867,7 +2904,7 @@ bool LibretroHost::restoreMovieConfiguration(QString& error, bool keepRunningHar
     // Ending/taking over a recording preserves the running FM and RAM cart.
     // Recovery and unload restore the original complete configuration.
     if (keepRunningHardware && loaded_) {
-        for (const char* key : {ym2612Key, "genesis_plus_gx_ym2413", cd32xRamCartKey}) {
+        for (const char* key : {ym2612Key, "genesis_plus_gx_ym2413", cd32xRamCartKey, bootRomKey}) {
             const auto current = variables_.find(key);
             if (current != variables_.end()) {
                 preMovieVariables_[current->first] = current->second;

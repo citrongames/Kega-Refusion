@@ -109,7 +109,7 @@ void GamepadControls::refreshRoot(){
 QString GamepadControls::targetName(int target)const{return navigationEditing_?InputManager::menuTargetName(target):target>=16?BindingEditor::commandName(target):InputManager::targetName(profile_,target,input_.controllerType(player_));}
 QString GamepadControls::bindingName(int target)const{
     const auto m=editableMapping(player_);const auto key=selectedDevice();QStringList names;
-    if(sourceKind_==Source::Keyboard){for(int slot=0;slot<2;++slot){int k=target>=16?input_.commandKey(target,slot):m.keyboardBinding(target,slot);if(k)names.push_back(QKeySequence(k).toString(QKeySequence::NativeText));}return names.isEmpty()?QStringLiteral("—"):names.join(QStringLiteral(" / "));}
+    if(sourceKind_==Source::Keyboard){for(int slot=0;slot<2;++slot){int k=target>=16?input_.commandKey(target,slot):m.keyboardBinding(target,slot);if(k)names.push_back(BindingEditor::keyName(target,k));}return names.isEmpty()?QStringLiteral("—"):names.join(QStringLiteral(" / "));}
     if(sourceKind_==Source::Mouse){for(int slot=0;slot<2;++slot){int b=m.mouseBinding(input_.controllerType(player_),target,slot);if(b)names.push_back(loc(b==Qt::LeftButton?"Левая кнопка":b==Qt::RightButton?"Правая кнопка":b==Qt::MiddleButton?"Средняя кнопка":b==Qt::BackButton?"Кнопка мыши 4":"Кнопка мыши 5"));}return names.isEmpty()?QStringLiteral("—"):names.join(QStringLiteral(" / "));}
     for(int slot=0;slot<2;++slot)if(m.padBinding(target,slot).kind!=PadBinding::None)names.push_back(input_.bindingName(navigationEditing_?ConsoleProfile::MegaDrive:profile_,key,target,m.padBinding(target,slot)));
     return names.isEmpty()?QStringLiteral("—"):names.join(QStringLiteral(" / "));

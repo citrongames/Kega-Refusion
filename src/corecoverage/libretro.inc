@@ -48,7 +48,7 @@ static unsigned kr_cov_layout(kr_cov_storage *storage)
     SOURCE(KR_COV_Z80_RAM, "Z80 RAM", zram, sizeof(zram), z80, z80,
            KR_COV_SOURCE_RAM | KR_COV_SOURCE_PARTIAL, KR_MEM_ZRAM);
     if (system_bios & SYSTEM_MD)
-      SOURCE(KR_COV_MD_BOOT, "Mega Drive boot ROM", boot_rom, sizeof(boot_rom), main, main | z80,
+      SOURCE(KR_COV_MD_BOOT, "Mega Drive boot ROM", boot_rom, 0x800, main, main | z80,
              KR_COV_SOURCE_ROM, 0);
   }
   else

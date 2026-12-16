@@ -633,8 +633,21 @@ void testCommandKeyboardSettings() {
             InputManager::defaultCommandKey(HardResetCommand) ==
                 (int(Qt::ControlModifier) | int(Qt::ShiftModifier) | Qt::Key_R),
             "default command chords changed");
+    require(manager.commandKey(VolumeUpCommand) == Qt::Key_Equal &&
+            manager.commandKey(VolumeDownCommand) == Qt::Key_Minus &&
+            manager.commandKey(VolumeUpCommand,1) == (int(Qt::KeypadModifier) | Qt::Key_Plus) &&
+            manager.commandKey(VolumeDownCommand,1) == (int(Qt::KeypadModifier) | Qt::Key_Minus),
+            "volume command defaults lost keyboard/keypad alternatives");
+    manager.setCommandKeyBindings({{VolumeUpCommand,{Qt::Key_F11}}, {VolumeDownCommand,{0,0}}});
+    {
+        InputManager changed(path);
+        require(changed.commandKey(VolumeUpCommand) == Qt::Key_F11 && !changed.commandKey(VolumeUpCommand,1) &&
+                !changed.commandKey(VolumeDownCommand) && !changed.commandKey(VolumeDownCommand,1),
+                "cleared volume bindings returned after restart");
+    }
+    manager.setCommandKeyBindings({});
     QMap<int, int> keys;
-    for (int command = PauseCommand; command <= ScreenshotCommand; ++command)
+    for (int command = PauseCommand; command < InputCommandEnd; ++command)
         keys[command] = manager.commandKey(command);
     keys[PauseCommand] = int(Qt::ControlModifier) | int(Qt::ShiftModifier) | Qt::Key_K;
     keys[FastForwardCommand] = int(Qt::AltModifier) | Qt::Key_G;
@@ -785,7 +798,7 @@ void testLegacyKeyboardSettings() {
 
 void testPhysicalKeyboard() {
     for (int key : {Qt::Key_Plus,Qt::Key_Equal,Qt::Key_Minus})
-        require(InputManager::reservedKeyboardKey(key),"master volume key was not reserved");
+        require(!InputManager::reservedKeyboardKey(key),"remappable volume key was reserved");
     require(InputManager::reservedKeyboardKey(Qt::Key_Escape),
             "fixed Escape key was not reserved");
     for (int key : {Qt::Key_P, Qt::Key_Tab, Qt::Key_M, Qt::Key_R,

@@ -1,0 +1,112 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -123,5 +123,5 @@
+ char SK_ROM[256];
+ char SK_UPMEM[256];
+-char MD_BIOS[256];
++char MD_BIOS[4096];
+ char GG_BIOS[256];
+ char MS_BIOS_EU[256];
+@@ -1711,5 +1711,5 @@
+   {
+     orig_value = config.bios;
+-    if (var.value && !strcmp(var.value, "enabled"))
++    if (var.value && !strcmp(var.value, "enabled") && system_hw != SYSTEM_MCD)
+       config.bios = 3;
+     else
+@@ -4523,23 +4523,25 @@
+    }
+ 
+-   if ((config.bios & 1) && !(system_bios & SYSTEM_MD))
+-   {
+-      memset(boot_rom, 0xFF, 0x800);
+-      if (load_archive(MD_BIOS, boot_rom, 0x800, NULL) > 0)
+-      {
+-         if (!memcmp((char *)(boot_rom + 0x120),"GENESIS OS", 10))
+-         {
+-            system_bios |= SYSTEM_MD;
+-         }
+-
++   /* TMSS is selected per cartridge. Never reuse a previous title's
++    * mapping or expose the Mega Drive firmware to automatic CD add-ons. */
++   system_bios &= ~SYSTEM_MD;
++   if (system_hw == SYSTEM_MCD) config.bios = 0;
++   if ((config.bios & 1) && system_hw == SYSTEM_MD && !kr_firecore_active)
++   {
++      if (load_archive(MD_BIOS, boot_rom, 0x800, NULL) != 0x800 ||
++          memcmp(boot_rom + 0x120, "GENESIS OS", 10))
++         goto error;
++      system_bios |= SYSTEM_MD;
+ #ifdef LSB_FIRST
+-         for (i=0; i<0x800; i+=2)
+-         {
+-            uint8 temp = boot_rom[i];
+-            boot_rom[i] = boot_rom[i+1];
+-            boot_rom[i+1] = temp;
+-         }
+-#endif
+-      }
++      for (i=0; i<0x800; i+=2)
++      {
++         uint8 temp = boot_rom[i];
++         boot_rom[i] = boot_rom[i+1];
++         boot_rom[i+1] = temp;
++      }
++#endif
++      /* Direct 68K and Z80 bank reads index a complete 64 KiB page. */
++      for (i=0x800; i<sizeof(boot_rom); i+=0x800)
++         memcpy(boot_rom+i, boot_rom, 0x800);
+    }
+ 
+--- a/libretro/osd.h
++++ b/libretro/osd.h
+@@ -152,5 +152,5 @@
+ extern char SK_UPMEM[256];
+ extern char GG_BIOS[256];
+-extern char MD_BIOS[256];
++extern char MD_BIOS[4096];
+ extern char CD_BIOS_EU[4096];
+ extern char CD_BIOS_US[4096];
+--- a/core/genesis.c
++++ b/core/genesis.c
+@@ -48,5 +48,5 @@
+ external_t ext;
+ #endif
+-uint8 boot_rom[0x800];    /* Genesis BOOT ROM   */
++uint8 boot_rom[0x10000];    /* Genesis BOOT ROM   */
+ uint8 work_ram[0x10000];  /* 68K RAM  */
+ uint8 zram[0x2000];       /* Z80 RAM  */
+--- a/core/genesis.h
++++ b/core/genesis.h
+@@ -60,5 +60,5 @@
+ extern external_t ext;
+ #endif
+-extern uint8 boot_rom[0x800];
++extern uint8 boot_rom[0x10000];
+ extern uint8 work_ram[0x10000];
+ extern uint8 zram[0x2000];
+--- a/core/cart_hw/md_cart.c
++++ b/core/cart_hw/md_cart.c
+@@ -3404,4 +3404,5 @@
+   {
+     unsigned page = (state[8 + i*2] << 8) | state[9 + i*2];
++    if (page == 0xfffe && !(system_bios & SYSTEM_MD)) return 0;
+     if (page != 0xffff && page != 0xfffe && page > (cart.mask >> 16)) return 0;
+   }
+--- a/core/input_hw/input.c
++++ b/core/input_hw/input.c
+@@ -544,4 +544,8 @@
+   if (!memcmp(p+90,"KRMD",4) && (system_hw == SYSTEM_MD) &&
+       p[94] != !!(cart.special & HW_MEGASD)) return 0;
++  /* Guard only snapshots that still map the boot ROM. Once the cartridge
++   * owns bank 0, quick states remain portable between direct and TMSS boot. */
++  if (system_hw == SYSTEM_MD && !memcmp(p+90,"KRMD",4) &&
++      p[95] && !(system_bios & SYSTEM_MD)) return 0;
+   h=input_kr_hash(p);p+=KR_INPUT_STATE_SIZE-4;
+   return h==((uint32)p[0]|((uint32)p[1]<<8)|((uint32)p[2]<<16)|((uint32)p[3]<<24));
+@@ -562,4 +566,5 @@
+   {
+     memcpy(p+90,"KRMD",4);p[94]=!!(cart.special & HW_MEGASD);
++    p[95]=(m68k.memory_map[0].base == boot_rom);
+   }
+   if(input.dev[0]==DEVICE_SPORTSPAD || input.dev[4]==DEVICE_SPORTSPAD)
