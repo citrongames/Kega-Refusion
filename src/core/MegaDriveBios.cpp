@@ -4,10 +4,12 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
+#include <QSettings>
 
 namespace MegaDriveBios {
 namespace {
 constexpr int romSize = 2048;
+constexpr auto selectionKey = "bios/megaDrive";
 QByteArray readRom(const QFileInfo& info) {
     // The 16 KiB dump distributed under the GX filename has zero padding.
     if (!info.isFile() || (info.size() != romSize && info.size() != 16384)) return {};
@@ -22,9 +24,45 @@ QByteArray readRom(const QFileInfo& info) {
 }
 }
 
-Image find(const QString& directory) {
+QStringList images(const QString& directory) {
     if (directory.isEmpty()) return {};
+    QStringList names;
+    const auto files = QDir(directory).entryInfoList(QDir::Files | QDir::Readable, QDir::Name);
+    for (const auto& file : files)
+        if (!readRom(file).isEmpty()) names.append(file.fileName());
+    return names;
+}
+
+QString selection(const QString& dataPath) {
+    QSettings settings(QDir(dataPath).filePath("settings.ini"), QSettings::IniFormat);
+    return settings.value(QLatin1String(selectionKey)).toString();
+}
+
+bool select(const QString& dataPath, const QString& selected, QString& error) {
+    error.clear();
+    if (!selected.isEmpty() && selected != disabled &&
+        find(DataFolders::path(dataPath, QStringLiteral("bios")), selected).bytes.isEmpty()) {
+        error = Localization::text(QStringLiteral("Недоступен: %1")).arg(selected);
+        return false;
+    }
+    QSettings settings(QDir(dataPath).filePath("settings.ini"), QSettings::IniFormat);
+    if (selected.isEmpty()) settings.remove(QLatin1String(selectionKey));
+    else settings.setValue(QLatin1String(selectionKey), selected);
+    settings.sync();
+    if (settings.status() == QSettings::NoError) return true;
+    error = Localization::text(QStringLiteral("Не удалось сохранить выбор BIOS."));
+    return false;
+}
+
+Image find(const QString& directory, const QString& selected) {
+    if (directory.isEmpty() || selected == disabled) return {};
     const QDir folder(directory);
+    if (!selected.isEmpty()) {
+        if (selected.contains('/') || selected.contains('\\') || selected.contains(':')) return {};
+        const QFileInfo file(folder.filePath(selected));
+        if (auto bytes = readRom(file); !bytes.isEmpty()) return {file.absoluteFilePath(), bytes};
+        return {};
+    }
     const QFileInfo canonical(folder.filePath(QLatin1String(fileName)));
     if (auto bytes = readRom(canonical); !bytes.isEmpty()) return {canonical.absoluteFilePath(), bytes};
     const auto files = folder.entryInfoList(QDir::Files | QDir::Readable, QDir::NoSort);

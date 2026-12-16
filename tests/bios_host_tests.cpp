@@ -215,6 +215,18 @@ void verifyMdBoot(const QString& corePath, const QString& source, const QString&
     require(host.loadState(2,error), "quick load failed during license screen");
     finishBoot();
     require(host.saveState(3,error), "cannot save after TMSS");
+    require(selection(data).isEmpty() && images(bios).contains(QLatin1String(fileName)), "automatic BIOS selection missing");
+    require(MegaDriveBios::select(data,disabled,error) && selection(data)==disabled, "cannot disable TMSS");
+    require(!snapshot(host).bios.isEmpty() && host.movieConfiguration(true).value("bios").toObject().isEmpty(),
+            "pending BIOS choice changed the live session or was ignored for a new movie");
+    require(host.hardReset(error) && pc()==0x200 && snapshot(host).bios.isEmpty(), "None still started Genesis OS");
+    require(host.prepareMovie(config,error) && pc()==0x202, "None overrode the recorded TMSS boot");
+    require(host.restoreMovieConfiguration(error), "cannot leave BIOS playback");
+    require(MegaDriveBios::select(data,QLatin1String(fileName),error) &&
+            selection(data)==QLatin1String(fileName) && host.movieConfiguration(true).value("bios")==config.value("bios"),
+            "explicit BIOS selection missing from power-on configuration");
+    require(host.hardReset(error) && pc()==0x202, "explicit BIOS selection ignored");
+    finishBoot();
     host.reset();
     require(pc()==0x200, "soft reset re-entered TMSS");
     require(host.prepareMovie(direct,error) && pc()==0x200, "direct-boot recording gained a BIOS");
@@ -226,7 +238,11 @@ void verifyMdBoot(const QString& corePath, const QString& source, const QString&
             snapshot(host).bios.size()==3, "32X boot included standalone TMSS");
     host.setExpansionDevices(ExpansionMode::Auto,ExpansionMode::Auto);
     require(QFile::rename(installed,QDir(bios).filePath("Genesis_OS_ROM.bin")) &&
-            host.hardReset(error) && pc()==0x202, "renamed BIOS not detected");
+            host.hardReset(error) && pc()==0x200, "missing explicit BIOS silently replaced");
+    require(!MegaDriveBios::select(data,QLatin1String(fileName),error) && !error.isEmpty(),
+            "unavailable BIOS accepted");
+    require(MegaDriveBios::select(data,{},error) && selection(data).isEmpty() &&
+            host.hardReset(error) && pc()==0x202, "renamed BIOS not detected on Automatic");
     require(QFile::remove(QDir(bios).filePath("Genesis_OS_ROM.bin")), "cannot remove test BIOS");
     require(!host.prepareMovie(config,error) && error.contains("BIOS"), "missing recording BIOS was ignored");
     config.insert("networkCompatibility", QString::fromLatin1(host.networkCompatibility().toHex()));

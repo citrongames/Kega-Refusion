@@ -3413,22 +3413,51 @@ void MainWindow::editSettings(int initialPage) {
 
         auto* mdGroup = new QGroupBox(QStringLiteral("Mega Drive / Genesis"), &dialog);
         auto* mdLayout = new QVBoxLayout(mdGroup);
-        auto* mdHint = new QLabel(Localization::text(QStringLiteral("Если установлен BIOS, при включении Mega Drive появится заставка SEGA. Без BIOS игра запустится сразу.")), mdGroup);
+        auto* mdHint = new QLabel(Localization::text(QStringLiteral("Выберите «Нет», чтобы пропустить заставку SEGA. Выбор применяется при следующей загрузке игры или включении питания.")), mdGroup);
         mdHint->setProperty("gamepadHelp", true);
         mdHint->setWordWrap(true);
         mdLayout->addWidget(mdHint);
         auto* mdForm = new QFormLayout;
         auto* mdStatus = new QLabel(mdGroup);
         mdStatus->setObjectName(QStringLiteral("biosMdStatus"));
-        mdForm->addRow(QStringLiteral("TMSS:"), mdStatus);
+        mdStatus->setProperty("gamepadHelp", true);
+        auto* mdChoice = new QComboBox(mdGroup);
+        mdChoice->setObjectName(QStringLiteral("biosMdChoice"));
+        mdChoice->setSizeAdjustPolicy(QComboBox::AdjustToMinimumContentsLengthWithIcon);
+        mdChoice->setMinimumContentsLength(25);
+        auto* mdRow = new QHBoxLayout;
+        mdRow->addWidget(mdChoice, 1);
+        mdRow->addWidget(mdStatus);
+        mdForm->addRow(QStringLiteral("TMSS:"), mdRow);
         mdLayout->addLayout(mdForm);
-        const auto refreshMdBios = [this, mdStatus] {
+        const auto refreshMdBios = [this, mdStatus, mdChoice] {
             const auto directory = DataFolders::path(dataPath_, QStringLiteral("bios"));
-            const auto image = MegaDriveBios::find(directory);
+            const auto selected = MegaDriveBios::selection(dataPath_);
+            const QSignalBlocker blocker(mdChoice);
+            mdChoice->clear();
+            mdChoice->addItem(Localization::text(QStringLiteral("Нет")), MegaDriveBios::disabled);
+            mdChoice->addItem(Localization::text(QStringLiteral("Автоматически")), QString());
+            for (const auto& name : MegaDriveBios::images(directory)) {
+                mdChoice->addItem(name, name);
+                mdChoice->setItemData(mdChoice->count() - 1, QDir::toNativeSeparators(QDir(directory).filePath(name)), Qt::ToolTipRole);
+            }
+            int index = mdChoice->findData(selected);
+            if (index < 0) {
+                mdChoice->addItem(Localization::text(QStringLiteral("Недоступен: %1")).arg(selected), selected);
+                index = mdChoice->count() - 1;
+            }
+            mdChoice->setCurrentIndex(index);
+            const auto image = MegaDriveBios::find(directory, selected);
             mdStatus->setText(image.bytes.isEmpty() ? Localization::text(QStringLiteral("Без BIOS"))
                                                     : Localization::text(QStringLiteral("Оригинальный")));
             mdStatus->setToolTip(QDir::toNativeSeparators(image.path.isEmpty() ? directory : image.path));
         };
+        connect(mdChoice, qOverload<int>(&QComboBox::activated), &dialog, [this, &dialog, mdChoice, refreshMdBios] {
+            QString error;
+            if (!MegaDriveBios::select(dataPath_, mdChoice->currentData().toString(), error))
+                GamepadDialogs::warning(&dialog, QStringLiteral("BIOS Mega Drive"), error);
+            refreshMdBios();
+        });
         auto* mdActions = new QHBoxLayout;
         auto* checkMd = new QPushButton(Localization::text(QStringLiteral("Проверить")), mdGroup);
         checkMd->setObjectName(QStringLiteral("checkMdBios"));

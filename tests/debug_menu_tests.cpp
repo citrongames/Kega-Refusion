@@ -2873,6 +2873,17 @@ int main(int argc, char** argv) {
                         volumeFailure = QStringLiteral("settings slider did not update master volume");
                     slider->setValue(initialVolume);
                 }
+                if (dialog) {
+                    auto* nav = dialog->findChild<QListWidget*>("settingsNavigation");
+                    const int previous = nav ? nav->currentRow() : -1;
+                    if (nav) nav->setCurrentRow(6);
+                    auto* md = dialog->findChild<QComboBox*>("biosMdChoice");
+                    if (!md || md->itemText(0) != Localization::text(QStringLiteral("Нет")) ||
+                        md->itemText(1) != Localization::text(QStringLiteral("Автоматически")) ||
+                        md->currentIndex() != 1)
+                        volumeFailure = QStringLiteral("missing localized Mega Drive BIOS choices or wrong default");
+                    if (nav) nav->setCurrentRow(previous);
+                }
                 volumeInspected = true;
                 if (dialog) dialog->reject();
                 else if (auto* active = qobject_cast<QDialog*>(QApplication::activeModalWidget()))

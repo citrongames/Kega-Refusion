@@ -952,7 +952,10 @@ bool LibretroHost::applyPowerOnOptions(QString& error, bool applyPending) {
                        : variables_["genesis_plus_gx_add_on"] != "sega/mega cd" &&
                          variables_["genesis_plus_gx_32x_add_on"] != "connected");
         const bool requested = !automatic && variables_[bootRomKey] == "enabled";
-        const auto image = standalone && (automatic || requested) ? MegaDriveBios::find(directory) : MegaDriveBios::Image{};
+        // Movies and netplay pin the ROM by content, independent of local boot preferences.
+        MegaDriveBios::Image image;
+        if (standalone && (automatic || requested))
+            image = MegaDriveBios::find(directory, automatic ? MegaDriveBios::selection(dataPath_) : QString());
         if (requested && image.bytes.isEmpty()) {
             error = Localization::text(QStringLiteral("BIOS записи отличаются от установленных."));
             return false;
@@ -2532,7 +2535,17 @@ QJsonObject LibretroHost::movieConfiguration(bool forPowerReset) const {
     const bool dmcPcm = forPowerReset && !movieConfigurationActive_ ? firecoreDmcPcm_ : activeFirecoreDmcPcm_;
     if (contentFirecore_ && dmcPcm)
         options.insert(QLatin1String(dmcPcmKey), QStringLiteral("enabled"));
+    auto bios = movieBiosFingerprints();
     if (forPowerReset && !movieConfigurationActive_) {
+        if (!contentFirecore_ && !picoProfile_ && api_->system_hw && api_->system_hw() == 0x80 &&
+            !hasCdHardware() && active32xBiosFingerprints_.isEmpty() && !contentNeeds32x_ && variables_.count(bootRomKey)) {
+            const auto image = MegaDriveBios::find(dataFolder(QStringLiteral("bios")), MegaDriveBios::selection(dataPath_));
+            const bool enabled = !image.bytes.isEmpty();
+            options.insert(QLatin1String(bootRomKey), enabled ? QStringLiteral("enabled") : QStringLiteral("disabled"));
+            const auto name = QLatin1String(MegaDriveBios::fileName);
+            if (enabled) bios.insert(name, QString::fromLatin1(MegaDriveBios::sha256));
+            else bios.remove(name);
+        }
         options.insert(QString::fromLatin1(ym2612Key), QString::fromLatin1(ym2612Model(nukedYm2612_)));
         options.insert(QStringLiteral("genesis_plus_gx_ym2413"), smsFmEnabled_ ? QStringLiteral("enabled") : QStringLiteral("disabled"));
     }
@@ -2563,7 +2576,7 @@ QJsonObject LibretroHost::movieConfiguration(bool forPowerReset) const {
         {QStringLiteral("jcartBase"),hasJCart()?int(jcartPlayerBase()):0},
         {QStringLiteral("playerCount"),int(controllerPlayerCount())},
         {QStringLiteral("cheats"),cheatsJson},
-        {QStringLiteral("bios"),movieBiosFingerprints()}};
+        {QStringLiteral("bios"),bios}};
     if (isPico()) configuration.insert(QStringLiteral("picoProfile"),double(picoProfile_));
     if (contentFirecore_) configuration.insert(QStringLiteral("cartridgeProfile"),QStringLiteral("firecore"));
     return configuration;

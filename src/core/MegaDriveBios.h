@@ -9,6 +9,11 @@ struct Image {
     QString path;
     QByteArray bytes;
 };
-Image find(const QString& directory);
+// An empty selection means automatic. This sentinel cannot be a basename.
+inline const QString disabled = QStringLiteral(":/none");
+QStringList images(const QString& directory);
+QString selection(const QString& dataPath);
+bool select(const QString& dataPath, const QString& selected, QString& error);
+Image find(const QString& directory, const QString& selected = {});
 QStringList importDirectory(const QString& source, const QString& dataPath, QString& error);
 }
