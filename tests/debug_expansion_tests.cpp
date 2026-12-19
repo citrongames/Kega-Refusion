@@ -753,7 +753,38 @@ void testLink(const QString& core, const QTemporaryDir& temp, bool gg) {
     require(!host.loaded() && !host.debuggerFramePending(), "Unload releases the remaining console");
 }
 
+void testSvpWithCd(const QString& core, const QTemporaryDir& temp, const QString& biosDirectory) {
+    const auto path = temp.filePath("original-svp-cd.md");
+    const auto data = temp.filePath("svp-cd");
+    writeRom(path, svpRom());
+    Options options;
+    options.cd = ExpansionMode::Connected;
+    options.x32 = ExpansionMode::Disconnected;
+    options.biosDirectory = biosDirectory;
+    LibretroHost host(core, data);
+    setup(host, path, data, options);
+    kr_debug_cpu sub{};
+    require(host.inspectionRegisters(0, KR_DEBUG_SUB68K, sub), "Mode 1 must remain connected for an SVP cartridge");
+    const auto initial = host.captureRewindState();
+    require(!initial.isEmpty(), "Capture both CD and SVP before the first frame");
+    const auto run = [&] {
+        host.runFrame();
+        uint8_t bytes[2]{};
+        require(host.inspectionPeek(0, KR_DEBUG_M68K, mdMarker, bytes, 2) &&
+                ((bytes[0] << 8) | bytes[1]) == svpMarker, "Mode 1 must execute the SVP mailbox program");
+    };
+    run();
+    const auto active = host.captureRewindState();
+    require(!active.isEmpty() && host.restoreRewindState(initial), "Rewind the combined CD and SVP state");
+    run();
+    require(host.restoreRewindState(active), "Restore the running CD and SVP state");
+    uint8_t bytes[2]{};
+    require(host.inspectionPeek(0, KR_DEBUG_M68K, 0x300040, bytes, 2) &&
+            bytes[0] == 0x3f && bytes[1] == 0x75, "SVP DRAM survives Mode 1 state restoration");
+}
+
 void testCd(const QString& core, const QTemporaryDir& temp, const QString& biosDirectory) {
+    testSvpWithCd(core, temp, biosDirectory);
     const auto path = temp.filePath("original-cd-mode1.md");
     const auto data = temp.filePath("cd-mode1");
     writeRom(path, cdRom());

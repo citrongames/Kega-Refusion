@@ -1,0 +1,104 @@
+--- a/core/cart_hw/svp/svp.h
++++ b/core/cart_hw/svp/svp.h
+@@ -24,6 +24,10 @@
+ 
+ extern svp_t *svp;
+ 
++/* Only the writable prefix of iram_rom is serialized, not the program ROM. */
++#define SVP_IRAM_BYTES 0x800u
++#define SVP_STATE_BYTES (SVP_IRAM_BYTES + sizeof(svp->dram) + sizeof(svp->ssp1601))
++
+ extern void svp_init(void);
+ extern void svp_reset(void);
+ 
+--- a/core/cart_hw/md_cart.c
++++ b/core/cart_hw/md_cart.c
+@@ -1895,7 +1895,7 @@
+   /* SVP */
+   if (svp)
+   {
+-    save_param(svp->iram_rom, 0x800);
++    save_param(svp->iram_rom, SVP_IRAM_BYTES);
+     save_param(svp->dram,sizeof(svp->dram));
+     save_param(&svp->ssp1601,sizeof(ssp1601_t));
+   }
+@@ -1974,7 +1974,7 @@
+   /* SVP */
+   if (svp)
+   {
+-    load_param(svp->iram_rom, 0x800);
++    load_param(svp->iram_rom, SVP_IRAM_BYTES);
+     load_param(svp->dram,sizeof(svp->dram));
+     load_param(&svp->ssp1601,sizeof(ssp1601_t));
+   }
+--- a/core/state.h
++++ b/core/state.h
+@@ -41,8 +41,10 @@
+ 
+ #include "kegapaprium/bridge.h"
+ #include "firecore.h"
+-/* Reserve cartridge state only when it is combined with CD hardware. */
+-#define STATE_SIZE    (0xfd000u + paprium_extra_state_size() + (kr_firecore_active ? 0x11000u : 0u))
++/* Mode 1 appends md_cart_context_save after the CD state. The original
++ * allocation covers either CD or SVP alone. Keep both standalone layouts. */
++#define STATE_SIZE    (0xfd000u + paprium_extra_state_size() + (kr_firecore_active ? 0x11000u : 0u) + \
++                       ((system_hw == SYSTEM_MCD && scd.cartridge.boot && svp) ? SVP_STATE_BYTES : 0u))
+ #define STATE_VERSION "GENPLUS-GX 1.7.6"
+ 
+ #define load_param(param, size) \
+--- a/core/system.c
++++ b/core/system.c
+@@ -654,7 +654,7 @@
+       m68k_run(line_end);
+     if (zstate == 1) z80_run(line_end);
+     if (vdp_vint_armed || first) Z80.irq_state = CLEAR_LINE;
+-    if (!cd && svp) ssp1601_run(SVP_cycles);
++    if (svp && (!cd || scd.cartridge.boot)) ssp1601_run(SVP_cycles);
+     render_sprite_phase2();
+ 
+     mcycles_vdp = line_end;
+@@ -1125,6 +1125,8 @@
+ {
+   /* line counters */
+   int start, end, line;
++  /* Mode 1 can run a cartridge coprocessor alongside the sub-CPU. */
++  const int run_svp = scd.cartridge.boot && svp;
+ 
+   backdrop_frame(!do_skip);
+ 
+@@ -1323,6 +1325,8 @@
+   /* Z80 interrupt is cleared at the end of the line */
+   Z80.irq_state = CLEAR_LINE;
+ 
++  if (run_svp) ssp1601_run(SVP_cycles);
++
+   /* update VDP cycle count */
+   mcycles_vdp = MCYCLES_PER_LINE;
+ 
+@@ -1365,6 +1369,8 @@
+     {
+       z80_run(mcycles_vdp + MCYCLES_PER_LINE);
+     }
++
++    if (run_svp) ssp1601_run(SVP_cycles);
+ 
+     /* update VDP cycle count */
+     mcycles_vdp += MCYCLES_PER_LINE;
+@@ -1419,6 +1425,8 @@
+     z80_run(mcycles_vdp + MCYCLES_PER_LINE);
+   }
+ 
++  if (run_svp) ssp1601_run(SVP_cycles);
++
+   render_sprite_phase2();
+ 
+   /* update VDP cycle count */
+@@ -1487,6 +1495,8 @@
+     {
+       z80_run(mcycles_vdp + MCYCLES_PER_LINE);
+     }
++
++    if (run_svp) ssp1601_run(SVP_cycles);
+ 
+     render_sprite_phase2();
+ 
