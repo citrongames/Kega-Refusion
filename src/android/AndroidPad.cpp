@@ -2,10 +2,12 @@
 #include "AndroidStorage.h"
 #include <QEventLoop>
 #include "TouchLayout.h"
+#include "TouchFrame.h"
+#include "TouchPointer.h"
 #include "ui/GameView.h"
 #include "ui/GamepadMenu.h"
 #include "ui/GamepadLibrary.h"
-#include <QWheelEvent>
+#include <QMouseEvent>
 #include "input/InputManager.h"
 #include "i18n/Localization.h"
 
@@ -30,6 +32,18 @@ void JNICALL inputEvent(JNIEnv*,jclass,jint id,jint control,jint value,jstring n
     const QString label = name ? QJniObject(name).toString() : QString();
     QMetaObject::invokeMethod(qApp,[=]{
         if (receiver) receiver->deviceEvent(id,control,value,label);
+    },Qt::QueuedConnection);
+}
+void JNICALL gameTouchEvent(JNIEnv* env,jclass,jint generation,jint action,jint changed,jint count,jfloatArray data) {
+    TouchFrame frame;
+    frame.action=action;
+    frame.changed=changed;
+    if (count>0 && count<=32 && changed>=0 && changed<count) {
+        frame.count=count;
+        env->GetFloatArrayRegion(data,0,count*3,frame.points.data());
+    }
+    QMetaObject::invokeMethod(qApp,[generation,frame]{
+        if (receiver) receiver->gameTouch(generation,frame);
     },Qt::QueuedConnection);
 }
 void JNICALL backEvent(JNIEnv*,jclass) {
@@ -58,8 +72,21 @@ AndroidPad::AndroidPad(GameView* view, InputManager* input, GamepadMenu* menu,QS
     scale_=qBound(65,settings.value("touch/size",100).toInt(),140);
     opacity_=qBound(20,settings.value("touch/opacity",80).toInt(),100);
     receiver = this;
+    inertia_.setInterval(16);
+    inertia_.setTimerType(Qt::PreciseTimer);
+    connect(&inertia_,&QTimer::timeout,this,[this] {
+        const int ms=qBound(1,int(dragClock_.restart()),40);
+        fraction_+=velocity_*ms;
+        const int pixels=qRound(fraction_);
+        fraction_-=pixels;
+        velocity_*=std::exp(-ms/205.);
+        if (!glideTarget_ || !glideTarget_->isVisible() || std::abs(velocity_)<.03 ||
+            (pixels && !scroll(glideTarget_,pixels))) inertia_.stop();
+    });
+    connect(qApp,&QGuiApplication::applicationStateChanged,this,[this]{cancelGesture();syncPadArea();});
     QJniEnvironment env;
     if (!env.registerNativeMethods(activity,{
+        {"gameTouch","(IIII[F)V",reinterpret_cast<void*>(gameTouchEvent)},
         {"input","(IIILjava/lang/String;)V",reinterpret_cast<void*>(inputEvent)},
         {"back","()V",reinterpret_cast<void*>(backEvent)},
         {"document","(Ljava/lang/String;Ljava/lang/String;Z)V",reinterpret_cast<void*>(documentEvent)}
@@ -69,6 +96,7 @@ AndroidPad::AndroidPad(GameView* view, InputManager* input, GamepadMenu* menu,QS
 AndroidPad::~AndroidPad() {
     qApp->removeEventFilter(this);
     receiver=nullptr;
+    syncPadArea();
     for (auto id : devices_.keys()) deviceEvent(id,-2,0,{});
 }
 void AndroidPad::chooseDocument(bool tree) {
@@ -100,6 +128,7 @@ void AndroidPad::receiveDocument(const QString& uri,const QString& name,bool tre
     }
 }
 void AndroidPad::systemBack() {
+    cancelGesture();
     if (editing_) { finishEditing();return; }
     if (QApplication::activeModalWidget()) {
         QKeyEvent key(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
@@ -116,6 +145,7 @@ void AndroidPad::resetDevices() {
     }
 }
 void AndroidPad::deviceEvent(int id,int control,int value,const QString& name) {
+    if (control>=0 && (control<32 ? value!=0 : std::abs(value)>16000)) cancelGesture();
     if (control==-5) { if (isVisible()) emit openMenu(); return; }
     if (control==-4) {
         // Android AudioManager: GAIN=1, LOSS_TRANSIENT_CAN_DUCK=-3.
@@ -179,45 +209,82 @@ void AndroidPad::deviceEvent(int id,int control,int value,const QString& name) {
     }
 }
 
+void AndroidPad::cancelGesture() {
+    inertia_.stop();
+    if (auto* library=qobject_cast<GamepadLibrary*>(swipeTarget_.data())) library->cancelPress();
+    swipeTarget_=nullptr;
+}
+bool AndroidPad::scroll(QWidget* target,int pixels) {
+    if (auto* library=qobject_cast<GamepadLibrary*>(target)) return library->touchScroll(pixels);
+    return menu_->touchScroll(gesture_.origin.toPoint(),pixels);
+}
 bool AndroidPad::eventFilter(QObject* watched,QEvent* event) {
-    if (watched==view_ && event->type()==QEvent::Resize) setPanelWidth(panelWidth_);
-    if ((event->type()==QEvent::MouseButtonPress || event->type()==QEvent::MouseMove ||
-         event->type()==QEvent::MouseButtonRelease) &&
-        (watched == menu_ || qobject_cast<GamepadLibrary*>(watched))) {
-        if (event->type()==QEvent::MouseButtonPress) {
-            const auto* mouse=static_cast<QMouseEvent*>(event);
-            swipeTarget_=mouse->button()==Qt::LeftButton ? watched : nullptr;
-            swipeStart_=mouse->position();
-            swiping_=false;
-        } else if (watched==swipeTarget_ && event->type()==QEvent::MouseMove) {
-            auto* mouse=static_cast<QMouseEvent*>(event);
-            if (!(mouse->buttons() & Qt::LeftButton)) return false;
-            const auto delta=mouse->position()-swipeStart_;
-            const bool horizontal=watched!=menu_ && std::abs(delta.x())>std::abs(delta.y());
-            const qreal travel=horizontal ? delta.x() : delta.y();
-            if (std::abs(travel)>=14 && !swiping_) {
-                swiping_=true;
-                if(auto* library=qobject_cast<GamepadLibrary*>(watched)) library->cancelPress();
-                else menu_->cancelPress();
-            }
-            if (swiping_) {
-                const int step=horizontal ? 56 : 31;
-                const int steps=qBound(-8,int(travel/step),8);
-                for (int i=0;i<std::abs(steps);++i) {
-                    const QPoint angle(0,steps>0?120:-120);
-                    QWheelEvent wheel(mouse->position(),mouse->globalPosition(),{},angle,
-                        Qt::NoButton,Qt::NoModifier,Qt::ScrollUpdate,false);
-                    QApplication::sendEvent(watched,&wheel);
-                }
-                if (steps) swipeStart_+=horizontal ? QPointF(steps*step,0) : QPointF(0,steps*step);
-                return true;
-            }
-        } else if (watched==swipeTarget_ && event->type()==QEvent::MouseButtonRelease) {
-            swipeTarget_=nullptr;
-            if (swiping_) { swiping_=false; return true; }
-        }
+    const auto type=event->type();
+    if (watched==view_ && type==QEvent::Resize) setPanelWidth(panelWidth_);
+    if (type==QEvent::KeyPress || type==QEvent::TouchCancel ||
+        (type==QEvent::Hide && (watched==glideTarget_ || watched==swipeTarget_))) cancelGesture();
+    if (type!=QEvent::MouseButtonPress && type!=QEvent::MouseButtonDblClick &&
+        type!=QEvent::MouseMove && type!=QEvent::MouseButtonRelease) return false;
+    auto* library=qobject_cast<GamepadLibrary*>(watched);
+    if (!library && watched!=menu_) return false;
+    auto* mouse=static_cast<QMouseEvent*>(event);
+    auto* target=static_cast<QWidget*>(watched);
+    const auto pos=mouse->position();
+    if (type==QEvent::MouseButtonPress || type==QEvent::MouseButtonDblClick) {
+        if (mouse->button()!=Qt::LeftButton) return false;
+        stopTap_=inertia_.isActive();
+        cancelGesture();
+        swipeTarget_=watched;
+        gesture_.start(pos);
+        shelfDrag_=library && library->touchShelf(pos.toPoint());
+        velocity_=fraction_=0;
+        dragClock_.start();
+        if (library && !stopTap_) library->beginTouch(pos.toPoint());
+        return true;
     }
-    return false;
+    if (watched!=swipeTarget_) return mouse->source()!=Qt::MouseEventNotSynthesized;
+    const bool released=type==QEvent::MouseButtonRelease;
+    if (released) swipeTarget_=nullptr;
+    gesture_.move(pos);
+    if (gesture_.direction==MenuGesture::Pending) {
+        if (released && !stopTap_) {
+            if (library) library->tapTouch(pos.toPoint());
+            else menu_->touchTap(gesture_.origin.toPoint(),pos.toPoint());
+        }
+        return true;
+    }
+    if (library) library->cancelPress();
+    if ((gesture_.direction==MenuGesture::Horizontal)!=shelfDrag_) {
+        if (released && gesture_.back(pos)) systemBack();
+        return true;
+    }
+    const int pixels=shelfDrag_ ? qRound(gesture_.previous.x())-qRound(pos.x())
+                                : qRound(gesture_.previous.y())-qRound(pos.y());
+    if (pixels) {
+        const int ms=qMax(1,int(dragClock_.restart()));
+        const qreal speed=qBound(-3.,pixels/double(ms),3.);
+        velocity_=scroll(target,pixels) ? (velocity_==0 ? speed : .6*velocity_+.4*speed) : 0;
+        gesture_.previous=pos;
+    }
+    if (released && dragClock_.elapsed()<70 && std::abs(velocity_)>.2) {
+        glideTarget_=target;
+        dragClock_.restart();
+        inertia_.start();
+    }
+    return true;
+}
+void AndroidPad::syncPadArea() {
+    QRect area;
+    if (receiver==this && isVisible() && !editing_ && QApplication::applicationState()==Qt::ApplicationActive) {
+        const auto ratio=devicePixelRatioF();
+        area=QRect((QPointF(mapToGlobal(QPoint()))*ratio).toPoint(),size()*ratio);
+    }
+    if (area==nativeArea_) return;
+    if (!nativeArea_.isEmpty()) release();
+    nativeArea_=area;
+    QJniObject(QNativeInterface::QAndroidApplication::context()).callMethod<void>(
+        "setPadArea","(IIIII)V",jint(area.x()),jint(area.y()),jint(area.x()+area.width()),
+        jint(area.y()+area.height()),jint(++generation_));
 }
 void AndroidPad::setPanelWidth(int width) {
     panelWidth_=width;
@@ -226,27 +293,36 @@ void AndroidPad::setPanelWidth(int width) {
 }
 void AndroidPad::setPlaying(bool playing) {
     release();
-    if(playing) loadLayout();
+    if(playing) { profileKey_.clear(); loadLayout(); }
+    cancelGesture();
     setVisible(playing);
+    syncPadArea();
     if (playing) raise();
+}
+int AndroidPad::buttonPlayer() const {
+    return qMax(0,view_->touchPlayer());
+}
+ControllerType AndroidPad::touchDevice() const {
+    if (input_->profile()==ConsoleProfile::Pico) return view_->analogMouseType();
+    return input_->controllerType(buttonPlayer());
 }
 void AndroidPad::loadLayout() {
     const auto key=QStringLiteral("touch/layout/%1/%2/%3/")
-        .arg(int(input_->profile())).arg(int(input_->controllerType(0))).arg(width()*10>height()*17?"wide":"compact");
+        .arg(int(input_->profile())).arg(int(touchDevice())).arg(width()*10>height()*17?"wide":"compact");
     if (key==profileKey_) return;
     profileKey_=key;
+    tapButton_=input_->touchTarget(input_->profile(),buttonPlayer(),touchDevice());
     for (int i=0;i<3;++i) positions_[i]=settings_.value(key+QString::number(i)).toPointF();
 }
 void AndroidPad::finishEditing() {
     if (!editing_) return;
     editing_=false;
-    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,input_->controllerType(0));
+    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice());
     for (int i=0;i<3;++i) settings_.setValue(profileKey_+QString::number(i),layout.offset(i));
     emit openMenu();
 }
 void AndroidPad::release() {
     dragId_=-1;
-    if (pointerPlayer_>=0) emit view_->gunButtonsChanged(pointerPlayer_,0);
     pointerFinger_=pointerPlayer_=wakeFinger_=menuFinger_=-1;
     touch_=0;
     input_->setMobileButtons(0);
@@ -255,38 +331,25 @@ void AndroidPad::release() {
 }
 bool AndroidPad::showButtons() const { return editing_ || mode_==1 || (!mode_ && !physical_); }
 
-void AndroidPad::pointer(const QEventPoint& point) {
-    if (pointerFinger_==-1 && point.state()==QEventPoint::Pressed) {
-        for (int i=0;i<3;i++) {
-            if (!input_->isConnected(i) || input_->controllerType(i)==ControllerType::Pad) continue;
-            pointerFinger_=point.id();
-            pointerPlayer_=i;
-            lastPointer_=point.position();
-            break;
-        }
+void AndroidPad::pointer(int id,QPointF p,bool down,bool up) {
+    if (pointerFinger_==-1 && down && view_->touchPlayer()>=0) {
+        pointerFinger_=id;
+        pointerPlayer_=view_->touchPlayer();
+        lastPointer_=p;
     }
-    if (point.id()!=pointerFinger_ || pointerPlayer_<0) return;
-    const auto type=input_->controllerType(pointerPlayer_);
-    const auto p=point.position();
+    if (id!=pointerFinger_ || pointerPlayer_<0) return;
+    const auto type=touchDevice();
     const auto rect=view_->gameRect();
-    const bool up=point.state()==QEventPoint::Released;
-    if (rect.isEmpty()) {
-        if (up) {
-            emit view_->gunButtonsChanged(pointerPlayer_,0);
-            pointerFinger_=pointerPlayer_=-1;
-        }
-        return;
-    }
+    if (rect.isEmpty()) { pointerFinger_=pointerPlayer_=-1;return; }
     const auto relative=p-rect.topLeft();
     const double x=relative.x()/rect.width(), y=relative.y()/rect.height();
-    if (type==ControllerType::Mouse || type==ControllerType::SportsPad) {
-        const auto delta=p-lastPointer_;
-        emit view_->analogMouseMotion(pointerPlayer_,delta.x()*320/rect.width(),delta.y()*224/rect.height());
+    if (isRelativeController(type)) {
+        const auto delta=TouchPointer::relativeMotion(p-lastPointer_,rect);
+        if (!delta.isNull()) emit view_->analogMouseMotion(pointerPlayer_,delta.x(),delta.y());
     } else if (type==ControllerType::Paddle) {
-        emit view_->analogPaddleMoved(pointerPlayer_,qBound(-32767,qRound((x*2-1)*32767),32767));
+        emit view_->analogPaddleMoved(pointerPlayer_,TouchPointer::paddle(x));
     } else {
         emit view_->gunAimChanged(pointerPlayer_,x,y,!rect.contains(p));
-        emit view_->gunButtonsChanged(pointerPlayer_,up?0:Qt::LeftButton);
     }
     lastPointer_=p;
     if (up) pointerFinger_=pointerPlayer_=-1;
@@ -295,13 +358,19 @@ QPointF AndroidPad::menuPoint(const QPointF& point) const {
     return {corner_ ? width()-point.x() : point.x(),point.y()};
 }
 bool AndroidPad::event(QEvent* e) {
+    if (e->type()==QEvent::Show || e->type()==QEvent::Hide || e->type()==QEvent::Resize ||
+        e->type()==QEvent::Move || e->type()==QEvent::DevicePixelRatioChange) {
+        const bool handled=QWidget::event(e);
+        syncPadArea();
+        return handled;
+    }
     if (e->type() == QEvent::TouchCancel) {
         release();
         return true;
     }
     if (e->type() != QEvent::TouchBegin && e->type() != QEvent::TouchUpdate &&
         e->type() != QEvent::TouchEnd) return QWidget::event(e);
-    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,input_->controllerType(0));
+    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice());
     if (editing_) {
         for (const auto& point : static_cast<QTouchEvent*>(e)->points()) {
             const auto pos=point.position();
@@ -313,7 +382,7 @@ bool AndroidPad::event(QEvent* e) {
                 else {
                     dragGroup_=-2;
                     for (const auto& key : layout.buttons)
-                        if (layout.active(key.id,input_->sixButton(0)) && layout.bounds(key).contains(pos)) dragGroup_=key.id==2||key.id==3?2:1;
+                        if (layout.active(key.id,input_->sixButton(buttonPlayer())) && layout.bounds(key).contains(pos)) dragGroup_=key.id==2||key.id==3?2:1;
                 }
             }
             if (dragId_!=point.id()) continue;
@@ -332,44 +401,53 @@ bool AndroidPad::event(QEvent* e) {
         e->accept();
         return true;
     }
-    unsigned next = 0;
-    bool open = false;
-    for (const auto& point : static_cast<QTouchEvent*>(e)->points()) {
-        const auto p = point.position();
-        if (point.state() == QEventPoint::Pressed && layout.menuHit(menuPoint(p))) menuFinger_ = point.id();
-        if (point.id() == menuFinger_) {
-            if (point.state() == QEventPoint::Released) {
-                menuFinger_ = -1;
-                open = layout.menuHit(menuPoint(p));
-            }
-        } else if (point.id()==pointerFinger_) {
-            pointer(point);
-        } else if (point.id()==wakeFinger_) {
-            if (point.state()==QEventPoint::Released) wakeFinger_=-1;
-        } else if (point.state()!=QEventPoint::Released) {
-            if (physical_ && !mode_ && point.state()==QEventPoint::Pressed) {
-                physical_=false;
-                wakeFinger_=point.id();
-                update();
-                continue;
-            }
-            const unsigned hit=showButtons()?layout.hit(p,input_->sixButton(0)):0;
-            if (hit) next|=hit;
-            else pointer(point);
-        }
-    }
-    if (touch_!=next) {
-        touch_=next;
-        input_->setMobileButtons(touch_);
-        update();
-    }
+    // Native gameplay touches are handled by gameTouch. Ignore the tail
+    // of a Qt gesture that was already active when the menu closed.
     e->accept();
-    if (open) emit openMenu();
     return true;
 }
 
+void AndroidPad::gameTouch(int generation,const TouchFrame& frame) {
+    if (generation!=generation_ || nativeArea_.isEmpty() || !isVisible() || editing_) return;
+    if (!frame.count || frame.action==TouchFrame::Cancel) { release(); return; }
+    if (frame.action==TouchFrame::Down) loadLayout();
+    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice());
+    const auto ratio=devicePixelRatioF();
+    const bool six=input_->sixButton(buttonPlayer());
+    bool open=false;
+    const int changed=frame.changed;
+    if (frame.released(changed)) {
+        const int id=frame.id(changed);
+        const auto pos=frame.position(changed,ratio);
+        if (id==menuFinger_) { menuFinger_=-1; open=layout.menuHit(menuPoint(pos)); }
+        if (id==wakeFinger_) wakeFinger_=-1;
+        if (id==pointerFinger_) pointer(id,pos,false,true);
+    }
+    const auto next=frame.buttons(ratio,[&](int id,QPointF p,bool pressed)->unsigned {
+        if (pressed && layout.menuHit(menuPoint(p))) menuFinger_=id;
+        if (id==menuFinger_ || id==wakeFinger_) return 0;
+        if (physical_ && !mode_ && pressed) {
+            physical_=false;
+            wakeFinger_=id;
+            update();
+            return 0;
+        }
+        if (id!=pointerFinger_ && showButtons()) {
+            if (const auto mask=layout.hit(p,six)) return mask;
+        }
+        pointer(id,p,pressed,false);
+        return id==pointerFinger_ ? TouchPointer::buttonMask(tapButton_) : 0u;
+    });
+    if (touch_!=next) {
+        touch_=next;
+        input_->setMobileButtons(touch_,buttonPlayer());
+        update();
+    }
+    if (open) emit openMenu();
+}
+
 void AndroidPad::paintEvent(QPaintEvent*) {
-    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,input_->controllerType(0));
+    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice());
     const auto u = layout.unit;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);
@@ -405,7 +483,7 @@ void AndroidPad::paintEvent(QPaintEvent*) {
         p.restore();
     }
     for (const auto& k : layout.buttons) {
-        if (!layout.active(k.id,input_->sixButton(0))) continue;
+        if (!layout.active(k.id,input_->sixButton(buttonPlayer()))) continue;
         const QRectF box = layout.bounds(k);
         style(touch_ & (1u << k.id));
         p.drawRoundedRect(box,box.height()/2,box.height()/2);
@@ -434,19 +512,7 @@ void AndroidPad::configureMenu(QMenu* menu) {
             });
         }
     };
-    auto* layout=menu->addAction(Localization::text(QStringLiteral("Переместить кнопки…")));
-    connect(menu,&QMenu::aboutToShow,this,[this,layout]{layout->setEnabled(!profileKey_.isEmpty());});
-    connect(layout,&QAction::triggered,this,[this]{
-        editing_=true;
-        emit editLayout();
-        if (!isVisible()) editing_=false;
-    });
-    menu->addAction(Localization::text(QStringLiteral("Сбросить расположение кнопок")),this,[this]{
-        settings_.remove("touch/layout");
-        positions_={};
-        update();
-    });
-    addChoice(Localization::text(QStringLiteral("Экранные кнопки")),"touch/mode",mode_,
+    addChoice(Localization::text(QStringLiteral("Видимость кнопок")),"touch/mode",mode_,
         {{Localization::text(QStringLiteral("Автоматически")),0},
          {Localization::text(QStringLiteral("Всегда")),1},
          {Localization::text(QStringLiteral("Скрыть")),2}});
@@ -457,4 +523,18 @@ void AndroidPad::configureMenu(QMenu* menu) {
         {{"65%",65},{"80%",80},{"100%",100},{"120%",120},{"140%",140}});
     addChoice(Localization::text(QStringLiteral("Непрозрачность кнопок")),"touch/opacity",opacity_,
         {{"20%",20},{"40%",40},{"60%",60},{"80%",80},{"100%",100}});
+    auto* layout=menu->addAction(Localization::text(QStringLiteral("Переместить кнопки…")));
+    connect(menu_,&GamepadMenu::pageOpened,layout,[this,menu,layout](QMenu* page) {
+        if(page==menu) layout->setEnabled(!view_->gameRect().isEmpty());
+    });
+    connect(layout,&QAction::triggered,this,[this]{
+        editing_=true;
+        emit editLayout();
+        if (!isVisible()) editing_=false;
+    });
+    menu->addAction(Localization::text(QStringLiteral("Сбросить расположение кнопок")),this,[this]{
+        settings_.remove("touch/layout");
+        positions_={};
+        update();
+    });
 }

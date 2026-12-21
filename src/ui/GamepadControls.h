@@ -64,6 +64,9 @@ private:
     bool navigationEditing_=false;
     QString navigationDevice_;
     QMenu* navigationPage_;
+#ifdef Q_OS_ANDROID
+    QMenu* touchButtons_;
+#endif
     PlayerMapping pendingNavigation_;
     QString selectedDevice() const;
     void refreshNavigation();

@@ -32,6 +32,9 @@
 #include <QScreen>
 #include <QStackedWidget>
 #include <QScrollArea>
+#ifdef Q_OS_ANDROID
+#include <QScroller>
+#endif
 #include <QScrollBar>
 #include <QSlider>
 #include <QPointer>
@@ -463,6 +466,22 @@ struct PicoWindows::Impl : PicoPanels {
             outer->addLayout(controls);
             stack=new QStackedWidget(workspace);outer->addWidget(stack,1);
             for(int i=0;i<3;++i){auto* frame=new PanelScrollFrame(stack);scrolls[i]=frame->area;stack->addWidget(frame);QObject::connect(scrolls[i]->verticalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});QObject::connect(scrolls[i]->horizontalScrollBar(),&QScrollBar::valueChanged,owner,[this]{ring();});}
+#ifdef Q_OS_ANDROID
+            // Only the accessory page scrolls by touch. Book and tablet
+            // gestures belong to the pen and the page zoom controls.
+            auto* accessories=scrolls[2];
+            auto trackOverflow=[accessories] {
+                auto* viewport=accessories->viewport();
+                const bool overflow=accessories->verticalScrollBar()->maximum()>0 ||
+                                    accessories->horizontalScrollBar()->maximum()>0;
+                if (overflow && !QScroller::grabbedGesture(viewport))
+                    QScroller::grabGesture(viewport,QScroller::TouchGesture);
+                else if (!overflow && QScroller::grabbedGesture(viewport))
+                    QScroller::ungrabGesture(viewport);
+            };
+            for(auto* bar:{accessories->verticalScrollBar(),accessories->horizontalScrollBar()})
+                QObject::connect(bar,&QScrollBar::rangeChanged,accessories,trackOverflow);
+#endif
             auto* scales=new QGridLayout;scales->setHorizontalSpacing(16);
             zoomLabel=new QLabel(workspace);zoomSlider=new PanelSlider(workspace);zoomSlider->setObjectName("picoZoom");zoomSlider->setRange(100,400);zoomSlider->setSingleStep(25);zoomSlider->setValue(100);zoomSlider->setAccessibleName(trp("Масштаб"));zoomSlider->setMinimumHeight(32);
             panelSize=new PanelSlider(workspace);panelSize->setObjectName("picoPanelWidth");panelSize->setRange(40,75);panelSize->setSingleStep(5);panelSize->setValue(widthPercent);panelSize->setAccessibleName(trp("Ширина панели"));panelSize->setMinimumHeight(32);widthLabel=new QLabel(workspace);

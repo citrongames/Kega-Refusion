@@ -2,6 +2,10 @@
 #include "AudioOutput.h"
 #include "AudioOutputWorker.h"
 
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QCoreApplication>
+#endif
 #include <QAudioDevice>
 #include <QAudioFormat>
 #include <QAudioSink>
@@ -578,6 +582,9 @@ void AudioOutput::setOutputDeviceId(const QByteArray& id) {
 void AudioOutput::setMuted(bool muted) {
     if (muted == muted_) return;
     muted_ = muted;
+#ifdef Q_OS_ANDROID
+    androidMenuSound();
+#endif
     std::lock_guard<std::mutex> lock(workerAccess_);
     if (worker_) QMetaObject::invokeMethod(worker_, [worker=worker_,muted] { worker->setMuted(muted); });
 }
@@ -585,6 +592,9 @@ void AudioOutput::setVolume(int percent) {
     percent = qBound(0,percent,100);
     if (percent == volume_) return;
     volume_ = percent;
+#ifdef Q_OS_ANDROID
+    androidMenuSound();
+#endif
     std::lock_guard<std::mutex> lock(workerAccess_);
     if (worker_) QMetaObject::invokeMethod(worker_, [worker=worker_,percent] { worker->setVolume(percent); });
 }
@@ -592,13 +602,29 @@ void AudioOutput::playAchievementSound() {
     std::lock_guard<std::mutex> lock(workerAccess_);
     if (worker_) QMetaObject::invokeMethod(worker_, &AudioOutputWorker::playAchievementSound);
 }
+#ifdef Q_OS_ANDROID
+void AudioOutput::androidMenuSound(int cue) {
+    const float gain=menuEnabled_ && !muted_ ? volume_*.003f : 0.f;
+    QJniObject(QNativeInterface::QAndroidApplication::context()).callMethod<void>(
+        "menuSound","(IF)V",jint(cue),jfloat(gain));
+}
+#endif
 void AudioOutput::setMenuSoundsEnabled(bool enabled) {
+#ifdef Q_OS_ANDROID
+    menuEnabled_=enabled;
+    androidMenuSound();
+#else
     std::lock_guard<std::mutex> lock(workerAccess_);
     if(worker_)QMetaObject::invokeMethod(worker_,[worker=worker_,enabled]{worker->setMenuSoundsEnabled(enabled);});
+#endif
 }
 void AudioOutput::playMenuSound(MenuSound sound) {
+#ifdef Q_OS_ANDROID
+    androidMenuSound(int(sound));
+#else
     std::lock_guard<std::mutex> lock(workerAccess_);
     if(worker_)worker_->playMenuSound(sound);
+#endif
 }
 #ifdef KEGA_AUDIO_DIAGNOSTICS
 QJsonObject AudioOutput::diagnosticSnapshot() {

@@ -24,6 +24,13 @@ public:
     void navigate(MenuNavigation nav);
     void confirm(bool pressed, bool keyboard=false);
     void cancelPress();
+    bool touchShelf(QPoint pos) const {
+        return shelf() && !details_ && !actionsOpen_ && !keyboard_ &&
+               pos.y()>=int(225*scale()) && pos.y()<std::min(contentBottom(),int(570*scale()));
+    }
+    bool touchScroll(int pixels);
+    void beginTouch(QPoint pos);
+    void tapTouch(QPoint pos);
     bool handleKey(QKeyEvent* event);
 #ifdef Q_OS_ANDROID
     void addDocumentRoot(const QString& path);
@@ -75,6 +82,9 @@ private:
     View views_[3]{View::Covers,View::List,View::Covers};
     void setView(View view);
     int selections_[6]{}, first_=0, toolbar_=-1;
+    int touchOffset_=0, popupOffset_=-1;
+    bool scrolled_=false;
+    void finishTouchScroll();
     int tabFocus_=-1, toolbarReturn_=0;
     bool hasSearchClear() const;
     int pressed_=-1, pressSource_=0;

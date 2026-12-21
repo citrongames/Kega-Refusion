@@ -42,7 +42,7 @@ struct TouchLayout {
             else for(auto& key:buttons)
                 if ((key.id==2||key.id==3)==(i==2)) key.center+=shift;
         }
-        if (profile != ConsoleProfile::MegaDrive) {
+        if (profile != ConsoleProfile::MegaDrive && device!=ControllerType::Mouse) {
             buttons[1].text=profile==ConsoleProfile::Pico ? "●" : "1";
             buttons[2].text=profile==ConsoleProfile::Pico ? "✎" : "2";
             if (profile==ConsoleProfile::MasterSystem) buttons[6].text="Pause";
@@ -55,7 +55,9 @@ struct TouchLayout {
         }
     }
     bool active(unsigned id, bool six) const {
-        for (int target : ControllerTargets::gameTargetRange(profile,six,device))
+        const auto system=profile==ConsoleProfile::Pico && device==ControllerType::Mouse
+            ? ConsoleProfile::MegaDrive : profile;
+        for (int target : ControllerTargets::gameTargetRange(system,six,device))
             if (unsigned(target)==id) return true;
         return false;
     }

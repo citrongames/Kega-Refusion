@@ -10,7 +10,7 @@
     <uses-feature android:name="android.hardware.touchscreen" android:required="false"/>
     <application android:name="org.qtproject.qt.android.bindings.QtApplication"
         android:label="Kega Refusion" android:hardwareAccelerated="true"
-        android:icon="@drawable/kega" android:extractNativeLibs="true"
+        android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher" android:extractNativeLibs="true"
         android:allowBackup="false" android:enableOnBackInvokedCallback="true"
         android:theme="@android:style/Theme.Material.NoActionBar.Fullscreen">
         <activity android:name="io.github.citrongames.kegarefusion.KegaActivity"

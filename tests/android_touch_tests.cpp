@@ -1,4 +1,7 @@
 #include "android/TouchLayout.h"
+#include "android/TouchFrame.h"
+#include "android/TouchPointer.h"
+#include "android/MenuGesture.h"
 #include <cstdio>
 #include <cstdlib>
 
@@ -7,6 +10,48 @@ static void check(bool valid,const char* why) {
 }
 
 int main() {
+    {
+        const TouchLayout layout(800,400,100,ConsoleProfile::MegaDrive,{});
+        const auto right=layout.pad+QPointF(layout.unit,0);
+        const auto fire=layout.buttons[0].center;
+        const auto jump=layout.buttons[1].center;
+        TouchFrame frame;
+        auto put=[&](int i,int id,QPointF p) {
+            frame.points[i*3]=float(id);
+            frame.points[i*3+1]=float(p.x()*2);
+            frame.points[i*3+2]=float(p.y()*2);
+        };
+        auto buttons=[&] {
+            return frame.buttons(2.,[&](int,QPointF pos,bool){return layout.hit(pos,true);});
+        };
+        for (int i : {0,1}) {
+            put(i,3,right);put(1-i,9,fire);
+            frame.count=1;frame.changed=0;frame.action=TouchFrame::Down;
+            check(buttons()==(i?2:128),"single touch");
+            frame.count=2;frame.changed=1;frame.action=TouchFrame::PointerDown;
+            check(buttons()==(128|2),"move and shoot in both orders");
+            frame.action=TouchFrame::PointerUp;frame.changed=i;
+            check(buttons()==2,"fire remains after lifting direction");
+            frame.changed=1-i;
+            check(buttons()==128,"direction remains after lifting fire");
+            put(2,17,jump);
+            frame.count=3;frame.action=TouchFrame::PointerDown;frame.changed=2;
+            check(buttons()==(128|2|1),"three fingers");
+            put(i,3,fire);frame.action=TouchFrame::Move;
+            check(buttons()==3,"finger slid onto held button");
+            frame.action=TouchFrame::PointerUp;frame.changed=i;
+            check(buttons()==3,"shared button released too early");
+            frame.action=TouchFrame::Cancel;
+            check(!buttons(),"cancel clears buttons");
+        }
+        MenuGesture gesture;
+        gesture.start({10,50});gesture.move({17,48});
+        check(gesture.direction==MenuGesture::Pending,"tap jitter");
+        gesture.move({12,35});gesture.move({120,25});
+        check(gesture.direction==MenuGesture::Vertical&&!gesture.back({120,25}),"vertical drag changed axis");
+        gesture.start({10,50});gesture.move({80,52});
+        check(gesture.back({80,52})&&!gesture.back({44,52}),"back distance");
+    }
     for (auto size : {QSize(640,320),QSize(820,380),QSize(1024,768),QSize(1900,900)}) {
         for (auto profile : {ConsoleProfile::MegaDrive, ConsoleProfile::MasterSystem,
                              ConsoleProfile::GameGear,ConsoleProfile::SG1000,ConsoleProfile::Pico}) {
@@ -32,6 +77,15 @@ int main() {
             }
         }
     }
+    for (auto type : {ControllerType::Menacer,ControllerType::LightPhaser,ControllerType::Justifier,ControllerType::Mouse})
+        check(TouchPointer::buttonMask(TouchPointer::defaultButton(type))==2,"tap trigger/primary");
+    for (auto type : {ControllerType::Pad,ControllerType::Paddle,ControllerType::SportsPad})
+        check(!TouchPointer::buttonMask(TouchPointer::defaultButton(type)),"unwanted automatic button");
+    check(TouchPointer::buttonMask(8)==256 && !TouchPointer::buttonMask(-1),"tap override");
+    check(TouchPointer::relativeMotion({20,-10},{10,22,640,448})==QPointF(10,-5),"relative mouse motion");
+    check(TouchPointer::paddle(-.5)==-32768 && TouchPointer::paddle(1)==32767,"paddle range");
+    const TouchLayout picoMouse(800,400,100,ConsoleProfile::Pico,{},ControllerType::Mouse);
+    check(picoMouse.active(1,false) && !picoMouse.directional(),"Pico auxiliary mouse");
     const unsigned masks[] = {0, 0x006, 0x10f, 0x00e, 0x10b, 0x001, 0x109};
     for (int i=1;i<=6;++i) {
         const auto device=ControllerType(i);

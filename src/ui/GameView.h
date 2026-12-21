@@ -47,6 +47,10 @@ public:
     QImage captureImage();
     QImage captureGameImage();
     QRectF gameRect() const;
+#ifdef Q_OS_ANDROID
+    int touchPlayer() const { return mouseGunPlayer_>=0 ? mouseGunPlayer_ : analogMousePlayer_; }
+    ControllerType analogMouseType() const { return analogMouseType_; }
+#endif
     void setPicoPanelWidth(int width);
     void setAspectMode(AspectMode mode);
     AspectMode aspectMode() const { return aspectMode_; }

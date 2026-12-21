@@ -10,6 +10,7 @@ import android.content.IntentFilter;
 import android.media.AudioAttributes;
 import android.media.AudioFocusRequest;
 import android.media.AudioManager;
+import android.media.SoundPool;
 import android.util.SparseArray;
 import android.view.WindowManager;
 import android.os.Build;
@@ -33,6 +34,48 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
                 input(-1,-5,0,null);
         }
     };
+    // A MotionEvent is a complete snapshot, including fingers which did not
+    // move. Only take streams that start on the gameplay surface. In
+    // particular, Qt still owns the menu, layout editor and Pico workspace.
+    private static final class PadArea {
+        final int left, top, right, bottom, generation;
+        PadArea(int l,int t,int r,int b,int g) {
+            left=l; top=t; right=r; bottom=b; generation=g;
+        }
+    }
+    private volatile PadArea padArea;
+    private PadArea gestureArea;
+    private final float[] fingers = new float[32*3];
+    public void setPadArea(int left,int top,int right,int bottom,int generation) {
+        padArea=right>left && bottom>top ? new PadArea(left,top,right,bottom,generation) : null;
+    }
+    private static native void gameTouch(int generation,int action,int changed,int count,float[] points);
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        final int action=event.getActionMasked();
+        if (action==MotionEvent.ACTION_DOWN) {
+            final PadArea area=padArea;
+            final float x=event.getRawX(), y=event.getRawY();
+            gestureArea=ready && area!=null && event.isFromSource(InputDevice.SOURCE_TOUCHSCREEN)
+                && x>=area.left && x<area.right && y>=area.top && y<area.bottom ? area : null;
+        }
+        final PadArea owner=gestureArea;
+        if (owner==null) return super.dispatchTouchEvent(event);
+        if (owner==padArea) {
+            int count=event.getPointerCount();
+            if (action==MotionEvent.ACTION_CANCEL || count>32) count=0;
+            final float dx=event.getRawX()-event.getX()-owner.left;
+            final float dy=event.getRawY()-event.getY()-owner.top;
+            for (int i=0;i<count;++i) {
+                fingers[3*i]=event.getPointerId(i);
+                fingers[3*i+1]=event.getX(i)+dx;
+                fingers[3*i+2]=event.getY(i)+dy;
+            }
+            gameTouch(owner.generation,action,event.getActionIndex(),count,fingers);
+        }
+        if (action==MotionEvent.ACTION_UP || action==MotionEvent.ACTION_CANCEL) gestureArea=null;
+        return true;
+    }
+
     public void minimize() { runOnUiThread(() -> moveTaskToBack(true)); }
     private void acquireFocus() {
         if (focus == null) {
@@ -53,8 +96,39 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
     private static native void document(String uri, String name, boolean tree);
     private static native void back();
 
+    // Only the three short UI effects use SoundPool. The audio worker
+    // remains the sole owner of emulated sound and its output queue.
+    private SoundPool menuPool;
+    private final int[] effects = new int[3];
+    private int stream;
+    private boolean foreground;
+    private synchronized void prepareSounds() {
+        AudioAttributes attrs = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build();
+        menuPool = new SoundPool.Builder().setAudioAttributes(attrs).setMaxStreams(1).build();
+        effects[0]=menuPool.load(this,R.raw.kega_move,1);
+        effects[1]=menuPool.load(this,R.raw.kega_confirm,1);
+        effects[2]=menuPool.load(this,R.raw.kega_back,1);
+    }
+    public synchronized void menuSound(int cue,float gain) {
+        if (menuPool==null) return;
+        if (gain<=0 || !foreground) {
+            if (stream!=0) menuPool.stop(stream);
+            stream=0;
+        } else if (cue>=0 && cue<effects.length) {
+            stream=menuPool.play(effects[cue],gain,gain,1,0,1.0f);
+        } else if (stream!=0) menuPool.setVolume(stream,gain,gain);
+    }
+    @Override protected void onDestroy() {
+        synchronized(this) {
+            if (menuPool!=null) menuPool.release();
+            menuPool=null;
+        }
+        super.onDestroy();
+    }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        prepareSounds();
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, () -> onBackPressed());
     }
@@ -86,6 +160,7 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
 
     @Override protected void onResume() {
         super.onResume();
+        synchronized(this) { foreground=true; }
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         IntentFilter filter = new IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY);
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(unplugged,filter,Context.RECEIVER_NOT_EXPORTED);
@@ -97,6 +172,7 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
     @Override protected void onPause() {
         getSystemService(InputManager.class).unregisterInputDeviceListener(this);
         unregisterReceiver(unplugged);
+        synchronized(this) { foreground=false; menuSound(-1,0); }
         if (focus!=null) getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
         previousAxes.clear();
         if (ready) input(-1,-3,0,null);

@@ -49,4 +49,8 @@ private:
     QByteArray outputDeviceId_;
     int volume_ = 80;
     bool muted_ = false;
+#ifdef Q_OS_ANDROID
+    bool menuEnabled_=false;
+    void androidMenuSound(int cue=-1);
+#endif
 };

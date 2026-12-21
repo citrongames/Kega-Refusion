@@ -45,6 +45,8 @@ public:
     void useNavigation();
     void setConfirmPressed(bool pressed, bool keyboard = false);
     void cancelPress();
+    void touchTap(QPoint start,QPoint end);
+    bool touchScroll(QPoint origin,int pixels);
     bool handleKey(QKeyEvent* event);
     std::function<bool(QKeyEvent*)> keyInterceptor;
     bool interceptKey(QKeyEvent* event) { return keyInterceptor && keyInterceptor(event); }
@@ -146,6 +148,8 @@ private:
     int selectionAt(int depth) const;
     int tabAt(const QPoint& point) const;
     int section_ = 0, selected_ = 0, first_ = 0;
+    int touchDepth_=-1, touchOffset_=0;
+    void endTouchScroll();
     qreal scale() const;
     QRect panelRect(int depth = -1) const;
     QRect rowsRect(int depth = -1) const;

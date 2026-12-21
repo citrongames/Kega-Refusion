@@ -199,12 +199,16 @@ if(ANDROID)
         "-Wl,--exclude-libs,libavutil.a:libavcodec.a:libavformat.a:libcrypto.a:libSDL2.a"
         "-Wl,-z,max-page-size=16384")
     set(_package "${CMAKE_BINARY_DIR}/android-package")
+    foreach(cue move confirm back)
+        configure_file("assets/menu-sounds/${cue}.wav" "${_package}/res/raw/kega_${cue}.wav" COPYONLY)
+    endforeach()
     foreach(lang en ru)
         configure_file("languages/${lang}.json" "${_package}/assets/languages/${lang}.json" COPYONLY)
     endforeach()
     configure_file("${Qt6_DIR}/../../../translations/qtbase_ru.qm" "${_package}/assets/languages/qtbase_ru.qm" COPYONLY)
     configure_file(android/AndroidManifest.xml "${_package}/AndroidManifest.xml" COPYONLY)
     configure_file(android/src/KegaActivity.java "${_package}/src/KegaActivity.java" COPYONLY)
+    configure_file(android/res/mipmap-anydpi-v26/ic_launcher.xml "${_package}/res/mipmap-anydpi-v26/ic_launcher.xml" COPYONLY)
     configure_file(assets/app.png "${_package}/res/drawable-nodpi/kega.png" COPYONLY)
     # QLibrary opens independent cores in nativeLibraryDir. Let Android install
     # the libraries there instead of leaving them mapped inside the APK.
@@ -733,7 +737,7 @@ endif()
 
 # Tiny menu samples belong to the output/UI, never to the emulation core.
 foreach(target KegaRefusion video_ui_tests debug_menu_tests audio_output_tests audio_load_probe)
-    if(TARGET ${target})
+    if(TARGET ${target} AND NOT ANDROID)
         target_sources(${target} PRIVATE assets/menu-sounds.qrc)
     endif()
 endforeach()

@@ -57,6 +57,28 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
         input_.setMapping(profile_,2,m);refreshRoot();refreshPlayer();});
     aim_=playerMenu_->addAction(QString());aim_->setObjectName("gamepadControlAim");aim_->setProperty("gamepadAdjustable",true);
     connect(aim_,&QAction::triggered,this,[this]{adjust(aim_,1);});
+#ifdef Q_OS_ANDROID
+    touchButtons_=playerMenu_->addMenu(loc("Кнопка при касании"));
+    connect(&menu_,&GamepadMenu::pageOpened,this,[this](QMenu* page) {
+        if (page!=touchButtons_) return;
+        touchButtons_->clear();
+        const auto type=profile_==ConsoleProfile::Pico ? ControllerType::Mouse : input_.controllerType(player_);
+        const auto system=profile_==ConsoleProfile::Pico ? ConsoleProfile::MegaDrive : profile_;
+        auto targets=InputManager::gameTargets(system,true,type);
+        targets.append(-1);
+        const int chosen=input_.touchTarget(profile_,player_,type);
+        for (const int id:targets) {
+            auto* action=touchButtons_->addAction(id<0?loc("Нет"):InputManager::targetName(system,id,type));
+            action->setCheckable(true);
+            action->setChecked(chosen==id);
+            connect(action,&QAction::triggered,this,[this,type,id] {
+                input_.setTouchTarget(profile_,player_,type,id);
+                for (auto* item:touchButtons_->actions()) item->setChecked(item==sender());
+                refreshPlayer();
+            });
+        }
+    });
+#endif
     crosshair_=playerMenu_->addAction(loc("Показывать прицел"));crosshair_->setCheckable(true);
     connect(crosshair_,&QAction::triggered,this,[this](bool on){auto m=editableMapping(player_);m.showCrosshair=on;input_.setMapping(profile_,player_,m);refreshPlayer();});
     sensitivity_=playerMenu_->addAction(QString());sensitivity_->setProperty("gamepadAdjustable",true);
@@ -130,6 +152,18 @@ void GamepadControls::refreshPlayer(){
     secondGun_->setVisible(profile_==ConsoleProfile::MegaDrive&&input_.adapter()==ControllerAdapter::None&&player_==1&&m.connected&&type==ControllerType::Justifier);
     secondGun_->setChecked(input_.isConnected(2));secondGun_->setEnabled(!locked());
     aim_->setVisible(m.connected&&(gun||analog));aim_->setText(loc(gun?"Прицеливание":"Движение")+": "+loc(m.aimSource==AimSource::Mouse?"Мышь":"Левый стик"));
+#ifdef Q_OS_ANDROID
+    const bool picoMouse=profile_==ConsoleProfile::Pico && player_==0;
+    const bool hasTouch=picoMouse || (m.connected && (gun||analog) && m.aimSource==AimSource::Mouse);
+    touchButtons_->menuAction()->setVisible(hasTouch);
+    if(hasTouch) {
+        const auto device=picoMouse ? ControllerType::Mouse : type;
+        const int id=input_.touchTarget(profile_,player_,device);
+        const auto system=picoMouse ? ConsoleProfile::MegaDrive : profile_;
+        touchButtons_->setTitle(loc(picoMouse?"Касание мыши Pico":"Кнопка при касании")+": "+
+            (id<0?loc("Нет"):InputManager::targetName(system,id,device)));
+    }
+#endif
     crosshair_->setVisible(m.connected&&gun);crosshair_->setChecked(m.showCrosshair);
     const bool mouseSpeed=profile_==ConsoleProfile::Pico||m.aimSource==AimSource::Mouse;
     sensitivity_->setVisible(m.connected&&(isRelativeController(type)||profile_==ConsoleProfile::Pico));

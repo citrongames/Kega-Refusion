@@ -1,9 +1,13 @@
 #pragma once
 #include <QWidget>
+#include <QElapsedTimer>
+#include <QTimer>
+#include "MenuGesture.h"
+#include "input/ControllerType.h"
 #include <QPointer>
 #include <array>
 class QMenu;
-class QEventPoint;
+struct TouchFrame;
 class InputManager;
 class GameView;
 class GamepadMenu;
@@ -22,6 +26,7 @@ public:
     void setPanelWidth(int);
     void deviceEvent(int id,int control,int value,const QString& name);
     void systemBack();
+    void gameTouch(int generation,const TouchFrame& frame);
     bool editing() const { return editing_; }
     void finishEditing();
     void configureMenu(QMenu* menu);
@@ -47,16 +52,29 @@ private:
     int panelWidth_=0, mode_=0, scale_=100, opacity_=80, corner_=0;
     QPointF menuPoint(const QPointF& point) const;
     QPointF lastPointer_;
+    int buttonPlayer() const;
+    ControllerType touchDevice() const;
+    int tapButton_=-1;
     bool physical_=false, importing_=false;
     unsigned touch_=0;
     QPointer<QObject> swipeTarget_;
-    QPointF swipeStart_;
-    bool swiping_=false,editing_=false;
+    MenuGesture gesture_;
+    QElapsedTimer dragClock_;
+    QTimer inertia_;
+    QPointer<QWidget> glideTarget_;
+    qreal velocity_=0, fraction_=0;
+    bool stopTap_=false, shelfDrag_=false;
+    bool scroll(QWidget* target,int pixels);
+    void cancelGesture();
+    bool editing_=false;
     int dragId_=-1,dragGroup_=-1;
     QString profileKey_;
     std::array<QPointF,3> positions_{};
     void loadLayout();
     bool showButtons() const;
-    void pointer(const QEventPoint&);
+    void pointer(int id,QPointF position,bool down,bool up);
+    void syncPadArea();
+    QRect nativeArea_;
+    int generation_=0;
     void resetDevices();
 };

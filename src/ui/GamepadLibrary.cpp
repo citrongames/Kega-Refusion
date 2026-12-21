@@ -48,7 +48,9 @@ GamepadLibrary::GamepadLibrary(GamepadMenu* parent,QSettings& settings,const QSt
     connect(&messageExpiry_,&QTimer::timeout,this,[this]{setMessage({});});
     hold_.setSingleShot(true);hold_.setInterval(500);
     connect(&hold_,&QTimer::timeout,this,[this]{
-        if(!isVisible()||!isEnabled()||!pointerInside_||pressed_!=focused()||!canOpenContext(pressed_))return;
+        if(!isVisible()||!isEnabled()||!pointerInside_||!canOpenContext(pressed_))return;
+        if(pressSource_==4)focus(pressed_);
+        if(pressed_!=focused())return;
         contextOpen_=actionsOpen_=true;systemsOpen_=viewsOpen_=false;actionSelection_=0;
         // Clear the original press: its release must not launch the game or
         // accept a newly opened action. The next press belongs to the popup.
@@ -132,11 +134,12 @@ int& GamepadLibrary::selection(){return selections_[int(page_)];}
 void GamepadLibrary::selectPage(Page page){
     textScroll_.reset();descriptionScroll_.reset();
     if(filePicker_&&page!=Page::Files)return;
+    finishTouchScroll();
     if(page==Page::Folders){if(page_!=page)rememberLocation();}
     else{history_.clear();restoring_.reset();} // Root tabs start a new navigation branch.
     cancelPress();actionsOpen_=contextOpen_=viewsOpen_=systemsOpen_=false;tabFocus_=-1;keyboard_=false;page_=page;toolbar_=-1;first_=0;rows_.clear();updateRows();
 }
-void GamepadLibrary::ensureSelection(){selection()=std::clamp(selection(),0,std::max(0,int(rows_.size())-1));const int count=visibleRows();first_=std::clamp(first_,0,std::max(0,int(rows_.size())-count));if(selection()<first_)first_=selection();if(selection()>=first_+count)first_=selection()-count+1;textScroll_.resetIfDifferent(quintptr(focused())+1);descriptionScroll_.resetIfDifferent(quintptr(focused())+1);}
+void GamepadLibrary::ensureSelection(){selection()=std::clamp(selection(),0,std::max(0,int(rows_.size())-1));const int count=visibleRows();first_=std::clamp(first_,0,std::max(0,int(rows_.size())-count));if(!scrolled_){if(selection()<first_)first_=selection();if(selection()>=first_+count)first_=selection()-count+1;}textScroll_.resetIfDifferent(quintptr(focused())+1);descriptionScroll_.resetIfDifferent(quintptr(focused())+1);}
 void GamepadLibrary::updateRows(){
     // Publish a stable list until the current press is released. Scanning keeps
     // running; coalesce its results instead of cancelling clicks every 200 ms.
@@ -185,7 +188,7 @@ void GamepadLibrary::updateRows(){
 void GamepadLibrary::requestPictures(){
     if(!isVisible()||filePicker_)return;
     QStringList paths;
-    if(shelf())for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows());++i)paths.push_back(rows_[i].path);
+    if(shelf())for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows()+int(scrolled_));++i)paths.push_back(rows_[i].path);
     else if(selection()<rows_.size()&&!rows_[selection()].directory)paths.push_back(rows_[selection()].path);
     catalog_.requestImages(paths,shelf());
 }
@@ -263,8 +266,65 @@ QString GamepadLibrary::entryName(const GameLibrary::Entry& entry) const {
 }
 bool GamepadLibrary::hasSearchClear()const{return !query_.isEmpty()&&(filePicker_||int(page_)<=int(Page::Favorites));}
 int GamepadLibrary::focused()const{if(actionsOpen_)return 400000+actionSelection_;return keyboard_?200000+key_:tabFocus_>=0?300000+tabFocus_:toolbar_>=0?100000+toolbar_:selection();}
-void GamepadLibrary::focus(int id){const int oldFocus=focused();const auto scrollFocus=qScopeGuard([&]{if(oldFocus!=focused()){textScroll_.reset();descriptionScroll_.reset();}});if(id<0)return;if(actionsOpen_){if(id>=400000&&id<400000+popupCount()){actionSelection_=id-400000;update();}return;}restoring_.reset();if(keyboard_){if(id>=200000&&id<200000+keyboardKeys_.size())key_=id-200000;}else if(id>=300000&&id<300004){tabFocus_=id-300000;toolbar_=-1;}else if(id>=100000){tabFocus_=-1;toolbar_=id-100000;}else {tabFocus_=-1;toolbar_=-1;selection()=id;ensureSelection();requestPictures();}update();}
+void GamepadLibrary::focus(int id){finishTouchScroll();const int oldFocus=focused();const auto scrollFocus=qScopeGuard([&]{if(oldFocus!=focused()){textScroll_.reset();descriptionScroll_.reset();}});if(id<0)return;if(actionsOpen_){if(id>=400000&&id<400000+popupCount()){actionSelection_=id-400000;update();}return;}restoring_.reset();if(keyboard_){if(id>=200000&&id<200000+keyboardKeys_.size())key_=id-200000;}else if(id>=300000&&id<300004){tabFocus_=id-300000;toolbar_=-1;}else if(id>=100000){tabFocus_=-1;toolbar_=id-100000;}else {tabFocus_=-1;toolbar_=-1;selection()=id;ensureSelection();requestPictures();}update();}
 int GamepadLibrary::hit(const QPoint& pos)const{for(auto it=hits_.crbegin();it!=hits_.crend();++it)if(it->rect.contains(pos)&&(!actionsOpen_||it->id>=400000))return it->id;return -1;}
+void GamepadLibrary::beginTouch(QPoint pos){
+    menu_->usePointer();
+    cancelPress();
+    pressed_=hit(pos);
+    pressSource_=4;
+    pointerInside_=true;
+    startHold();
+    update();
+}
+void GamepadLibrary::tapTouch(QPoint pos){
+    if(pressSource_!=4)return;
+    const int id=pressed_;
+    cancelPress();
+    if(actionsOpen_&&id<0){closeActions();return;}
+    if(id<0 || hit(pos)!=id)return;
+    focus(id);
+    activate(id);
+}
+void GamepadLibrary::finishTouchScroll(){
+    popupOffset_=-1;
+    if(!scrolled_)return;
+    touchOffset_=0;
+    scrolled_=false;
+    first_=std::clamp(first_,0,std::max(0,int(rows_.size())-visibleRows()));
+    if(!rows_.isEmpty())selection()=std::clamp(selection(),first_,std::min(first_+visibleRows()-1,int(rows_.size())-1));
+    requestPictures();
+    update();
+}
+bool GamepadLibrary::touchScroll(int pixels){
+    if(!isVisible()||!isEnabled()||keyboard_)return false;
+    cancelPress();
+    if(details_){
+        const int next=std::clamp(detailScroll_+pixels,0,detailMaxScroll_);
+        if(next==detailScroll_)return false;
+        detailScroll_=next;
+    }else if(actionsOpen_){
+        const int count=popupRows(),max=std::max(0,popupCount()-count);
+        const int h=qMax(1,int(50*scale()));
+        const int current=popupOffset_<0?std::clamp(actionSelection_-count/2,0,max)*h:popupOffset_;
+        popupOffset_=std::clamp(current+pixels,0,max*h);
+        if(popupOffset_==current)return false;
+    }else{
+        const int visible=visibleRows();
+        const int step=std::max(1,shelf()?(width()-2*int(28*scale()))/visible:int(54*scale()));
+        const int limit=std::max(0,int(rows_.size())-visible)*step;
+        const int current=first_*step+touchOffset_;
+        const int offset=std::clamp(current+pixels,0,limit);
+        if(current==offset)return false;
+        const bool changed=!scrolled_ || first_!=offset/step;
+        scrolled_=true;
+        first_=offset/step;
+        touchOffset_=offset%step;
+        if(changed && shelf())requestPictures();
+    }
+    update();
+    return true;
+}
 void GamepadLibrary::cancelPress(){
     hold_.stop();
     if(pressed_>=0){pressed_=-1;pressSource_=0;pointerInside_=false;update();}
@@ -277,6 +337,7 @@ bool GamepadLibrary::canOpenContext(int id)const{
 }
 void GamepadLibrary::startHold(){if(canOpenContext(pressed_))hold_.start();}
 void GamepadLibrary::closeActions(){
+    popupOffset_=-1;
     const bool context=contextOpen_;
     toolbar_=context?-1:viewsOpen_?12:systemsOpen_?1:7;tabFocus_=-1;
     actionsOpen_=systemsOpen_=contextOpen_=viewsOpen_=false;cancelPress();update();
@@ -288,6 +349,7 @@ void GamepadLibrary::removeRecent(){
     emit recentRemoved(path);updateRows();
 }
 void GamepadLibrary::confirm(bool pressed,bool keyboard){
+    finishTouchScroll();
     if(!isVisible()||!isEnabled())return;
     if(pressed){
         if(pressed_>=0&&pressSource_==(keyboard?2:3))return;
@@ -296,6 +358,7 @@ void GamepadLibrary::confirm(bool pressed,bool keyboard){
     else if(pressSource_==(keyboard?2:3)){const int id=pressed_;const bool valid=id==focused();cancelPress();if(valid)activate(id);}
 }
 void GamepadLibrary::navigate(MenuNavigation nav){
+    finishTouchScroll();
 #ifdef Q_OS_ANDROID
     closeTouchEditor();
 #endif
@@ -663,11 +726,13 @@ void GamepadLibrary::mousePressEvent(QMouseEvent* e){menu_->usePointer();if(e->b
 void GamepadLibrary::mouseReleaseEvent(QMouseEvent* e){if(e->button()!=Qt::LeftButton||pressSource_!=1)return;const int id=pressed_;const bool valid=id>=0&&id==hit(e->position().toPoint());cancelPress();if(valid)activate(id);}
 void GamepadLibrary::wheelEvent(QWheelEvent* e){cancelPress();const int delta=e->angleDelta().y()>0?-1:1;if(details_){detailScroll_=std::clamp(detailScroll_+delta*60,0,detailMaxScroll_);update();e->accept();return;}if(!keyboard_&&!actionsOpen_&&!rows_.isEmpty()){tabFocus_=-1;toolbar_=-1;const int old=selection();selection()=std::clamp(selection()+delta,0,int(rows_.size())-1);if(old!=selection())menu_->playSound(MenuSound::Move);ensureSelection();requestPictures();update();}menu_->usePointer();e->accept();}
 void GamepadLibrary::hideEvent(QHideEvent*){
+    finishTouchScroll();
 #ifdef Q_OS_ANDROID
     closeTouchEditor();
 #endif
     setMessage({});actionsOpen_=contextOpen_=viewsOpen_=systemsOpen_=false;details_=false;cancelPress();keyboard_=false;rebuild_.stop();catalog_.stopTransient();if(filePicker_){history_.clear();restoring_.reset();files_.clear();rows_.clear();hits_.clear();}}
 void GamepadLibrary::resizeEvent(QResizeEvent*){
+    finishTouchScroll();
 #ifdef Q_OS_ANDROID
     positionTouchEditor();
 #endif
@@ -802,28 +867,32 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     if(rows_.isEmpty()){
         font(24);label(QRect(margin,y,width()-2*margin,bottom-y),filePicker_?loc("Нет подходящих файлов. Измените поиск или выберите другую папку."):page_==Page::Recent?loc("Здесь появятся запущенные игры. Откройте файл или добавьте папку."):loc("Нет игр. Измените поиск или добавьте папку."),muted,true);
     }else if(shelf()){
+        p.save();p.setClipRect(QRect(margin,y,width()-2*margin,bottom-y));
         const int count=columns(),w=(width()-2*margin)/count;
-        for(int i=first_;i<std::min(int(rows_.size()),first_+count);++i){const auto& e=rows_[i];QRect card(margin+(i-first_)*w,y,w-int(14*s),std::min(bottom-y,int(345*s)));
-            box(card,i,{},gameFocus&&selection()==i,false,!gameFocus&&selection()==i);picture(card.adjusted(int(10*s),int(10*s),-int(10*s),-int(100*s)),e);font(20,true);label(QRect(card.x()+int(12*s),card.bottom()-int(92*s),card.width()-int(24*s),int(80*s)),entryName(e),text,true,i);
+        for(int i=first_;i<std::min(int(rows_.size()),first_+count+int(touchOffset_>0));++i){const auto& e=rows_[i];QRect card(margin+(i-first_)*w-touchOffset_,y,w-int(14*s),std::min(bottom-y,int(345*s)));
+            box(card,i,{},!scrolled_&&gameFocus&&selection()==i,false,!scrolled_&&!gameFocus&&selection()==i);picture(card.adjusted(int(10*s),int(10*s),-int(10*s),-int(100*s)),e);font(20,true);label(QRect(card.x()+int(12*s),card.bottom()-int(92*s),card.width()-int(24*s),int(80*s)),entryName(e),text,true,i);
+            hits_.last().rect=card.intersected(p.clipBoundingRect().toRect());
             if(favorites_.contains(e.path))favoriteStar(QPointF(card.right()-25*s,card.top()+25*s),true);
         }
+        p.restore();
         // Hints only: stay in the side margins, outside every card hit area.
         const qreal arrowY=y+std::min(bottom-y,int(345*s))/2.0;
         p.setPen(QPen(muted,2.5*s,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
         p.setBrush(Qt::NoBrush);
-        if(first_>0)p.drawPolyline(QPolygonF{QPointF(18*s,arrowY-8*s),QPointF(10*s,arrowY),QPointF(18*s,arrowY+8*s)});
+        if(first_>0 || touchOffset_>0)p.drawPolyline(QPolygonF{QPointF(18*s,arrowY-8*s),QPointF(10*s,arrowY),QPointF(18*s,arrowY+8*s)});
         if(first_+count<rows_.size())p.drawPolyline(QPolygonF{QPointF(width()-18*s,arrowY-8*s),QPointF(width()-10*s,arrowY),QPointF(width()-18*s,arrowY+8*s)});
         if(selection()<rows_.size()){font(17);label(QRect(margin,bottom-int(30*s),width()-2*margin,int(28*s)),QFileInfo(rows_[selection()].path).fileName(),muted);}
     }else {
         const int h=int(54*s);
-        for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows());++i){
+        for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows()+int(touchOffset_>0));++i){
             const auto& e=rows_[i];
-            const QRect row(margin,y+(i-first_)*h,listWidth,h-5);
-            box(row,i,{},gameFocus&&selection()==i,false,!gameFocus&&selection()==i);
+            const QRect row(margin,y+(i-first_)*h-touchOffset_,listWidth,h-5);
+            box(row,i,{},!scrolled_&&gameFocus&&selection()==i,false,!scrolled_&&!gameFocus&&selection()==i);
+            hits_.last().rect=row.intersected(p.clipBoundingRect().toRect());
             const qreal iconSize=34*s;
             SystemIcon::draw(p,QRectF(row.x()+12*s,row.center().y()-iconSize/2,iconSize,iconSize),
                              e.system,text,e.directory,e.parent);
-            font(20,selection()==i);
+            font(20,!scrolled_&&selection()==i);
             const bool favorite=!filePicker_&&favorites_.contains(e.path);
             label(row.adjusted(int(58*s),0,-int((favorite?44:9)*s),0),entryName(e),text,false,i);
             if(favorite)favoriteStar(QPointF(row.right()-24*s,row.center().y()),false);
@@ -863,17 +932,22 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
             font(16,true);label(QRect(panel.x()+int(14*s),panel.y()+int(8*s),panel.width()-int(28*s),int(32*s)),entryName(rows_[selection()]),muted);
         }
         font(18,true);const auto extra=extraActions();
-        const int count=popupRows(),first=std::clamp(actionSelection_-count/2,0,std::max(0,popupCount()-count));
-        for(int i=first;i<first+count;++i){const QString title=viewsOpen_?(i==0?loc("Обложки"):loc("Список")):systemsOpen_?(systemChoices_[i].isEmpty()?loc("Все системы"):systemChoices_[i]):labels[extra[i]];
+        const int count=popupRows(),first=popupOffset_>=0?popupOffset_/qMax(1,int(50*s)):std::clamp(actionSelection_-count/2,0,std::max(0,popupCount()-count));
+        const int shift=popupOffset_>=0?popupOffset_%qMax(1,int(50*s)):0;
+        p.save();
+        const QRect clip=panel.adjusted(0,int(top*s),0,0);
+        p.setClipRect(clip,Qt::IntersectClip);
+        for(int i=first;i<std::min(popupCount(),first+count+int(shift>0));++i){const QString title=viewsOpen_?(i==0?loc("Обложки"):loc("Список")):systemsOpen_?(systemChoices_[i].isEmpty()?loc("Все системы"):systemChoices_[i]):labels[extra[i]];
             const int split=actionGroupBreak();
             const int gap=split>=first&&i>=split?10:0;
-            const int rowY=panel.y()+int((top+(i-first)*50+gap)*s);
+            const int rowY=panel.y()+int((top+(i-first)*50+gap)*s)-shift;
             if(i==split&&i>=first){
                 p.setPen(OsdPalette::border());
                 p.drawLine(QPointF(panel.left()+14*s,rowY-7*s),QPointF(panel.right()-14*s,rowY-7*s));
             }
             const QRect row(panel.x()+int(6*s),rowY,panel.width()-int(12*s),int(46*s));
-            box(row,400000+i,systemsOpen_?QString():title,actionSelection_==i);
+            box(row,400000+i,systemsOpen_?QString():title,popupOffset_<0 && actionSelection_==i);
+            hits_.last().rect=hits_.last().rect.intersected(clip);
             if(viewsOpen_&&i==int(view(page_))){
                 p.setPen(QPen(accent,2*s,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
                 const QPointF c(row.right()-20*s,row.center().y());
@@ -884,6 +958,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
                 label(row.adjusted(int(52*s),0,-int(9*s),0),title,text,false,400000+i);
             }
         }
+        p.restore();
     }
     font(16);label(QRect(margin,height()-int(75*s),width()-2*margin,int(30*s)),message_,accent);
     QString help=(filePicker_||menu_->sectionLabel().isEmpty())?loc("%1 — открыть    %2 — назад").arg(menu_->confirmLabel(),menu_->backLabel()):loc("%1 — открыть    %2 — назад    %3 — раздел").arg(menu_->confirmLabel(),menu_->backLabel(),menu_->sectionLabel());

@@ -1151,6 +1151,7 @@ void MainWindow::createGamepadMenu() {
     for(auto* a:online->actions())if(a->objectName()!=QStringLiteral("netplayLeaveAction"))a->setProperty("gamepadOpensPage",true);
 
     add(QStringLiteral("Библиотека"),0,[this]{gamepadMenu_->showLibrary();})->setProperty("gamepadEmptyDefault",true);
+#ifndef Q_OS_ANDROID
     auto* gamepadExitAction = add(QStringLiteral("Выход"), 0, [] {});
     gamepadExitAction->setObjectName(QStringLiteral("gamepadExit"));
     gamepadExitAction->setProperty("gamepadBottom",true);
@@ -1160,10 +1161,11 @@ void MainWindow::createGamepadMenu() {
     gamepadExitAction->setMenu(confirmExit);
     auto* confirmYes=confirmExit->addAction(Localization::text(QStringLiteral("Да, выйти")));
     connect(confirmYes,&QAction::triggered,this,[this]{close();});
+#endif
     auto* image=new QMenu(Localization::text(QStringLiteral("Изображение")),this);
     image->setObjectName(QStringLiteral("gamepadImageMenu"));
 #ifdef Q_OS_ANDROID
-    androidPad_->configureMenu(image);
+    androidPad_->configureMenu(image->addMenu(Localization::text(QStringLiteral("Экранные кнопки"))));
 #else
     image->addAction(fullscreenAction_);
 #endif
@@ -1241,8 +1243,8 @@ void MainWindow::createGamepadMenu() {
     connect(gamepadThemeAction_,&QAction::triggered,this,[this]{setGamepadTheme((int(gamepadMenu_->theme())+1)%3);});
 #ifndef Q_OS_ANDROID
     add(QStringLiteral("Настольный режим"), 1, [this] { setGamepadMode(false); });
-#endif
     gamepadMenu_->addEntry(gamepadExitAction, 1);
+#endif
     connect(gamepadMenu_, &GamepadMenu::activated, this, [this](QAction* action) {
         if (!action || !action->isEnabled() || loading_ || moviePending_ || (videoExporting_ && action!=videoStopAction_)) return;
         if (action == saveAction_ || action == loadAction_ || action == resetAction_ || action == hardResetAction_ ||

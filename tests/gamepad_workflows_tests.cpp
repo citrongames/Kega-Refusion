@@ -43,7 +43,65 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         check(menu.grab().save(QDir(root).filePath("shelf.png")),"shelf capture");menu.library()->selectPage(GamepadLibrary::Page::All);wait([&]{return menu.library()->catalog()->idle();});
         check(menu.grab().save(QDir(root).filePath("details.png")),"details capture");QElapsedTimer timer;timer.start();for(int i=0;i<60;++i){menu.library()->navigate(MenuNavigation::Down);menu.grab();}std::printf("Media library navigation + paint: %.3f ms/step\n",timer.nsecsElapsed()/60000000.0);menu.hide();return 0;
     }
+    {
+        GamepadMenu touch;
+        touch.setGameTitle("Touch fixture");
+        touch.resize(960,400);
+        for(int i=0;i<30;++i)touch.addEntry(new QAction(QString::number(i),&touch));
+        touch.show();touch.resetSelection();QApplication::processEvents();
+        auto* initial=touch.selectedAction();
+        QAction* activated=nullptr;
+        int resumes=0;
+        QObject::connect(&touch,&GamepadMenu::activated,&touch,[&](QAction* a){activated=a;});
+        QObject::connect(&touch,&GamepadMenu::backRequested,&touch,[&]{++resumes;});
+        check(initial && touch.touchScroll({90,180},100),"touch scroll did not move");
+        touch.grab();
+        check(!activated && initial==touch.selectedAction(),"drag selected an item");
+        touch.touchTap({90,166},{90,166});
+        check(activated && activated!=initial,"tap on scrolled menu row");
+        touch.touchTap({880,160},{880,160});
+        check(resumes==1,"tap outside the menu");
+    }
     QTemporaryDir tmp;QDir dir(tmp.path());dir.mkpath("packs/Sega - Mega Drive - Genesis/Named_Boxarts");dir.mkpath("games");
+    {
+        QTemporaryDir root;
+        QSettings prefs(root.filePath("touch.ini"),QSettings::IniFormat);
+        QStringList files;
+        for(int i=0;i<24;i++) {
+            files<<root.filePath(QString("touch-%1.md").arg(i));
+            write(files.last(),"fixture"+QByteArray::number(i));
+        }
+        prefs.setValue("recent/files",files);prefs.setValue("library/favorites",files);
+        GamepadMenu shelf;
+        shelf.configureLibrary(prefs,root.path());shelf.resize(1100,720);
+        shelf.show();shelf.showLibrary();
+        auto* browser=shelf.library();
+        QString opened;
+        QObject::connect(browser,&GamepadLibrary::openRequested,&shelf,[&](const QString& name){opened=name;});
+        for(auto page:{GamepadLibrary::Page::Recent,GamepadLibrary::Page::Favorites}){
+            browser->selectPage(page);shelf.grab();
+            check(browser->touchShelf({70,255}) && !browser->touchShelf({70,60}),"cover gesture bounds");
+            browser->beginTouch({70,255});
+            check(browser->touchScroll(266),"touch cover drag");
+            shelf.grab();browser->tapTouch({70,255});
+            check(opened.isEmpty(),"cover drag launched a game");
+            const auto next=browser->rows().at(1).path;
+            browser->beginTouch({70,255});browser->tapTouch({70,255});
+            check(opened==next,"cover hit test after drag");
+            opened.clear();
+        }
+        prefs.setValue("library/views/favorites","list");
+        GamepadMenu list;
+        list.configureLibrary(prefs,root.path());list.resize(1100,720);
+        list.show();list.showLibrary();browser=list.library();
+        browser->selectPage(GamepadLibrary::Page::Favorites);
+        QObject::connect(browser,&GamepadLibrary::openRequested,&list,[&](const QString& name){opened=name;});
+        check(!browser->touchShelf({70,255}) && browser->touchScroll(120),"favorites list drag");
+        list.grab();
+        const auto next=browser->rows().at(2).path;
+        browser->beginTouch({70,240});browser->tapTouch({70,240});
+        check(opened==next,"list hit test after fractional drag");
+    }
     const auto rom=dir.filePath("games/Fixture (Europe).md");write(rom,"original fixture");
     QImage cover(160,220,QImage::Format_RGB32);cover.fill(Qt::red);cover.save(dir.filePath("packs/Sega - Mega Drive - Genesis/Named_Boxarts/Fixture (Europe).png"));
     QImage snap(320,224,QImage::Format_RGB32);snap.fill(Qt::blue);snap.save(dir.filePath("games/snap.png"));

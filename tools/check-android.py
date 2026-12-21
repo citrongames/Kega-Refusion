@@ -57,6 +57,16 @@ def check_imports(ndk, work, libraries):
 
 with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as work:
     names = set(archive.namelist())
+    # Release builds shorten resource file names. Resolve the real launcher
+    # entry from the installed manifest and check the compiled layers.
+    icon = next((line.split("'")[1] for line in badging.splitlines() if line.startswith("application-icon-")), "")
+    require(icon in names, "Missing launcher icon")
+    layers = subprocess.check_output([tools / "aapt", "dump", "xmltree", apk, icon], text=True)
+    require(all("E: " + name in layers for name in ("adaptive-icon", "background", "foreground")),
+            "Missing adaptive launcher layers")
+    resources = subprocess.check_output([tools / "aapt", "dump", "resources", apk], text=True)
+    for cue in ("move", "confirm", "back"):
+        require(f":raw/kega_{cue}:" in resources, f"Missing menu sound {cue}")
     for lang in ("en.json", "ru.json"):
         require(archive.read("assets/languages/" + lang) == (root / "languages" / lang).read_bytes(),
                 f"Wrong translation file {lang}")

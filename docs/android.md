@@ -26,8 +26,16 @@ testing. The desktop updater does not install it.
 - Open the in-game menu with the upper-left pause control, Android Back or
   the assigned gamepad button. The secondary default is R2 for devices where
   the OS reserves Guide. Change the touch controls, size, opacity, position
-  and menu corner in the video menu. When automatic controls are hidden,
-  the first tap brings them back without pressing a game button.
+  and menu corner in the touch controls submenu under Video. Hold a direction
+  and press action buttons with other fingers. Swipe vertically through lists
+  or horizontally through covers. Tap to stop scrolling. Swipe right outside
+  the cover shelf to go back, or tap the blurred game to resume.
+  When automatic controls are hidden, the first tap restores them.
+- With mouse aiming selected, touch the game to aim and fire a light gun.
+  Drag to move the MD or Pico mouse with its primary button held. Sports Pad
+  and Paddle default to movement only. In **Controls → Player → Tap button**
+  choose a device button to hold while touching the game or **None** for
+  movement alone. The Pico mouse has its own **Pico mouse tap** setting.
 - Leaving a local game for the background releases input, pauses and requests
   a flush of changed battery memory. Returning to the live session opens the
   pause menu. No automatic save state is made. If Android terminates the

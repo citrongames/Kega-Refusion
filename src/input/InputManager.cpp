@@ -1,5 +1,8 @@
 #include "i18n/Localization.h"
 #include "InputManager.h"
+#ifdef Q_OS_ANDROID
+#include "android/TouchPointer.h"
+#endif
 #include "ControllerTargets.h"
 
 #include <QElapsedTimer>
@@ -281,6 +284,7 @@ struct InputManager::Impl {
     ConsoleProfile profile = ConsoleProfile::MegaDrive;
 #ifdef Q_OS_ANDROID
     unsigned mobileButtons = 0;
+    int mobilePlayer = 0;
 #endif
     bool sdlReady = false;
     bool initialScan = true;
@@ -1022,7 +1026,7 @@ struct InputManager::Impl {
                 if (keys.contains(m.keyboardBinding(target, 0)) || keys.contains(m.keyboardBinding(target, 1)))
                     mask |= (1u << target);
 #ifdef Q_OS_ANDROID
-            if (player == 0 && enabled)
+            if (player == mobilePlayer && enabled)
                 mask |= mobileButtons;
 #endif
             if ((!enabled && !backgroundGamepadActive) || capture || menuActive || !inputSourceConnected(player)) mask = 0;
@@ -1954,8 +1958,25 @@ void InputManager::beginCapture(const QString& deviceKey, int player) {
 void InputManager::cancelCapture() { d->cancelCapture(); }
 bool InputManager::capturing() const { return d->capture; }
 #ifdef Q_OS_ANDROID
-void InputManager::setMobileButtons(unsigned buttons) {
-    if (buttons == d->mobileButtons) return;
+static QString touchTargetKey(ConsoleProfile profile,int player,ControllerType type) {
+    return settingsPrefix(profile,player)+QStringLiteral("touch/%1").arg(int(type));
+}
+int InputManager::touchTarget(ConsoleProfile profile,int player,ControllerType type) const {
+    // Pico's optional mouse uses the same primary/secondary buttons as MD Mouse.
+    if (type==ControllerType::Pad) return -1;
+    const auto targets=gameTargets(profile==ConsoleProfile::Pico?ConsoleProfile::MegaDrive:profile,true,type);
+    const int primary=TouchPointer::defaultButton(type);
+    QSettings settings(d->settingsPath,QSettings::IniFormat);
+    const int saved=settings.value(touchTargetKey(profile,player,type),primary).toInt();
+    return saved==-1 || targets.contains(saved) ? saved : primary;
+}
+void InputManager::setTouchTarget(ConsoleProfile profile,int player,ControllerType type,int target) {
+    QSettings settings(d->settingsPath,QSettings::IniFormat);
+    settings.setValue(touchTargetKey(profile,player,type),target);
+}
+void InputManager::setMobileButtons(unsigned buttons,int player) {
+    if (buttons == d->mobileButtons && player==d->mobilePlayer) return;
+    d->mobilePlayer = player;
     d->mobileButtons = buttons;
     d->recompute();
 }

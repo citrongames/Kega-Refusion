@@ -132,7 +132,9 @@ public:
     bool menuNavigationActive() const;
     int menuNavigationOwner() const;
 #ifdef Q_OS_ANDROID
-    void setMobileButtons(unsigned buttons);
+    void setMobileButtons(unsigned buttons, int player=0);
+    int touchTarget(ConsoleProfile profile,int player,ControllerType type) const;
+    void setTouchTarget(ConsoleProfile profile,int player,ControllerType type,int target);
 #endif
     void poll(); // timer calls it; explicit for deterministic virtual joystick tests
 signals:
