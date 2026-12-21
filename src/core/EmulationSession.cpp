@@ -3667,7 +3667,15 @@ void EmulationSession::run() {
             if (host.debuggerAttached()) publishDebugger();
             continue;
         }
-        if (!host.loaded() || nowPaused || networkRemoteRewinding) { std::this_thread::sleep_for(std::chrono::milliseconds(4)); continue; }
+        if (!host.loaded() || nowPaused || networkRemoteRewinding) {
+#ifdef Q_OS_ANDROID
+            // No frame deadlines while the local game is covered or unloaded.
+            const int idleMs=(!networkMode && (background || !host.loaded())) ? 16 : 4;
+#else
+            constexpr int idleMs=4;
+#endif
+            std::this_thread::sleep_for(std::chrono::milliseconds(idleMs)); continue;
+        }
         if (manualHistory) clearHistory();
         const bool fast = fastForward_.load();
         const int requestedPercent = gameSpeedPercent_.load();

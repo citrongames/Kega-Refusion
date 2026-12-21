@@ -33,6 +33,7 @@ public:
     void tapTouch(QPoint pos);
     bool handleKey(QKeyEvent* event);
 #ifdef Q_OS_ANDROID
+    void trimImages(bool restore);
     void addDocumentRoot(const QString& path);
     bool atRoot() const { return !details_ && !keyboard_ && !actionsOpen_ && history_.isEmpty(); }
 #endif

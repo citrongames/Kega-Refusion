@@ -285,6 +285,18 @@ bool ShaderPipeline::initialize(const ShaderPreset& preset, QString& error) {
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture_);
     canSrgb_ = context->format().majorVersion() >= 3 || context->hasExtension("GL_EXT_framebuffer_sRGB")
         || context->hasExtension("GL_ARB_framebuffer_sRGB");
+    // Rendering to a float attachment and filtering its output are separate
+    // ES features. An incomplete texture can silently sample as black.
+    if (gles_) {
+        for (qsizetype i=0;i<preset_.passes.size();++i) {
+            if (!preset_.passes[i].floating) continue;
+            if (context->format().version()<qMakePair(3,2) && !context->hasExtension("GL_EXT_color_buffer_float"))
+                return fail(error,QStringLiteral("Pass %1 requires an RGBA32F render target (GL_EXT_color_buffer_float).").arg(i+1));
+            if (i+1<preset_.passes.size() && (preset_.passes[i+1].linear || preset_.passes[i+1].mipmap)
+                && !context->hasExtension("GL_OES_texture_float_linear"))
+                return fail(error,QStringLiteral("Pass %1 requires float texture filtering (GL_OES_texture_float_linear).").arg(i+2));
+        }
+    }
     int history = 0;
     for (const ShaderPass& pass : std::as_const(preset_.passes)) {
         if (pass.srgb && !pass.floating && !canSrgb_)

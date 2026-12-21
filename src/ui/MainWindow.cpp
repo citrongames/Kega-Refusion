@@ -240,8 +240,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     setWindowTitle(QStringLiteral("Kega Refusion"));
 #ifdef Q_OS_ANDROID
     AndroidStorage::initialize(settings_);
+    androidSmall_=QJniObject(QNativeInterface::QAndroidApplication::context()).callMethod<jboolean>("smallMemoryDevice");
+    AndroidStorage::trimCache(androidSmall_);
     if (!settings_.contains("emulation/rewindMemoryMiB"))
-        settings_.setValue("emulation/rewindMemoryMiB",64);
+        settings_.setValue("emulation/rewindMemoryMiB",AndroidResourcePolicy::defaultRewindMiB(androidSmall_));
 #else
     setMinimumSize(640, 440);
 #endif
@@ -975,19 +977,23 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
             session_.setBackgroundPaused(true);
             audio_->clear();
             if (netplay_->active() && state==Qt::ApplicationSuspended) netplay_->leaveSession();
-            if (state==Qt::ApplicationHidden || state==Qt::ApplicationSuspended)
-                androidHidden_=true;
             // Android can reclaim a stopped process without another callback.
             // Only flush changed cartridge/BRAM data, never create a save state.
-            if (!androidFlushed_) {
-                androidFlushed_=true;
+            if (androidResources_.leave(state==Qt::ApplicationHidden || state==Qt::ApplicationSuspended)) {
+                memoryRecovery_->stop();
                 session_.flushBattery();
                 settings_.sync();
             }
         } else {
-            if (androidHidden_ && session_.hasGame() && !gamepadMenuVisible_ && !netplay_->active() && !videoExporting_)
+            audio_->refreshOutputDevice();
+            if (androidResources_.resume() && session_.hasGame() && !gamepadMenuVisible_ && !netplay_->active() && !videoExporting_)
                 showGamepadMenu(true);
-            androidHidden_=androidFlushed_=false;
+            gamepadMenu_->library()->trimImages(true);
+            if (androidResources_.pressure) memoryRecovery_->start();
+            if (androidTrimNotice_ && session_.hasGame()) {
+                view_->showOsd(Localization::text(QStringLiteral("Мало памяти. История перемотки сокращена.")));
+            }
+            androidTrimNotice_=false;
             inputTimer_->start();
             updateInputEnabled();
             view_->update();
@@ -1048,7 +1054,22 @@ MainWindow::~MainWindow() {
 void MainWindow::createGamepadMenu() {
     gamepadMenu_->configureLibrary(settings_,dataPath_);
 #ifdef Q_OS_ANDROID
+    gamepadMenu_->library()->catalog()->setImageLimit(AndroidResourcePolicy::imageSlots(androidSmall_));
+    memoryRecovery_=new QTimer(this);
+    memoryRecovery_->setSingleShot(true);
+    memoryRecovery_->setInterval(60000);
+    connect(memoryRecovery_,&QTimer::timeout,this,[this] {
+        if (QGuiApplication::applicationState()!=Qt::ApplicationActive) return;
+        if (QJniObject(QNativeInterface::QAndroidApplication::context()).callMethod<jboolean>("lowMemory")) {
+            memoryRecovery_->start();
+            return;
+        }
+        androidResources_.pressure=false;
+        gamepadMenu_->library()->catalog()->setImageLimit(AndroidResourcePolicy::imageSlots(androidSmall_));
+        session_.setRewindMemoryMiB(settings_.value("emulation/rewindMemoryMiB").toInt());
+    });
     androidPad_=new AndroidPad(view_,input_,gamepadMenu_,settings_);
+    connect(androidPad_,&AndroidPad::trimMemory,this,&MainWindow::trimAndroidMemory);
     connect(androidPad_,&AndroidPad::audioFocus,this,[this](bool available,bool duck) {
         androidAudioFocus_=available;
         androidDuck_=duck;
@@ -4142,7 +4163,11 @@ void MainWindow::editSettings(int initialPage) {
         }
         if (rewindMemory->value() != memoryMiB) {
             settings_.setValue(QStringLiteral("emulation/rewindMemoryMiB"), rewindMemory->value());
+#ifdef Q_OS_ANDROID
+            session_.setRewindMemoryMiB(androidResources_.rewindMiB(rewindMemory->value()));
+#else
             session_.setRewindMemoryMiB(rewindMemory->value());
+#endif
         }
         const bool selectedRewindAccelerate = rewindSpeedMode->currentData().toBool();
         const int selectedRewindFixedFactor = rewindFixedSpeed->currentData().toInt();
@@ -4696,8 +4721,33 @@ void MainWindow::updatePicoHints() {
     }
 }
 
+#ifdef Q_OS_ANDROID
+void MainWindow::trimAndroidMemory(bool pressure) {
+    const bool active=QGuiApplication::applicationState()==Qt::ApplicationActive;
+    AndroidStorage::trimCache(androidSmall_);
+    auto* library=gamepadMenu_->library();
+    if (!active || !library->isVisible()) library->trimImages(false);
+    if (!pressure) return;
+    library->catalog()->setImageLimit(12);
+    if (active) memoryRecovery_->start();
+    if (androidResources_.pressure) return;
+    const int requested=settings_.value("emulation/rewindMemoryMiB").toInt();
+    androidResources_.pressure=true;
+    const int limit=androidResources_.rewindMiB(requested);
+    session_.setRewindMemoryMiB(limit);
+    if (limit<requested && session_.hasGame() && rewindEnabled_ && !achievementsHardcore_) {
+        if (active) view_->showOsd(Localization::text(QStringLiteral("Мало памяти. История перемотки сокращена.")));
+        else androidTrimNotice_=true;
+    }
+}
+#endif
+
 void MainWindow::updateInputEnabled() {
 #ifdef Q_OS_ANDROID
+    if (inputTimer_) {
+        const int interval=(gamepadMenuVisible_ || !session_.hasGame()) ? 16 : 8;
+        if (inputTimer_->interval()!=interval) inputTimer_->setInterval(interval);
+    }
     if (QApplication::applicationState()!=Qt::ApplicationActive || (androidPad_ && androidPad_->editing())) {
         input_->setEnabled(false);
         session_.setBackgroundPaused(true);

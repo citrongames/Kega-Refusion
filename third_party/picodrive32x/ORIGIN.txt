@@ -1,4 +1,4 @@
-PicoDrive SH-2 CPU subset (reference interpreter and x86-64 DRC)
+PicoDrive SH-2 CPU subset (reference interpreter and x86-64/ARM64 DRC)
 
 Source: https://github.com/irixxxx/picodrive
 Commit: 07abb00550528f7bf53087d932dd3d747cf2d0df
@@ -22,6 +22,7 @@ DRC subset from the same pinned commit (adapted, not byte-identical):
 1840761ecdd463fb068afa620e042a86d41a1c3a4f25dcd829ed7ae81d42eb2a  upstream cpu/sh2/compiler.c
 b751beb8a5b55797fb3f6d846fe8799a8ad1b8b05e6275eeaf2e756c8be77718  upstream cpu/sh2/compiler.h
 83ff0faf9fd50a31b12a64b45c29e8124351cd3aadeab3f7feb4be57298528e4  upstream cpu/drc/emit_x86.c
+3ee19d22d75fc2a2a7902c23045d3b66280addc989442b46f2e6bab01367f71a  upstream cpu/drc/emit_arm64.c
 215464c4afe71a1152a443656c34ad5d244fdef8bf96b50d5718f730146ac1a7  upstream cpu/drc/cmn.h
 Changes: see marked source headers and src/core32x/sh2/drc*. No donor MD/CD engine is included.
 
@@ -72,3 +73,9 @@ blocks, but cannot translate or recycle code under a suspended caller.
 Compiler cache-code tracking marks decoded instruction ranges only; literal
 pool analysis/CRC peeks are pure reads and cannot turn data writes into full
 translation flushes (After Burner regression, 2026-12-05).
+
+The AArch64 emitter uses Kega's bounded emission and publication callbacks,
+separate writable and executable mappings, absolute helper calls via x16,
+and a register allocation that leaves Android's x18 untouched. Clang builds
+reserve x28 for SH-2 SR in callbacks that use it. Adaptations also cover
+immediate comparisons and effective-address handling across read callbacks.

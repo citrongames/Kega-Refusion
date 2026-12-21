@@ -9,7 +9,9 @@ testing. The desktop updater does not install it.
 
 - Launch in landscape. The library opens first. Use **Actions** to open a single
   file or add a folder. Android grants the application read access to that item.
-  Re-select the folder if permission is revoked. For multi-file games, add the
+  On first library access after restart a worker checks folder membership,
+  file sizes and modification times. An outdated or incomplete catalog is
+  rebuilt automatically. Re-select the folder if permission is revoked. For multi-file games, add the
   **folder** containing the CUE and tracks, M3U and discs, MMI and data files,
   or ROM and patches. A single-document grant does not cover siblings.
 - Local random-access files are read through a descriptor. A provider returning a
@@ -87,7 +89,22 @@ QT_XCB_GL_INTEGRATION=xcb_egl LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a build/linux/bi
 
 The package includes the console implementations for Mega Drive, Master
 System, Game Gear, SG-1000, Sega CD, 32X, CD+32X, MegaLD, Pico, Copera and
-Firecore. 32X currently executes SH-2 through the shared interpreter on ARM64.
-A separate hardware pass is required before claiming speed, audio latency,
-driver-specific shader support or cross-architecture replay/netplay compatibility.
-See [the device checklist](android-port-plan.md#порядок-реализации-и-критерии-завершения).
+Firecore. The default ARM64 build uses the SH-2 interpreter. To compare it
+with the experimental ARM64 recompiler, rebuild the core and APK together.
+
+```sh
+KEGA_ANDROID_SH2_DRC=1 bash tools/build-android.sh
+```
+
+Use `KEGA_ANDROID_SH2_DRC=0` for the reference build. The `--package-only`
+option keeps the previously built core. If Android refuses an executable
+mapping the recompiler falls back to the interpreter. No special permission
+or external plug-in is needed.
+
+The rewind budget starts at 32 MiB on low-memory devices and 64 MiB otherwise.
+Memory pressure can temporarily reduce it to 16 MiB without changing the saved
+setting. Older history discarded under pressure cannot be recovered.
+
+ARM64 Linux emulation and software GLES tests do not measure performance,
+audio latency or graphics compatibility on a phone. See the
+[device checklist](android-port-plan.md#порядок-реализации-и-критерии-завершения).

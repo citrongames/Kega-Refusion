@@ -60,7 +60,16 @@ u16 scan_block(u32 base_pc, int is_slave, u8 *op_flags, u32 *end_pc,
 #endif
 #endif
 
-#ifdef DRC_SR_REG
+#if defined(DRC_SH2) && defined(__aarch64__) && defined(__clang__)
+// Kega: NDK Clang cannot declare a global register variable. Reserve x28
+// in the callback TU and exchange the live cycle budget across host calls.
+#define DRC_SR_REG "x28"
+#define DRC_DECLARE_SR
+#define DRC_SAVE_SR(s) do { if ((s)->state & SH2_IN_DRC) \
+  __asm__ volatile ("mov %w0, w28" : "=r" ((s)->sr)); } while (0)
+#define DRC_RESTORE_SR(s) do { if ((s)->state & SH2_IN_DRC) \
+  __asm__ volatile ("mov w28, %w0" :: "r" ((s)->sr)); } while (0)
+#elif defined(DRC_SR_REG)
 // XXX this is more clear but produces too much overhead for slow platforms
 extern void REGPARM(1) (*sh2_drc_save_sr)(SH2 *sh2);
 extern void REGPARM(1) (*sh2_drc_restore_sr)(SH2 *sh2);

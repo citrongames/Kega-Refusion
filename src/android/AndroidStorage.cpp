@@ -187,6 +187,14 @@ class Handler final : public QAbstractFileEngineHandler {
 };
 }
 
+void AndroidStorage::trimCache(bool small) {
+    QMutexLocker guard(&lock);
+    cache.clear();
+    // A single provider directory may contain up to 50000 items. Keep it
+    // cacheable even on a small device to avoid querying it once per file.
+    cache.setMaxCost(small ? 50001 : 64000);
+}
+
 void AndroidStorage::initialize(QSettings& settings) {
     static Handler handler;
     const auto data=QFileInfo(settings.fileName()).absolutePath();

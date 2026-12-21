@@ -1,3 +1,4 @@
+#include "android/ResourcePolicy.h"
 #include "android/TouchLayout.h"
 #include "android/TouchFrame.h"
 #include "android/TouchPointer.h"
@@ -10,6 +11,20 @@ static void check(bool valid,const char* why) {
 }
 
 int main() {
+    {
+        AndroidResourcePolicy policy;
+        for(int i=0;i<20;++i) {
+            check(policy.leave(false),"first focus loss did not flush");
+            check(!policy.leave(true)&&!policy.leave(true),"duplicate save while backgrounded");
+            check(policy.resume()&&!policy.resume(),"resume after lock repeated or lost");
+            check(policy.leave(false)&&!policy.resume(),"transient focus loss opened menu");
+        }
+        check(policy.defaultRewindMiB(true)==32 && policy.defaultRewindMiB(false)==64,"memory class");
+        policy.pressure=true;
+        check(policy.rewindMiB(64)==16 && policy.rewindMiB(16)==16,"trim budget");
+        policy.pressure=false;
+        check(policy.rewindMiB(96)==96,"preference lost after memory recovery");
+    }
     {
         const TouchLayout layout(800,400,100,ConsoleProfile::MegaDrive,{});
         const auto right=layout.pad+QPointF(layout.unit,0);

@@ -1002,6 +1002,7 @@
     "ПУСТ": "EMPTY",
     "Память записи изменилась при загрузке состояния.": "Recording memory changed while loading the state.",
     "Память записи изменилась; восстановить прежнее состояние не удалось.": "Recording memory changed; the previous state could not be restored.",
+    "Мало памяти. История перемотки сокращена.": "Low memory. Rewind history shortened.",
     "Память перемотки:": "Rewind Memory:",
     "Память сохранения записи недоступна.": "Recording save memory is unavailable.",
     "Память сохранения имеет неверный размер или недоступна; файл не загружен.": "Save memory has an invalid size or is unavailable; the file was not loaded.",

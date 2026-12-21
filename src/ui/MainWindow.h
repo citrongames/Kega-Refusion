@@ -1,6 +1,9 @@
 #pragma once
 
 #include "GameView.h"
+#ifdef Q_OS_ANDROID
+#include "android/ResourcePolicy.h"
+#endif
 #include "core/RomArchive.h"
 #include "ControlsPage.h"
 #include "input/ControllerTopology.h"
@@ -204,7 +207,11 @@ private:
     class AndroidPad* androidPad_ = nullptr;
     bool androidAudioFocus_ = true;
     bool androidDuck_ = false;
-    bool androidHidden_ = false, androidFlushed_ = false;
+    AndroidResourcePolicy androidResources_;
+    bool androidSmall_ = false;
+    bool androidTrimNotice_ = false;
+    QTimer* memoryRecovery_ = nullptr;
+    void trimAndroidMemory(bool pressure);
 #endif
     GameView* view_ = nullptr;
     GamepadMenu* gamepadMenu_ = nullptr;

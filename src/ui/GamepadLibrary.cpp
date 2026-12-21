@@ -58,10 +58,9 @@ GamepadLibrary::GamepadLibrary(GamepadMenu* parent,QSettings& settings,const QSt
     });
     connect(&catalog_,&GameLibrary::changed,this,[this]{if(isVisible()&&!rebuild_.isActive())rebuild_.start(200);});
     connect(&catalog_,&GameLibrary::scanFinished,this,[this](bool cancelled,const QString& error,bool rescanned){
-        if(!cancelled&&error.isEmpty()&&catalog_.deduplicated())settings_.setValue("library/dedupVersion",1);
         if(!error.isEmpty())setMessage(Localization::text(error));
         else if(rescanned)setMessage(cancelled?loc("Поиск остановлен"):loc("Библиотека обновлена"));
-        if(isVisible()){updateRows();if(cancelled)catalog_.load();}
+        if(isVisible())updateRows();
     });
     connect(&catalog_,&GameLibrary::browserReady,this,[this](const QString& path,const QVector<GameLibrary::Entry>& batch,const QString& error){
         if(path!=directory_ || (page_!=Page::Files && page_!=Page::Archive))return;
@@ -87,7 +86,9 @@ GamepadLibrary::GamepadLibrary(GamepadMenu* parent,QSettings& settings,const QSt
 }
 void GamepadLibrary::open(){
     const auto previous=location();show();raise();setFocus();
-    if(!roots_.isEmpty()&&settings_.value("library/dedupVersion",0).toInt()!=1)catalog_.scan(roots_);else catalog_.load();
+    // An explicitly empty list must not resurrect a cache left behind when
+    // the final folder was removed immediately before quitting.
+    if(!roots_.isEmpty() || !settings_.contains("library/folders"))catalog_.load(roots_);
     configureMedia();catalog_.refreshImages();catalog_.validate(recent_);
     restoreLocation(previous);
 }
@@ -101,6 +102,13 @@ void GamepadLibrary::setPickerMode(int mode,const QString& value,bool secret){
     else updateRows();
 }
 #ifdef Q_OS_ANDROID
+void GamepadLibrary::trimImages(bool restore) {
+    if (!restore) catalog_.refreshImages();
+    if (!isVisible() || !restore) return;
+    if (details_ && selection()<rows_.size()) catalog_.requestImages({rows_[selection()].path},false);
+    else requestPictures();
+    update();
+}
 void GamepadLibrary::addDocumentRoot(const QString& path) {
     if (!roots_.contains(path)) roots_.append(path);
     settings_.setValue("library/folders",roots_);

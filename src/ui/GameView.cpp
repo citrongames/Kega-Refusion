@@ -1,3 +1,4 @@
+#include <QPointer>
 #include "i18n/Localization.h"
 #include "GameView.h"
 #include "OsdPalette.h"
@@ -180,6 +181,7 @@ public:
     }
 protected:
     void initializeGL() override {
+        failurePending_ = false;
         initialized_ = true;
         initializeOpenGLFunctions();
         connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] {
@@ -236,8 +238,11 @@ private:
     void failed(const QString& error) {
         if (failurePending_) return;
         failurePending_ = true;
-        QTimer::singleShot(0, this, [this, error] {
-            if (owner_->shaderView_ == this) owner_->gpuFailed(error);
+        // The surface can be recreated before the queued error is delivered.
+        const QPointer<QOpenGLContext> failedContext=context();
+        QTimer::singleShot(0, this, [this, error, failedContext] {
+            if (failurePending_ && failedContext && failedContext==context() && owner_->shaderView_ == this)
+                owner_->gpuFailed(error);
         });
     }
     GameView* owner_;

@@ -1,6 +1,7 @@
 package io.github.citrongames.kegarefusion;
 
 import android.content.Intent;
+import android.app.ActivityManager;
 import android.database.Cursor;
 import android.hardware.input.InputManager;
 import android.net.Uri;
@@ -77,6 +78,31 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
     }
 
     public void minimize() { runOnUiThread(() -> moveTaskToBack(true)); }
+    public boolean smallMemoryDevice() {
+        ActivityManager manager=getSystemService(ActivityManager.class);
+        ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
+        manager.getMemoryInfo(info);
+        return manager.isLowRamDevice() || info.totalMem <= 4L*1024*1024*1024;
+    }
+
+    public boolean lowMemory() {
+        ActivityManager.MemoryInfo info=new ActivityManager.MemoryInfo();
+        getSystemService(ActivityManager.class).getMemoryInfo(info);
+        return info.lowMemory;
+    }
+
+    @Override public void onTrimMemory(int level) {
+        super.onTrimMemory(level);
+        // UI_HIDDEN alone is not evidence that the game history must shrink.
+        if (ready && level>=TRIM_MEMORY_RUNNING_LOW)
+            input(-1,-6,level==TRIM_MEMORY_UI_HIDDEN && !lowMemory() ? 0 : 1,null);
+    }
+
+    @Override public void onLowMemory() {
+        super.onLowMemory();
+        if (ready) input(-1,-6,1,null);
+    }
+
     private void acquireFocus() {
         if (focus == null) {
             AudioAttributes game = new AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_GAME)
@@ -84,7 +110,7 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
             focus = new AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(game).setWillPauseWhenDucked(true)
                 .setOnAudioFocusChangeListener(change -> {
-                    if (ready) input(-1,-4,change,null);
+                    if (ready && foreground) input(-1,-4,change,null);
                 }).build();
         }
         int result = getSystemService(AudioManager.class).requestAudioFocus(focus);
@@ -120,6 +146,7 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
         } else if (stream!=0) menuPool.setVolume(stream,gain,gain);
     }
     @Override protected void onDestroy() {
+        if (ready) for (int i=0;i<attached.size();++i) input(attached.keyAt(i),-2,0,null);
         synchronized(this) {
             if (menuPool!=null) menuPool.release();
             menuPool=null;
@@ -147,6 +174,7 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
     public void startInput() {
         runOnUiThread(() -> {
             ready = true;
+            if (!foreground || isDestroyed()) return;
             acquireFocus();
             // The input listener is stopped while the OS owns the activity.
             // Reconcile devices unplugged while we were in the background.
@@ -174,6 +202,7 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
         unregisterReceiver(unplugged);
         synchronized(this) { foreground=false; menuSound(-1,0); }
         if (focus!=null) getSystemService(AudioManager.class).abandonAudioFocusRequest(focus);
+        gestureArea=null;
         previousAxes.clear();
         if (ready) input(-1,-3,0,null);
         super.onPause();

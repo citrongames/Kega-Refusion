@@ -12,12 +12,14 @@ case "$platform" in
     if [[ $(uname -m) == x86_64 ]]; then use_drc=1; fi
     ;;
   android)
+    use_drc=${KEGA_ANDROID_SH2_DRC:-0}
+    [[ "$use_drc" =~ ^[01]$ ]] || { echo "KEGA_ANDROID_SH2_DRC must be 0 or 1." >&2; exit 2; }
     extension=so
     bin="${ANDROID_NDK_ROOT:?Set ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"
     cc="$bin/aarch64-linux-android28-clang"
     [[ -x "$cc" ]] || { echo "Missing NDK compiler: $cc" >&2; exit 1; }
-    make_args=(platform=unix HAVE_CDROM=0 "CC=$cc" "CXX=$cc++" "LD=$cc"
-      "AR=$bin/llvm-ar" "LDFLAGS=-Wl,-z,max-page-size=16384 -Wl,--undefined-version -Wl,--no-undefined")
+    make_args=(platform=unix HAVE_CDROM=0 KEGA_ARM64=1 "CC=$cc" "CXX=$cc++" "LD=$cc"
+      "AR=$bin/llvm-ar" "LDFLAGS=-landroid -Wl,-z,max-page-size=16384 -Wl,--undefined-version -Wl,--no-undefined")
     ;;
   windows)
     extension=dll
@@ -365,6 +367,9 @@ KEGA32X_DRC_ENABLED := @DRC@
 ifeq ($(KEGA32X_DRC_ENABLED),1)
 FLAGS += -DKEGA_SH2_DRC=1 -DDRC_SH2=1
 KEGA32X_DRC_OBJECTS := $(addprefix $(CORE_DIR)/core/kega32x/sh2/,drc_backend.o drc_memory.o sh2_interpreter.o)
+ifeq ($(KEGA_ARM64),1)
+$(CORE_DIR)/core/kega32x/sh2/drc_memory.o: CFLAGS += -ffixed-x28
+endif
 $(KEGA32X_DRC_OBJECTS): CFLAGS += -fno-lto -fno-strict-aliasing -fwrapv
 endif
 

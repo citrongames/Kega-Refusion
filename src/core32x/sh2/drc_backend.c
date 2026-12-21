@@ -1,5 +1,5 @@
 #ifdef KEGA_SH2_DRC
-/* Kega Refusion x86-64 SH2 DRC lifecycle. The upstream compiler and emitter
+/* Kega Refusion x86-64 and ARM64 SH2 DRC lifecycle. The upstream compiler and emitter
  * retain their notices and non-commercial license in third_party/picodrive32x.
  * No Pico MD/CD execution, frontend or global emulated machine is imported. */
 #include "drc_internal.h"
@@ -9,6 +9,14 @@
 #include <windows.h>
 #else
 #include <sys/mman.h>
+#ifdef __aarch64__
+#ifdef __ANDROID__
+#include <android/sharedmem.h>
+#else
+#include <sys/syscall.h>
+#include <linux/memfd.h>
+#endif
+#endif
 #include <unistd.h>
 #endif
 KegaDrcMemory kega_drc_memory;
@@ -18,9 +26,15 @@ SH2 *kega_drc_cpus[2];
 int kega_drc_failed, kega_drc_rom_constants, kega_drc_guarded;
 jmp_buf kega_drc_guard;
 u8 *kega_drc_emit_end;
+#ifdef __aarch64__
+// One anonymous, page-aligned backing store. Neither mapping is RWX.
+// All branch targets refer to the RX view, including links between blocks.
+static u8 *code_cache, *write_cache;
+#else
 /* A dedicated aligned DSO allocation keeps all helper rel32 calls near code.
  * We explicitly check every emitted relative call/jump as well. */
 static u8 ALIGNED(4096) code_cache[DRC_TCACHE_SIZE];
+#endif
 u8 *tcache;
 static SH2 *executing;
 static bool ready, flush_pending, translation_fallback;
@@ -30,7 +44,32 @@ bool kega_drc_can_translate(void) { return depth <= 1 && !flush_pending; }
 static DWORD old_protection;
 #endif
 static bool protect_cache(bool executable) {
-#ifdef _WIN32
+#ifdef __aarch64__
+    if (!executable) {
+        munmap(write_cache, DRC_TCACHE_SIZE);
+        munmap(code_cache, DRC_TCACHE_SIZE);
+        code_cache = write_cache = NULL;
+        return true;
+    }
+#ifdef __ANDROID__
+    int fd = ASharedMemory_create("kega-sh2", DRC_TCACHE_SIZE);
+#else
+    int fd = syscall(SYS_memfd_create, "kega-sh2", MFD_CLOEXEC);
+    if (fd >= 0 && ftruncate(fd, DRC_TCACHE_SIZE)) { close(fd); return false; }
+#endif
+    if (fd < 0) return false;
+    void *rw = mmap(NULL, DRC_TCACHE_SIZE, PROT_READ|PROT_WRITE, MAP_SHARED, fd, 0);
+    void *rx = mmap(NULL, DRC_TCACHE_SIZE, PROT_READ|PROT_EXEC, MAP_SHARED, fd, 0);
+    close(fd);
+    if (rw == MAP_FAILED || rx == MAP_FAILED) {
+        if (rw != MAP_FAILED) munmap(rw, DRC_TCACHE_SIZE);
+        if (rx != MAP_FAILED) munmap(rx, DRC_TCACHE_SIZE);
+        return false;
+    }
+    write_cache = rw;
+    code_cache = rx;
+    return true;
+#elif defined(_WIN32)
     DWORD ignored;
     return VirtualProtect(code_cache, sizeof(code_cache),
         executable ? PAGE_EXECUTE_READWRITE : old_protection,
@@ -49,9 +88,12 @@ void kega_drc_fail(void) {
 }
 void kega_drc_emit_write(void *dst, const void *src, size_t n) {
     uintptr_t a=(uintptr_t)dst, b=(uintptr_t)code_cache;
-    if (a < b || n > sizeof(code_cache) || a-b > sizeof(code_cache)-n) {
+    if (a < b || n > DRC_TCACHE_SIZE || a-b > DRC_TCACHE_SIZE-n) {
         kega_drc_fail(); return;
     }
+#ifdef __aarch64__
+    dst = write_cache + (a-b);
+#endif
     memcpy(dst,src,n);
 }
 static void cancel_translation(void) {
@@ -80,6 +122,10 @@ void kega_drc_publish(const void *start, const void *end) {
         if(executing) kega_sh2_end_run((KegaSh2 *)executing);
     }
 #else
+#ifdef __aarch64__
+    char *rw = (char *)write_cache + ((const u8 *)start-code_cache);
+    __builtin___clear_cache(rw, rw+((const u8 *)end-(const u8 *)start));
+#endif
     __builtin___clear_cache((char *)start,(char *)end);
 #endif
 }

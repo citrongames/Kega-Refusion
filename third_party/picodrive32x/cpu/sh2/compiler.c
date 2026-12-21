@@ -867,12 +867,12 @@ static void dr_block_unlink(struct block_link *bl, int emit_jump)
         emith_jump_patch(jump, sh2_drc_dispatcher, &jump);
       } else if (bl->type == BL_LDJMP) { // restore: load pc, jump @dispatcher
         // inlined: @jump load target_pc, far jump to dispatcher
-        memcpy(jump, bl->jdisp, emith_jump_at_size());
+        kega_drc_emit_write(jump, bl->jdisp, emith_jump_at_size());
         jsz = emith_jump_at_size();
       } else if (bl->type == BL_JCCBLX) { // jump cond @blx; @blx: load pc, jump
         // via blx: @jump near jumpcc to blx; @blx load target_pc, far jump
         emith_jump_patch(bl->jump, bl->blx, &jump);
-        memcpy(bl->blx, bl->jdisp, emith_jump_at_size());
+        kega_drc_emit_write(bl->blx, bl->jdisp, emith_jump_at_size());
         host_instructions_updated(bl->blx, (char *)bl->blx + emith_jump_at_size(), 1);
       } else {
         kega_drc_diagnostic("unknown BL type %d\n", bl->type);
@@ -5381,7 +5381,8 @@ static void emit_cache_read_hit(int size,int a,int tag,int index,int base) {
   emith_lsr(index,a,2);emith_and_r_imm(index,252);
   emith_add_r_r_ptr_imm(base,CONTEXT_REG,(int)kega_sh2_cache_tag_offset());
   emith_read_r_r_r(tag,base,index);emith_and_r_imm(tag,0xfffff);
-  emith_lsr(RET_REG,a,10);emith_cmp_r_r(tag,RET_REG);
+  // On AArch64 the return register is also the address argument.
+  emith_lsr(base,a,10);emith_cmp_r_r(tag,base);
   EMITH_JMP_START(DCOND_NE);
   emith_add_r_r_ptr_imm(base,CONTEXT_REG,(int)kega_sh2_cache_data_offset());
   emith_read_r_r_r(index,base,index);

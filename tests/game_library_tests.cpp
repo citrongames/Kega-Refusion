@@ -79,6 +79,30 @@ int main(int argc,char** argv){
     }
     GameLibrary restored(root.filePath("data/library.json"));bool cacheNotified=false;
     QObject::connect(&restored,&GameLibrary::scanFinished,[&](bool,const QString&,bool scanned){cacheNotified=true;require(!scanned,"cache load reported a rescan");});restored.load();waitUntil([&]{return !restored.busy();});require(cacheNotified&&restored.entries().size()==3,"catalog cache restore failed");
+    {
+        const auto path=root.filePath("restart.json");
+        root.mkpath("restart/a");root.mkpath("restart/b/nested");
+        const auto first=root.filePath("restart/a"),second=root.filePath("restart/b");
+        write(first+"/old.md");write(second+"/nested/new.sms");
+        auto restart=[&](QStringList roots,QStringList expected,bool rescan) {
+            GameLibrary lib(path);bool rebuilt=false;
+            QObject::connect(&lib,&GameLibrary::scanFinished,[&](bool,const QString&,bool scan){rebuilt=scan;});
+            lib.load(roots);waitUntil([&]{return !lib.busy();});
+            QStringList found;for(const auto& item:lib.entries())found<<QFileInfo(item.path).fileName();
+            found.sort();expected.sort();
+            require(found==expected&&rebuilt==rescan,"stale folder inventory after restart");
+        };
+        restart({first},{"old.md"},true);
+        restart({first},{"old.md"},false);
+        restart({first,second},{"old.md","new.sms"},true);
+        require(QFile::remove(first+"/old.md"),"remove fixture");
+        write(first+"/other.gg");
+        restart({first,second},{"other.gg","new.sms"},true);
+        restart({second,first},{"other.gg","new.sms"},false);
+        restart({second},{"new.sms"},true);
+        write(path,"corrupt");
+        restart({second},{"new.sms"},true);
+    }
     QStringList missing;bool validated=false;QObject::connect(&catalog,&GameLibrary::validated,[&](const QStringList& paths){missing=paths;validated=true;});
     catalog.validate({a,root.filePath("gone.md")});waitUntil([&]{return validated;});require(missing==QStringList{root.filePath("gone.md")},"missing-path validation wrong");
     QVector<GameLibrary::Entry> browsed;QObject::connect(&catalog,&GameLibrary::browserReady,[&](const QString&,const auto& rows,const QString&){browsed+=rows;});

@@ -147,6 +147,7 @@ void AndroidPad::resetDevices() {
 }
 void AndroidPad::deviceEvent(int id,int control,int value,const QString& name) {
     if (control>=0 && (control<32 ? value!=0 : std::abs(value)>16000)) cancelGesture();
+    if (control==-6) { emit trimMemory(value!=0); return; }
     if (control==-5) { if (isVisible()) emit openMenu(); return; }
     if (control==-4) {
         // Android AudioManager: GAIN=1, LOSS_TRANSIENT_CAN_DUCK=-3.

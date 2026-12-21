@@ -31,6 +31,7 @@ public:
     AudioQueue::LatencyProfile latencyProfile() const { return profile_; }
     void setLatencyProfile(AudioQueue::LatencyProfile profile);
     QByteArray outputDeviceId() const { return outputDeviceId_; }
+    void refreshOutputDevice();
     void setOutputDeviceId(const QByteArray& id);
 #ifdef KEGA_AUDIO_DIAGNOSTICS
     QJsonObject diagnosticSnapshot();
@@ -40,7 +41,6 @@ signals:
     void unavailable(const QString& message);
     void clockFeedback(qint64 queuedUsecs, qint64 targetUsecs, bool available);
 private:
-    void refreshOutputDevice();
     QMediaDevices* devices_ = nullptr;
     std::mutex workerAccess_;
     AudioOutputWorker* worker_ = nullptr;

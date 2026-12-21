@@ -34,6 +34,7 @@ signals:
     void openMenu();
     void importFinished(const QString& path);
     void audioFocus(bool available,bool duck);
+    void trimMemory(bool pressure);
     void rootBack();
     void editLayout();
     void documentChosen(QString uri, QString name, bool tree);
