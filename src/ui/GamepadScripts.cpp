@@ -156,7 +156,7 @@ struct GamepadScripts::Impl {
             if(rebuild||page.menu->actions().isEmpty())build(page,w,snapshot.epoch);
             for(int i=0;i<w.controls.size();++i) {
                 const auto& c=w.controls[i];auto* a=page.controls[i];if(!a)continue;
-                if(c.kind==ScriptUiKind::Number)ui.setTouchRange(a,c.value.toDouble(),c.minimum,c.maximum,c.step);
+                if(c.kind==ScriptUiKind::Number)ui.setTouchRange(a,c.value.toDouble(),c.minimum,c.maximum,c.step,caption(c),c.value.toString());
                 QString title=caption(c);
                 if(c.kind==ScriptUiKind::Text||c.kind==ScriptUiKind::Number)title+=" · "+c.value.toString();
                 if(c.kind==ScriptUiKind::Select)title+=" · "+c.items.value(c.value.toInt()-1);

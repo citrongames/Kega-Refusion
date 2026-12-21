@@ -183,10 +183,12 @@ void GamepadControls::refreshPlayer(){
 #endif
     crosshair_->setVisible(m.connected&&gun);crosshair_->setChecked(m.showCrosshair);
     const bool mouseSpeed=profile_==ConsoleProfile::Pico||m.aimSource==AimSource::Mouse;
-    menu_.setTouchRange(deadzone_,m.deadzonePercent,5,60,5);
-    menu_.setTouchRange(sensitivity_,mouseSpeed?m.mouseSensitivity:m.analogSensitivity,25,400,25);
+    menu_.setTouchRange(deadzone_,m.deadzonePercent,5,60,5,loc("Мёртвая зона"),QString::number(m.deadzonePercent)+"%");
+    const int speed=mouseSpeed?m.mouseSensitivity:m.analogSensitivity;
+    const auto speedName=loc(mouseSpeed?"Скорость мыши":"Скорость стика");
+    menu_.setTouchRange(sensitivity_,speed,25,400,25,speedName,QString::number(speed)+"%");
     sensitivity_->setVisible(m.connected&&(isRelativeController(type)||profile_==ConsoleProfile::Pico));
-    sensitivity_->setText(loc(mouseSpeed?"Скорость мыши":"Скорость стика")+QStringLiteral(": %1%").arg(mouseSpeed?m.mouseSensitivity:m.analogSensitivity));
+    sensitivity_->setText(speedName+QStringLiteral(": %1%").arg(speed));
     if(sourceKind_==Source::Mouse&&!(gun||analog))sourceKind_=Source::Pad;
     source_->setText(loc("Назначение")+": "+loc(sourceKind_==Source::Keyboard?"Клавиатура":sourceKind_==Source::Mouse?"Мышь":"Геймпад"));
     commands_->menuAction()->setVisible(sourceKind_!=Source::Mouse);

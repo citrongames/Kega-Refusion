@@ -25,6 +25,7 @@
 namespace {
 struct TouchRange {
     double value=0, low=0, high=0, step=0;
+    QString title, display;
     bool valid() const { return high>low && step>0 && std::isfinite(high-low); }
     double position() const { return std::clamp((value-low)/(high-low),0.,1.); }
     double at(const QRect& row,int x) const {
@@ -542,8 +543,11 @@ void GamepadMenu::setConfirmPressed(bool pressed, bool keyboard) {
     }
 }
 void GamepadMenu::hideEvent(QHideEvent*) { emit pickerCancelled();closeFilePicker();clearPages();clearMousePress();hoveredTab_=hoveredDepth_=hoveredRow_=-1;unsetCursor();if(library_)library_->hide(); }
-void GamepadMenu::setTouchRange(QAction* action,double value,double low,double high,double step) {
-    if(touchInterface_) action->setProperty("touchRange",QVariant::fromValue(TouchRange{value,low,high,step}));
+void GamepadMenu::setTouchRange(QAction* action,double value,double low,double high,double step,
+                                const QString& title,const QString& display) {
+    if(!touchInterface_)return;
+    action->setProperty("touchRange",QVariant::fromValue(TouchRange{value,low,high,step,title,
+        display.isEmpty()?QString::number(value,'g',6):display}));
 }
 
 bool GamepadMenu::touchAdjust(QPoint start,int x) {
@@ -756,38 +760,44 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
             const bool arrows=touchInterface_ && entry.adjustable && !slider;
             const int side=touchArrowWidth(row);
             if(slider) {
-                const int edge=std::min(16,row.width()/8);
-                const qreal fill=range.position();
-                const qreal left=row.left()+edge,right=row.right()-edge;
-                const qreal knob=left+(right-left)*fill;
-                const qreal y=row.bottom()-std::max(7.,8*s);
-                const QColor color=available?accent:muted;
+                // Clip one full-size rounded fill so the moving edge stays flat.
+                const QRectF face=row.adjusted(1,1,-1,-1);
+                const qreal radius=7*s;
                 p.save();
-                QColor tint=color;
-                tint.setAlpha(dark?38:29);
-                const auto inner=row.adjusted(3,3,-3,-3);
-                p.fillRect(inner.adjusted(0,0,qRound(inner.width()*fill)-inner.width(),0),tint);
-                p.setPen(QPen(muted,3,Qt::SolidLine,Qt::RoundCap));
-                p.drawLine(QPointF(left,y),QPointF(right,y));
-                p.setPen(QPen(color,4,Qt::SolidLine,Qt::RoundCap));
-                p.drawLine(QPointF(left,y),QPointF(knob,y));
-                p.setPen(Qt::NoPen);p.setBrush(color);
-                p.drawEllipse(QPointF(knob,y),std::max(5.,6*s),std::max(5.,6*s));
+                p.setPen(Qt::NoPen);
+                if(!current && !hover) {
+                    QColor base=muted;
+                    base.setAlpha(dark?24:19);
+                    p.setBrush(base);
+                    p.drawRoundedRect(face,radius,radius);
+                }
+                QColor fill=available?accent:muted;
+                fill.setAlpha(available?(dark?64:49):24);
+                p.setBrush(fill);
+                p.setClipRect(QRectF(face.left(),face.top(),face.width()*range.position(),face.height()),Qt::IntersectClip);
+                p.drawRoundedRect(face,radius,radius);
                 p.restore();
             }
             if(arrows) inset=side+4;
             const int trailing=slider?inset:arrows?side+4:int((submenu && action->isCheckable()?78:48)*s);
             QRect caption=row.adjusted(inset,0,-trailing,0);
-            if(slider)caption.setBottom(row.bottom()-std::max(14,int(15*s)));
             if(!subtitle.isEmpty())caption.setHeight(int(35*s));
             const bool scrollCaption=current && active && !activeBrowser() && hoveredTab_<0 &&
                 (hoveredDepth_<0 || (hoveredDepth_==depth && hoveredRow_==n)) &&
                 slide_.state()!=QAbstractAnimation::Running;
+            const auto& title=slider&&!range.title.isEmpty()?range.title:value;
             if(slider) {
+                const int width=std::min(caption.width()/2,p.fontMetrics().horizontalAdvance(range.display)+2);
                 p.setPen(available?text:muted);
-                p.drawText(caption,Qt::AlignVCenter|Qt::AlignLeft,p.fontMetrics().elidedText(value,Qt::ElideMiddle,caption.width()));
-            } else if(!textScroll_.draw(p,caption,value,available?text:muted,scrollCaption,reinterpret_cast<quintptr>(action)))
-                label(caption,value,available?text:muted);
+                p.drawText(caption,Qt::AlignVCenter|Qt::AlignRight,
+                           p.fontMetrics().elidedText(range.display,Qt::ElideMiddle,width));
+                caption.adjust(0,0,-width-int(14*s),0);
+            }
+            if(arrows && p.fontMetrics().horizontalAdvance(title)<=caption.width()) {
+                p.setPen(available?text:muted);
+                p.drawText(caption,Qt::AlignCenter,title);
+            } else if(!textScroll_.draw(p,caption,title,available?text:muted,scrollCaption,reinterpret_cast<quintptr>(action)))
+                label(caption,title,available?text:muted);
             if(!subtitle.isEmpty()){
                 fontSize(16);label(row.adjusted(inset,int(35*s),-trailing,0),subtitle,muted);
             }
@@ -804,10 +814,10 @@ void GamepadMenu::paintEvent(QPaintEvent*) {
                 p.drawRoundedRect(QRectF(checkX-9*s,y-9*s,18*s,18*s),3*s,3*s);
                 if(action->isChecked()) { QPainterPath tick; tick.moveTo(checkX-5*s,y);tick.lineTo(checkX-1*s,y+4*s);tick.lineTo(checkX+6*s,y-5*s);p.drawPath(tick); }
             } else if(arrows) {
+                p.setPen(QPen(available?accent:muted,std::max(2.,2.5*s),Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+                const qreal d=std::max(6.,8*s);
                 for(int sign:{-1,1}) {
                     const qreal cx=sign<0?row.left()+side/2.:row.right()-side/2.;
-                    const qreal d=std::max(6.,7*s);
-                    p.drawRoundedRect(QRectF(cx-side/2.+2,row.y()+2,side-4,row.height()-4),7,7);
                     p.drawPolyline(QPolygonF{QPointF(cx-sign*d*.5,y-d),QPointF(cx+sign*d*.5,y),QPointF(cx-sign*d*.5,y+d)});
                 }
             } else if(entry.adjustable && !slider) {

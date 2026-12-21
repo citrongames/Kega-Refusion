@@ -45,7 +45,8 @@ public:
     void useNavigation();
     void setTouchInterface() { touchInterface_=true; }
     bool showControlHints() const { return !touchInterface_ || (!keyboardHints_ && !confirm_.isEmpty()); }
-    void setTouchRange(QAction* action,double value,double low,double high,double step);
+    void setTouchRange(QAction* action,double value,double low,double high,double step,
+                       const QString& title={},const QString& display={});
     bool touchAdjust(QPoint start,int x);
     void setConfirmPressed(bool pressed, bool keyboard = false);
     void cancelPress();

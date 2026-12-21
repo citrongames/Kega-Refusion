@@ -1266,7 +1266,7 @@ void MainWindow::createGamepadMenu() {
             if(setShaderParameter(id,value)) {
                 for(const auto& parameter:view_->shaderParameters()) if(parameter.id==id) {
                     action->setText(Localization::text(parameter.label)+QStringLiteral(": %1").arg(parameter.value,0,'g',6));
-                    gamepadMenu_->setTouchRange(action,parameter.value,parameter.minimum,parameter.maximum,parameter.step>0?parameter.step:.01);
+                    gamepadMenu_->setTouchRange(action,parameter.value,parameter.minimum,parameter.maximum,parameter.step>0?parameter.step:.01,Localization::text(parameter.label));
                     break;
                 }
             }
@@ -1389,7 +1389,8 @@ void MainWindow::refreshGamepadMenu() {
     for(int i=0;i<gamepadLatencyActions_.size();++i)gamepadLatencyActions_[i]->setChecked(i==int(audio_->latencyProfile()));
     gamepadLowPassAction_->setChecked(settings_.value(QStringLiteral("audio/lowPass"),false).toBool());
     gamepadVolumeAction_->setText(Localization::text(QStringLiteral("Громкость: %1%")).arg(volume_));
-    gamepadMenu_->setTouchRange(gamepadVolumeAction_,volume_,0,100,1);
+    gamepadMenu_->setTouchRange(gamepadVolumeAction_,volume_,0,100,1,
+                               Localization::text(QStringLiteral("Громкость")),QString::number(volume_)+"%");
 }
 void MainWindow::setGamepadMode(bool enabled) {
 #ifdef Q_OS_ANDROID
@@ -2681,7 +2682,7 @@ void MainWindow::populateGamepadShaderParameters() {
     for(const auto& parameter:parameters){
         auto* action=gamepadShaderParameters_->addAction(Localization::text(parameter.label)+QStringLiteral(": %1").arg(parameter.value,0,'g',6));
         action->setProperty("shaderParameterId",parameter.id);
-        gamepadMenu_->setTouchRange(action,parameter.value,parameter.minimum,parameter.maximum,parameter.step>0?parameter.step:.01);
+        gamepadMenu_->setTouchRange(action,parameter.value,parameter.minimum,parameter.maximum,parameter.step>0?parameter.step:.01,Localization::text(parameter.label));
         action->setProperty("gamepadAdjustable",true);
         connect(action,&QAction::triggered,this,[this,action]{adjustGamepadShaderParameter(action,1);});
     }
@@ -2693,7 +2694,7 @@ void MainWindow::adjustGamepadShaderParameter(QAction* action,int direction) {
         const double value=std::clamp(double(parameter.value)+direction*step,double(parameter.minimum),double(parameter.maximum));
         if(setShaderParameter(id,value)) {
             action->setText(Localization::text(parameter.label)+QStringLiteral(": %1").arg(value,0,'g',6));
-            gamepadMenu_->setTouchRange(action,value,parameter.minimum,parameter.maximum,step);
+            gamepadMenu_->setTouchRange(action,value,parameter.minimum,parameter.maximum,step,Localization::text(parameter.label));
         }
         return;
     }

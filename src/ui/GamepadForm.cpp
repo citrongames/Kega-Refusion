@@ -101,10 +101,12 @@ public:
         if(adjust){auto* action=menu->addAction(name);action->setObjectName(widget->objectName());action->setProperty("gamepadAdjustable",true);
             updates.push_back([action,widget,name,value]{action->setText(name+" "+value());action->setEnabled(widget->isEnabled());});
 #ifdef Q_OS_ANDROID
-            auto range=[this,action](auto* field) {
+            auto range=[this,action,name,value](auto* field) {
                 if(!field || field->property("gamepadDirectEntry").toBool())return;
-                updates.push_back([this,action,field]{
-                    ui.setTouchRange(action,field->value(),field->minimum(),field->maximum(),field->singleStep());
+                updates.push_back([this,action,field,name,value]{
+                    const auto title=name.endsWith(':')?name.chopped(1):name;
+                    const auto display=field->objectName()=="settingsMasterVolumeSlider"?value()+"%":value();
+                    ui.setTouchRange(action,field->value(),field->minimum(),field->maximum(),field->singleStep(),title,display);
                 });
                 connect(&ui,&GamepadMenu::touchValueChanged,action,[this,action,field](QAction* selected,double next){
                     if(action==selected){field->setValue(next);refresh();}
