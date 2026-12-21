@@ -1,4 +1,10 @@
 #include "GamepadLibrary.h"
+#ifdef Q_OS_ANDROID
+#include "android/AndroidPad.h"
+#include <QGuiApplication>
+#include <QInputMethod>
+#include <QTimer>
+#endif
 #include "PackSettings.h"
 #include <QScopeGuard>
 #include "GamepadMenu.h"
@@ -92,6 +98,14 @@ void GamepadLibrary::setPickerMode(int mode,const QString& value,bool secret){
     if(mode==3){catalog_.stopTransient();files_.clear();rows_.clear();history_.clear();enterKeyboard(false);edit_=value;update();}
     else updateRows();
 }
+#ifdef Q_OS_ANDROID
+void GamepadLibrary::addDocumentRoot(const QString& path) {
+    if (!roots_.contains(path)) roots_.append(path);
+    settings_.setValue("library/folders",roots_);
+    catalog_.scan(roots_);
+    selectPage(Page::All);
+}
+#endif
 void GamepadLibrary::refresh(){if(isVisible())update();}
 void GamepadLibrary::setRecent(const QStringList& paths){recent_=paths;if(isVisible())updateRows();}
 void GamepadLibrary::setMessage(const QString& message){
@@ -225,7 +239,8 @@ QRect GamepadLibrary::actionsRect()const {
         for(const auto& hit:hits_)if(hit.id==selection()){selected=hit.rect;break;}
         const int h=int((popupRows()*50+54)*s);
         const int x=std::clamp(selected.left(),int(28*s),width()-int(28*s)-w);
-        const int y=std::clamp(selected.top()+int(30*s),int(178*s),height()-int(85*s)-h);
+        const int bottom=std::max(0,height()-int(85*s)-h);
+        const int y=std::clamp(selected.top()+int(30*s),std::min(int(178*s),bottom),bottom);
         return QRect(x,y,w,h);
     }
     const int anchor=toolbarActions().indexOf(viewsOpen_?12:systemsOpen_?1:7);
@@ -281,6 +296,9 @@ void GamepadLibrary::confirm(bool pressed,bool keyboard){
     else if(pressSource_==(keyboard?2:3)){const int id=pressed_;const bool valid=id==focused();cancelPress();if(valid)activate(id);}
 }
 void GamepadLibrary::navigate(MenuNavigation nav){
+#ifdef Q_OS_ANDROID
+    closeTouchEditor();
+#endif
     if(!isVisible()||!isEnabled())return;
     if(details_){menu_->useNavigation();if(nav==MenuNavigation::Back||nav==MenuNavigation::Confirm)goBack();else if(nav==MenuNavigation::Up||nav==MenuNavigation::Down){detailScroll_=std::clamp(detailScroll_+(nav==MenuNavigation::Down?40:-40),0,detailMaxScroll_);update();}return;}
     menu_->useNavigation();cancelPress();
@@ -449,7 +467,11 @@ void GamepadLibrary::activate(int id){
             return;
         }
         if(page_==Page::Folders){
+#ifdef Q_OS_ANDROID
+            if(button==0)emit chooseDocument(true);
+#else
             if(button==0){rememberLocation();folderChoice_=true;browse(directory_,false);}
+#endif
             if(button==1&&selection()<rows_.size()){roots_.removeAll(rows_[selection()].path);settings_.setValue("library/folders",roots_);updateRows();catalog_.scan(roots_);}
             if(button==2){if(catalog_.busy())catalog_.cancelScan();else catalog_.scan(roots_);}
             if(button==3)goBack();
@@ -457,7 +479,11 @@ void GamepadLibrary::activate(int id){
         }
         if(button==0)enterKeyboard(false);
         if(button==1){contextOpen_=viewsOpen_=false;systemChoices_.clear();for(const auto& e:catalog_.entries())if(!systemChoices_.contains(e.system))systemChoices_.push_back(e.system);for(const auto& e:rows_)if(!systemChoices_.contains(e.system))systemChoices_.push_back(e.system);systemChoices_.removeAll(QString());systemChoices_.sort();systemChoices_.prepend(QString());systemsOpen_=actionsOpen_=true;actionSelection_=std::max(0,int(systemChoices_.indexOf(filter_)));update();}
+#ifdef Q_OS_ANDROID
+        if(button==2)emit chooseDocument(false);
+#else
         if(button==2){folderChoice_=false;browse(directory_);}
+#endif
         if(button==3)selectPage(Page::Folders);
         if(button==4)toggleFavorite();
         if(button==10)removeRecent();
@@ -555,10 +581,61 @@ void GamepadLibrary::keyboardEdited(){
 void GamepadLibrary::clearSearch(){
     cancelPress();tabFocus_=-1;query_.clear();if(keyboard_&&!pathKeyboard_)edit_.clear();toolbar_=0;selection()=first_=0;updateRows();
 }
+#ifdef Q_OS_ANDROID
+void GamepadLibrary::positionTouchEditor(){
+    if(!touchEditor_)return;
+    const auto s=scale();
+    const int margin=qRound(28*s);
+    touchEditor_->setGeometry(margin,qRound(124*s),width()-2*margin,qMax(38,qRound(44*s)));
+}
+void GamepadLibrary::openTouchEditor(){
+    if(!isVisible() || !keyboard_ || menu_->cursor().shape()==Qt::BlankCursor)return;
+    if(!touchEditor_){
+        touchEditor_=new QLineEdit(this);
+        touchEditor_->setProperty("kegaTouchEditor",true);
+        touchEditor_->setMaxLength(4096);
+        touchEditor_->setClearButtonEnabled(true);
+        connect(touchEditor_,&QLineEdit::textEdited,this,[this](const QString& text){
+            edit_=text;
+            keyboardEdited();
+        });
+        connect(touchEditor_,&QLineEdit::returnPressed,this,[this]{
+            if(keyboard_)finishKeyboard();
+        });
+    }
+    touchEditor_->setEchoMode(secret_?QLineEdit::Password:QLineEdit::Normal);
+    touchEditor_->setInputMethodHints(secret_?(Qt::ImhHiddenText|Qt::ImhSensitiveData|Qt::ImhNoPredictiveText)
+                                               :Qt::ImhNoAutoUppercase);
+    touchEditor_->setStyleSheet(menu_->darkTheme()?
+        "QLineEdit{background:#15232c;color:white;border:2px solid #6beffa;border-radius:6px;padding:4px}":
+        "QLineEdit{background:white;color:#172733;border:2px solid #006c79;border-radius:6px;padding:4px}");
+    touchEditor_->setText(edit_);
+    positionTouchEditor();
+    touchEditor_->show();
+    touchEditor_->raise();
+    touchEditor_->setFocus(Qt::MouseFocusReason);
+    QGuiApplication::inputMethod()->show();
+}
+void GamepadLibrary::closeTouchEditor(){
+    if(!touchEditor_||touchEditor_->isHidden())return;
+    if(touchEditor_->hasFocus())QGuiApplication::inputMethod()->hide();
+    touchEditor_->hide();
+    touchEditor_->clear();
+    if(isVisible())setFocus();
+}
+#endif
 void GamepadLibrary::enterKeyboard(bool path){
+#ifdef Q_OS_ANDROID
+    // Picker mode and initial text are assigned by the caller after entry.
+    QTimer::singleShot(0,this,&GamepadLibrary::openTouchEditor);
+#endif
     tabFocus_=-1;keyboard_=true;pathKeyboard_=path;edit_=path?(directory_.isEmpty()&&!history_.isEmpty()?history_.last().directory:directory_):query_;key_=14;rebuildKeyboard();keyboardLayouts_.refresh();cancelPress();ensureSelection();requestPictures();update();
 }
-void GamepadLibrary::closeKeyboard(){if(pickerMode_==3){emit backRequested();return;}keyboard_=false;cancelPress();toolbar_=rows_.isEmpty()?0:-1;ensureSelection();requestPictures();update();}
+void GamepadLibrary::closeKeyboard(){
+#ifdef Q_OS_ANDROID
+    closeTouchEditor();
+#endif
+    if(pickerMode_==3){emit backRequested();return;}keyboard_=false;cancelPress();toolbar_=rows_.isEmpty()?0:-1;ensureSelection();requestPictures();update();}
 void GamepadLibrary::finishKeyboard(){
     if(pickerMode_==3){emit fileSelected(edit_);return;}
     if(pickerMode_==1&&!pathKeyboard_){outputName_=edit_.trimmed();closeKeyboard();toolbar_=2;update();return;}
@@ -585,8 +662,16 @@ void GamepadLibrary::mousePressEvent(QMouseEvent* e){menu_->usePointer();if(e->b
     cancelPress();pressed_=hit(e->position().toPoint());pressSource_=1;pointerInside_=true;focus(pressed_);startHold();update();}
 void GamepadLibrary::mouseReleaseEvent(QMouseEvent* e){if(e->button()!=Qt::LeftButton||pressSource_!=1)return;const int id=pressed_;const bool valid=id>=0&&id==hit(e->position().toPoint());cancelPress();if(valid)activate(id);}
 void GamepadLibrary::wheelEvent(QWheelEvent* e){cancelPress();const int delta=e->angleDelta().y()>0?-1:1;if(details_){detailScroll_=std::clamp(detailScroll_+delta*60,0,detailMaxScroll_);update();e->accept();return;}if(!keyboard_&&!actionsOpen_&&!rows_.isEmpty()){tabFocus_=-1;toolbar_=-1;const int old=selection();selection()=std::clamp(selection()+delta,0,int(rows_.size())-1);if(old!=selection())menu_->playSound(MenuSound::Move);ensureSelection();requestPictures();update();}menu_->usePointer();e->accept();}
-void GamepadLibrary::hideEvent(QHideEvent*){setMessage({});actionsOpen_=contextOpen_=viewsOpen_=systemsOpen_=false;details_=false;cancelPress();keyboard_=false;rebuild_.stop();catalog_.stopTransient();if(filePicker_){history_.clear();restoring_.reset();files_.clear();rows_.clear();hits_.clear();}}
-void GamepadLibrary::resizeEvent(QResizeEvent*){cancelPress();ensureSelection();requestPictures();}
+void GamepadLibrary::hideEvent(QHideEvent*){
+#ifdef Q_OS_ANDROID
+    closeTouchEditor();
+#endif
+    setMessage({});actionsOpen_=contextOpen_=viewsOpen_=systemsOpen_=false;details_=false;cancelPress();keyboard_=false;rebuild_.stop();catalog_.stopTransient();if(filePicker_){history_.clear();restoring_.reset();files_.clear();rows_.clear();hits_.clear();}}
+void GamepadLibrary::resizeEvent(QResizeEvent*){
+#ifdef Q_OS_ANDROID
+    positionTouchEditor();
+#endif
+    cancelPress();ensureSelection();requestPictures();}
 void GamepadLibrary::paintEvent(QPaintEvent*){
     textScroll_.beginPaint();descriptionScroll_.beginPaint();
     const auto scrollPaint=qScopeGuard([this]{textScroll_.endPaint();descriptionScroll_.endPaint();});
@@ -762,6 +847,9 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     }
     p.restore();
     if(keyboard_){
+#ifdef Q_OS_ANDROID
+        if(touchEditor_ && touchEditor_->isVisible())return;
+#endif
         const auto panel=keyboardRect();p.fillRect(panel,dark?QColor(21,29,39):QColor(229,236,242));
         p.fillRect(QRect(0,panel.top(),width(),2),OsdPalette::border());
         font(18,true);
@@ -818,7 +906,13 @@ void GamepadLibrary::editMedia(){
     }
     auto packs=settings_.value("library/artworkPacks").toStringList();
     auto* pack=new QPushButton(loc("Добавить локальный пак…"),&dialog);form->addRow(pack);
-    connect(pack,&QPushButton::clicked,&dialog,[&]{auto chosen=menu_->inputDialog(loc("Папка с паком обложек"),QDir::homePath(),2);if(!chosen.isEmpty()&&!packs.contains(chosen)&&packs.size()<32){packs<<chosen;pack->setText(loc("Паков: %1").arg(packs.size()));}});
+    connect(pack,&QPushButton::clicked,&dialog,[&]{
+#ifdef Q_OS_ANDROID
+        auto chosen=AndroidPad::importDirectory();
+#else
+        auto chosen=menu_->inputDialog(loc("Папка с паком обложек"),QDir::homePath(),2);
+#endif
+        if(!chosen.isEmpty()&&!packs.contains(chosen)&&packs.size()<32){packs<<chosen;pack->setText(loc("Паков: %1").arg(packs.size()));}});
     // Explicit removal is available without deleting artwork or source metadata.
     for(const auto& item:packs){auto* remove=new QPushButton(loc("Отключить пак: %1").arg(QFileInfo(item).fileName()),&dialog);form->addRow(remove);connect(remove,&QPushButton::clicked,&dialog,[&,item,remove]{packs.removeAll(item);remove->setEnabled(false);});}
     auto* buttons=new QDialogButtonBox(QDialogButtonBox::Save|QDialogButtonBox::Cancel,&dialog);form->addRow(buttons);

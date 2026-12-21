@@ -30,6 +30,10 @@ Book load(const QString& zoneRoot,const QString& imageRoot,const QByteArray& sha
     if(canceled && canceled())return {};
     // One direct lookup. Never enumerate other games' maps or maintain an index.
     QFile file(QDir(zoneRoot).filePath(hex+QStringLiteral(".pico-zones.json")));
+#ifdef Q_OS_ANDROID
+    if (useZones && !file.exists())
+        file.setFileName(QStringLiteral("assets:/pico-zones/")+hex+QStringLiteral(".pico-zones.json"));
+#endif
     if(useZones && file.exists()) {
         if(!file.open(QIODevice::ReadOnly) || file.size()>MaxMap) {
             result.error=QStringLiteral("Invalid Pico zone file");

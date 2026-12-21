@@ -11,6 +11,14 @@ case "$platform" in
     make_args=(platform=unix)
     if [[ $(uname -m) == x86_64 ]]; then use_drc=1; fi
     ;;
+  android)
+    extension=so
+    bin="${ANDROID_NDK_ROOT:?Set ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"
+    cc="$bin/aarch64-linux-android28-clang"
+    [[ -x "$cc" ]] || { echo "Missing NDK compiler: $cc" >&2; exit 1; }
+    make_args=(platform=unix HAVE_CDROM=0 "CC=$cc" "CXX=$cc++" "LD=$cc"
+      "AR=$bin/llvm-ar" "LDFLAGS=-Wl,-z,max-page-size=16384 -Wl,--undefined-version -Wl,--no-undefined")
+    ;;
   windows)
     extension=dll
     use_drc=1 # This target always uses the x86_64 MinGW compiler.
@@ -25,7 +33,7 @@ case "$platform" in
       }
     done
     ;;
-  *) echo "Usage: $0 linux|windows" >&2; exit 2 ;;
+  *) echo "Usage: $0 linux|windows|android" >&2; exit 2 ;;
 esac
 
 battery_patch="$root/tools/patches/genesis-plus-gx-battery.patch"

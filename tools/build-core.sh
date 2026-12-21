@@ -4,9 +4,9 @@ set -euo pipefail
 root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
 platform=${1:-}
 case "$platform" in
-  linux) extension=so ;;
+  linux|android) extension=so ;;
   windows) extension=dll ;;
-  *) echo "Usage: $0 linux|windows" >&2; exit 2 ;;
+  *) echo "Usage: $0 linux|windows|android" >&2; exit 2 ;;
 esac
 if [[ "${KEGA32X_FOUNDATION_ONLY:-0}" == 1 ]]; then
   echo 'A foundation-only core cannot be published as the application core.' >&2

@@ -8,6 +8,7 @@
 #include <QVector>
 #include <memory>
 #include <vector>
+#include "AndroidGl.h"
 
 class BlarggPass;
 class QOpenGLFramebufferObject;
@@ -88,6 +89,7 @@ private:
     std::vector<unsigned> lutTextures_, historyTextures_;
     std::vector<QSize> historySizes_;
     qint64 lutBytes_ = 0;
+    bool gles_ = false;
     int maxTexture_ = 0;
     bool canSrgb_ = false, resetHistory_ = true;
     quint64 lastFrame_ = 0;

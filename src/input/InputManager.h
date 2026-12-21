@@ -131,6 +131,9 @@ public:
     void setMenuNavigation(bool active, bool focused = true);
     bool menuNavigationActive() const;
     int menuNavigationOwner() const;
+#ifdef Q_OS_ANDROID
+    void setMobileButtons(unsigned buttons);
+#endif
     void poll(); // timer calls it; explicit for deterministic virtual joystick tests
 signals:
     void systemMenuRequested(); // SDL Guide: Xbox / PS / Home, independent of console mappings.

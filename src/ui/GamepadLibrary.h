@@ -25,6 +25,10 @@ public:
     void confirm(bool pressed, bool keyboard=false);
     void cancelPress();
     bool handleKey(QKeyEvent* event);
+#ifdef Q_OS_ANDROID
+    void addDocumentRoot(const QString& path);
+    bool atRoot() const { return !details_ && !keyboard_ && !actionsOpen_ && history_.isEmpty(); }
+#endif
     void refresh();
     void setMessage(const QString& message);
     Page page() const { return page_; }
@@ -33,6 +37,9 @@ public:
     GameLibrary* catalog() { return &catalog_; }
     void activateSelected();
 signals:
+#ifdef Q_OS_ANDROID
+    void chooseDocument(bool tree);
+#endif
     void backRequested();
     void openRequested(const QString& path, int member, const QString& memberName, qint64 memberSize);
     void missingPaths(const QStringList& paths);
@@ -76,6 +83,12 @@ private:
     QVector<Hit> hits_;
     bool filePicker_=false;
     QString pickerTitle_, outputName_;
+#ifdef Q_OS_ANDROID
+    class QLineEdit* touchEditor_=nullptr;
+    void openTouchEditor();
+    void closeTouchEditor();
+    void positionTouchEditor();
+#endif
     int pickerMode_=0; // 0 open, 1 save, 2 directory, 3 text
     bool secret_=false;
     QStringList pickerSuffixes_;

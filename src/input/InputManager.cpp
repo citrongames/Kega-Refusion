@@ -1,5 +1,6 @@
 #include "i18n/Localization.h"
 #include "InputManager.h"
+#include "ControllerTargets.h"
 
 #include <QElapsedTimer>
 #include <QJsonArray>
@@ -24,46 +25,8 @@ constexpr int targetCount = InputCommandEnd;
 constexpr int captureMilliseconds = 10000;
 constexpr int captureAxisThreshold = 16000;
 
-constexpr int mdTargets[] = {4, 5, 6, 7, 1, 0, 8, 10, 9, 11, 3, 2};
-constexpr int md3Targets[] = {4, 5, 6, 7, 1, 0, 8, 3};
-constexpr int smsTargets[] = {4, 5, 6, 7, 0, 8, 3};
-constexpr int sgTargets[] = {4, 5, 6, 7, 0, 8};
-constexpr int phaserTargets[] = {1, 2};
-constexpr int menacerTargets[] = {1, 0, 8, 3, 2};
-constexpr int justifierTargets[] = {1, 3, 2};
-constexpr int mouseTargets[] = {1, 0, 8, 3};
-constexpr int paddleTargets[] = {0};
-constexpr int sportsTargets[] = {0, 8, 3};
-ControllerType validControllerType(ConsoleProfile profile, ControllerType type) {
-    if (profile == ConsoleProfile::MegaDrive &&
-        (type == ControllerType::Menacer || type == ControllerType::Justifier ||
-         type == ControllerType::Mouse)) return type;
-    if (profile == ConsoleProfile::MasterSystem &&
-        (type == ControllerType::LightPhaser || type == ControllerType::Paddle || type == ControllerType::SportsPad)) return type;
-    return ControllerType::Pad;
-}
-struct TargetRange {
-    const int* first;
-    std::size_t count;
-    const int* begin() const { return first; }
-    const int* end() const { return first + count; }
-};
-TargetRange gameTargetRange(ConsoleProfile profile, bool sixButton = true,
-                            ControllerType type = ControllerType::Pad) {
-    switch (validControllerType(profile, type)) {
-    case ControllerType::LightPhaser: return {phaserTargets, 2};
-    case ControllerType::Menacer: return {menacerTargets, 5};
-    case ControllerType::Justifier: return {justifierTargets, 3};
-    case ControllerType::Mouse: return {mouseTargets, 4};
-    case ControllerType::Paddle: return {paddleTargets, 1};
-    case ControllerType::SportsPad: return {sportsTargets, 3};
-    case ControllerType::Pad: break;
-    }
-    if (profile == ConsoleProfile::MegaDrive)
-        return sixButton ? TargetRange{mdTargets, 12} : TargetRange{md3Targets, 8};
-    if (profile == ConsoleProfile::SG1000 || profile == ConsoleProfile::Pico) return {sgTargets, 6};
-    return {smsTargets, 7};
-}
+using ControllerTargets::gameTargetRange;
+using ControllerTargets::validControllerType;
 
 bool triggerAxis(SDL_GameController* controller, int axis) {
     if (!controller) return false;
@@ -316,6 +279,9 @@ struct InputManager::Impl {
     QSet<int> keys;
     std::array<std::array<std::array<bool, 2>, targetCount>, playerCount> axisHeld{};
     ConsoleProfile profile = ConsoleProfile::MegaDrive;
+#ifdef Q_OS_ANDROID
+    unsigned mobileButtons = 0;
+#endif
     bool sdlReady = false;
     bool initialScan = true;
     bool enabled = true;
@@ -1055,6 +1021,10 @@ struct InputManager::Impl {
             for (int target : gameTargetRange(profile, m.sixButton, inputSourceType(player)))
                 if (keys.contains(m.keyboardBinding(target, 0)) || keys.contains(m.keyboardBinding(target, 1)))
                     mask |= (1u << target);
+#ifdef Q_OS_ANDROID
+            if (player == 0 && enabled)
+                mask |= mobileButtons;
+#endif
             if ((!enabled && !backgroundGamepadActive) || capture || menuActive || !inputSourceConnected(player)) mask = 0;
             if(!player && picoPenEnabled && enabled && !capture && !menuActive) {
                 bool confirm=picoPenKeys[8]||picoPenKeys[9];
@@ -1264,7 +1234,7 @@ void InputManager::setMapping(ConsoleProfile profile, int player, const PlayerMa
         if (!gameplayTarget(target) || m.keyboard.value(target, 0) == defaults.keyboard.value(target, 0)) settings.remove(keyKey);
         else settings.setValue(keyKey, m.keyboard.value(target, 0));
         const QString secondPad = prefix + QStringLiteral("padSecondary/%1").arg(target);
-        if (m.padSecondary.value(target).kind == PadBinding::None) settings.remove(secondPad);
+        if (m.padSecondary.value(target) == defaults.padSecondary.value(target)) settings.remove(secondPad);
         else settings.setValue(secondPad, bindingText(m.padSecondary.value(target)));
         const QString secondKey = prefix + QStringLiteral("keySecondary/%1").arg(target);
         if (!gameplayTarget(target) || !m.keyboardSecondary.value(target)) settings.remove(secondKey);
@@ -1315,6 +1285,10 @@ PlayerMapping InputManager::defaultMapping(ConsoleProfile profile, int player) {
     m.aimSource = player == 2 ? AimSource::LeftStick : AimSource::Mouse;
     for (int target : gameTargets(profile)) m.pad[target] = automatic(target);
     m.pad[MenuCommand]=automatic(MenuCommand);
+#ifdef Q_OS_ANDROID
+    // Android often reserves Home. R2 is an ordinary editable secondary binding.
+    m.padSecondary[MenuCommand]={PadBinding::Axis,SDL_CONTROLLER_AXIS_TRIGGERRIGHT,1};
+#endif
     // Keep hidden Phaser trigger/reload defaults alongside the SMS pad bindings;
     // changing device type never destroys either set of assignments.
     if (profile == ConsoleProfile::MasterSystem) {
@@ -1979,6 +1953,13 @@ void InputManager::beginCapture(const QString& deviceKey, int player) {
 }
 void InputManager::cancelCapture() { d->cancelCapture(); }
 bool InputManager::capturing() const { return d->capture; }
+#ifdef Q_OS_ANDROID
+void InputManager::setMobileButtons(unsigned buttons) {
+    if (buttons == d->mobileButtons) return;
+    d->mobileButtons = buttons;
+    d->recompute();
+}
+#endif
 void InputManager::poll() {
     d->refreshDevices();
     d->updateCapture();

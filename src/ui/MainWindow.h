@@ -200,6 +200,12 @@ private:
     int settingsPage_ = 0;
     std::array<ControlsPage::ViewState, 5> controlsViewStates_{};
     QString dataPath_;
+#ifdef Q_OS_ANDROID
+    class AndroidPad* androidPad_ = nullptr;
+    bool androidAudioFocus_ = true;
+    bool androidDuck_ = false;
+    bool androidHidden_ = false, androidFlushed_ = false;
+#endif
     GameView* view_ = nullptr;
     GamepadMenu* gamepadMenu_ = nullptr;
     bool gamepadMode_ = false, gamepadMenuVisible_ = false;

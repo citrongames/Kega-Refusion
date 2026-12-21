@@ -1,5 +1,6 @@
 #include "BlarggPass.h"
 #include "BlarggKernel.h"
+#include "AndroidGl.h"
 
 #include <QOpenGLContext>
 #include <QOpenGLFramebufferObject>
@@ -119,7 +120,7 @@ bool BlarggPass::initialize(QString& error) {
                            : format.profile() == QSurfaceFormat::CoreProfile;
     QByteArray version = es ? (modern ? "#version 300 es\n" : "#version 100\n")
                             : (modern ? "#version 150\n" : "#version 120\n");
-    QByteArray precision = es ? "precision highp float;\nprecision highp int;\n" : "";
+    QByteArray precision = es ? "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n" : "";
     const QByteArray vertex = version + precision
         + (modern ? "in vec2 Position;\n" : "attribute vec2 Position;\n")
         + "void main() { gl_Position = vec4(Position * 2.0 - 1.0, 0.0, 1.0); }\n";

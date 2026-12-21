@@ -69,6 +69,9 @@ void initialize(const QString& applicationDirectory, const QString& dataDirector
     active.clear();
     languages.clear();
     const QStringList directories{
+#ifdef Q_OS_ANDROID
+        QStringLiteral("assets:/languages"),
+#endif
         QDir(applicationDirectory).filePath(QStringLiteral("languages")),
         QDir(dataDirectory).filePath(QStringLiteral("languages"))};
     QHash<QString, Catalog> catalogs;
@@ -99,6 +102,9 @@ void initialize(const QString& applicationDirectory, const QString& dataDirector
     if (currentCode != QLatin1String("en")) {
         const QString fileName = QStringLiteral("qtbase_%1.qm").arg(currentCode);
         const QStringList qtDirectories{
+#ifdef Q_OS_ANDROID
+            QStringLiteral("assets:/languages"),
+#endif
             QDir(dataDirectory).filePath(QStringLiteral("languages")),
             QDir(applicationDirectory).filePath(QStringLiteral("languages")),
             QLibraryInfo::path(QLibraryInfo::TranslationsPath)};

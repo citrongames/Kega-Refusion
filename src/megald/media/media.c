@@ -58,6 +58,16 @@ static uint16_t rd16(const unsigned char *b) { return (uint16_t)(b[0] | (unsigne
 static uint32_t rd32(const unsigned char *b) { return (uint32_t)rd16(b) | (uint32_t)rd16(b+2) << 16; }
 static uint64_t rd64(const unsigned char *b) { return (uint64_t)rd32(b) | (uint64_t)rd32(b+4) << 32; }
 static int range_ok(uint64_t off, uint64_t len, uint64_t size) { return off <= size && len <= size-off; }
+#if defined(__ANDROID__) && defined(KEGAREFUSION_32X)
+/* The separately loaded core has no Qt dependencies. The host resolves
+ * document-provider paths and hands over an owned seekable stream. */
+typedef FILE *(*android_media_opener)(const char *);
+static android_media_opener android_open_media;
+__attribute__((visibility("default")))
+void retro_kegarefusion_android_media_open(android_media_opener open_media) {
+  android_open_media = open_media;
+}
+#endif
 static FILE *open_utf8(const char *path) {
 #ifdef _WIN32
   int len;
@@ -68,6 +78,11 @@ static FILE *open_utf8(const char *path) {
   if (!wide) return NULL;
   if (!MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, path, -1, wide, len)) { free(wide); return NULL; }
   f=_wfopen(wide,L"rb"); free(wide); return f;
+#elif defined(__ANDROID__) && defined(KEGAREFUSION_32X)
+  return android_open_media ? android_open_media(path) : (path ? fopen(path, "rb") : NULL);
+#elif defined(__ANDROID__)
+  extern FILE *kega_android_open_media(const char *);
+  return kega_android_open_media(path);
 #else
   return path ? fopen(path,"rb") : NULL;
 #endif

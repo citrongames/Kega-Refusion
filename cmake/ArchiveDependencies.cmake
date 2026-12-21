@@ -1,6 +1,8 @@
 # Static libraries prepared by tools/prepare-archive.py. No archive runtime DLLs.
 if(WIN32)
     set(_archive_platform windows)
+elseif(ANDROID)
+    set(_archive_platform android)
 else()
     set(_archive_platform linux)
 endif()

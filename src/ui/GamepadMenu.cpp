@@ -231,7 +231,16 @@ void GamepadMenu::setDeviceHints(const QString& name, const QString& confirm,
     if (library_) library_->refresh();
     if (filePicker_) filePicker_->refresh();
 }
-qreal GamepadMenu::scale() const { return std::clamp(std::min(height()/720.0, width()/1100.0), 0.72, 2.5); }
+qreal GamepadMenu::scale() const {
+#ifdef Q_OS_ANDROID
+    // A short landscape window must still fit a preview, a selectable row
+    // and the footer. Qt reports logical pixels, even on a high-DPI phone.
+    const qreal minimum=std::min({0.72, height()/510.0, width()/800.0});
+#else
+    constexpr qreal minimum=0.72;
+#endif
+    return std::clamp(std::min(height()/720.0,width()/1100.0),minimum,2.5);
+}
 QRect GamepadMenu::targetPanelRect(int depth) const {
     return QRect((depth-firstDepth())*columnWidth(),0,columnWidth(),height());
 }

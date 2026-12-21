@@ -1,6 +1,11 @@
 #include "PicoWindows.h"
 #include "i18n/Localization.h"
 #include "MainWindow.h"
+#ifdef Q_OS_ANDROID
+#include "android/AndroidPad.h"
+#include "android/AndroidStorage.h"
+#include <QJniObject>
+#endif
 #include "GamepadMenu.h"
 #include "GamepadForm.h"
 #include "GamepadDialogs.h"
@@ -233,7 +238,13 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
       dataPath_(dataPath), smokeTest_(smokeTest) {
     setObjectName(QStringLiteral("mainWindow"));
     setWindowTitle(QStringLiteral("Kega Refusion"));
+#ifdef Q_OS_ANDROID
+    AndroidStorage::initialize(settings_);
+    if (!settings_.contains("emulation/rewindMemoryMiB"))
+        settings_.setValue("emulation/rewindMemoryMiB",64);
+#else
     setMinimumSize(640, 440);
+#endif
     resize(920, 620);
     setAcceptDrops(true);
     view_ = new GameView(this);
@@ -842,6 +853,9 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     });
     connect(picoWindows_, &PicoWindows::workspaceChanged,this,[this]{
         view_->setPicoPanelWidth(picoWindows_->workspaceWidth());
+#ifdef Q_OS_ANDROID
+        if(androidPad_) androidPad_->setPanelWidth(picoWindows_->workspaceWidth());
+#endif
         if(gamepadPicoAction_){gamepadPicoAction_->setVisible(picoWindows_->active());gamepadPicoAction_->setChecked(picoWindows_->workspaceOpen());}
         updatePicoHints();
         if(!gamepadMenuVisible_)restoreInputFocus();
@@ -946,10 +960,41 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     inputTimer_->setInterval(8);
     connect(inputTimer_, &QTimer::timeout, this, &MainWindow::updateInputEnabled);
     inputTimer_->start();
+#ifdef Q_OS_ANDROID
+    menuBar()->hide();
+    setGamepadMode(true);
+    connect(qApp,&QGuiApplication::applicationStateChanged,this,[this](Qt::ApplicationState state) {
+        if (state!=Qt::ApplicationActive) {
+            inputTimer_->stop();
+            androidPad_->release();
+            releaseInput(true);
+            session_.setBackgroundPaused(true);
+            audio_->clear();
+            if (netplay_->active() && state==Qt::ApplicationSuspended) netplay_->leaveSession();
+            if (state==Qt::ApplicationHidden || state==Qt::ApplicationSuspended)
+                androidHidden_=true;
+            // Android can reclaim a stopped process without another callback.
+            // Only flush changed cartridge/BRAM data, never create a save state.
+            if (!androidFlushed_) {
+                androidFlushed_=true;
+                session_.flushBattery();
+                settings_.sync();
+            }
+        } else {
+            if (androidHidden_ && session_.hasGame() && !gamepadMenuVisible_ && !netplay_->active() && !videoExporting_)
+                showGamepadMenu(true);
+            androidHidden_=androidFlushed_=false;
+            inputTimer_->start();
+            updateInputEnabled();
+            view_->update();
+        }
+    });
+#else
     if (settings_.value(QStringLiteral("ui/startInGamepadMode"), false).toBool())
         QTimer::singleShot(0, this, [this] { setGamepadMode(true); });
     if (settings_.value(QStringLiteral("window/fullscreen"), false).toBool())
         QTimer::singleShot(0, this, [this] { setFullscreenMode(true); });
+#endif
     qApp->installEventFilter(this);
 #ifdef Q_OS_WIN
     qApp->installNativeEventFilter(this);
@@ -986,6 +1031,10 @@ MainWindow::~MainWindow() {
     if (volumeSaveTimer_ && volumeSaveTimer_->isActive()) flushVolumePreference();
     if (netplay_) netplay_->leaveSession();
     inputTimer_->stop();
+#ifdef Q_OS_ANDROID
+    delete androidPad_;
+    androidPad_=nullptr;
+#endif
     session_.shutdown();
     // Join the PCM producer before stopping the audio worker.
     audio_->shutdown();
@@ -994,6 +1043,40 @@ MainWindow::~MainWindow() {
 
 void MainWindow::createGamepadMenu() {
     gamepadMenu_->configureLibrary(settings_,dataPath_);
+#ifdef Q_OS_ANDROID
+    androidPad_=new AndroidPad(view_,input_,gamepadMenu_,settings_);
+    connect(androidPad_,&AndroidPad::audioFocus,this,[this](bool available,bool duck) {
+        androidAudioFocus_=available;
+        androidDuck_=duck;
+        audio_->setVolume(duck ? volume_/4 : volume_);
+        audio_->setMuted(!available || muteAction_->isChecked());
+        if(!available) {
+            audio_->clear();
+            if (!netplay_->active() && !gamepadMenuVisible_) showGamepadMenu(true);
+        }
+    });
+    connect(androidPad_,&AndroidPad::rootBack,this,[this] {
+        if(session_.hasGame()) gamepadMenu_->navigate(MenuNavigation::Back);
+        else QJniObject(QNativeInterface::QAndroidApplication::context()).callMethod<void>("minimize");
+    });
+    connect(androidPad_,&AndroidPad::openMenu,this,[this]{
+        if(androidPad_->editing()) androidPad_->finishEditing();
+        else showGamepadMenu(true);
+    });
+    connect(androidPad_,&AndroidPad::editLayout,this,[this]{
+        if (session_.hasGame() && !netplay_->active()) showGamepadMenu(false);
+    });
+    connect(gamepadMenu_->library(),&GamepadLibrary::chooseDocument,androidPad_,&AndroidPad::chooseDocument);
+    connect(androidPad_,&AndroidPad::documentChosen,this,[this](const QString& uri,const QString& name,bool tree){
+        const QString path=AndroidStorage::mount(settings_,uri,name,tree);
+        if(path.isEmpty()) {
+            gamepadMenu_->library()->setMessage(Localization::text(QStringLiteral("Нет доступа к файлу или папке")));
+            return;
+        }
+        if (tree) gamepadMenu_->library()->addDocumentRoot(path);
+        else openRom(path,true);
+    });
+#endif
     gamepadMenu_->library()->setMediaRoot(DataFolders::path(dataPath_,QStringLiteral("library-media")));
     connect(gamepadMenu_->library(),&GamepadLibrary::openRequested,this,[this](const QString& path,int member,const QString& name,qint64 size) {
         if(loading_||moviePending_||videoExporting_)return;
@@ -1079,7 +1162,11 @@ void MainWindow::createGamepadMenu() {
     connect(confirmYes,&QAction::triggered,this,[this]{close();});
     auto* image=new QMenu(Localization::text(QStringLiteral("Изображение")),this);
     image->setObjectName(QStringLiteral("gamepadImageMenu"));
+#ifdef Q_OS_ANDROID
+    androidPad_->configureMenu(image);
+#else
     image->addAction(fullscreenAction_);
+#endif
     image->addMenu(findChild<QMenu*>(QStringLiteral("aspectMenu")));
     image->addAction(findChild<QAction*>(QStringLiteral("integerScaleAction")));
     auto* shaders=new QMenu(Localization::text(QStringLiteral("Шейдер")),image);
@@ -1152,7 +1239,9 @@ void MainWindow::createGamepadMenu() {
     gamepadMenu_->addEntry(gamepadThemeAction_,1,true);
     gamepadMenu_->setTheme(GamepadMenu::Theme(std::clamp(settings_.value(QStringLiteral("ui/gamepadTheme"),0).toInt(),0,2)));
     connect(gamepadThemeAction_,&QAction::triggered,this,[this]{setGamepadTheme((int(gamepadMenu_->theme())+1)%3);});
+#ifndef Q_OS_ANDROID
     add(QStringLiteral("Настольный режим"), 1, [this] { setGamepadMode(false); });
+#endif
     gamepadMenu_->addEntry(gamepadExitAction, 1);
     connect(gamepadMenu_, &GamepadMenu::activated, this, [this](QAction* action) {
         if (!action || !action->isEnabled() || loading_ || moviePending_ || (videoExporting_ && action!=videoStopAction_)) return;
@@ -1280,6 +1369,9 @@ void MainWindow::refreshGamepadMenu() {
     gamepadVolumeAction_->setText(Localization::text(QStringLiteral("Громкость: %1%")).arg(volume_));
 }
 void MainWindow::setGamepadMode(bool enabled) {
+#ifdef Q_OS_ANDROID
+    if (!enabled) return;
+#endif
     if (gamepadMode_ == enabled) return;
     gamepadMode_ = enabled;
     picoWindows_->setGamepadMode(enabled,view_);
@@ -1301,7 +1393,13 @@ void MainWindow::restoreInputFocus() {
 void MainWindow::showGamepadMenu(bool visible) {
     visible = visible && gamepadMode_;
     if (gamepadMenuVisible_ == visible) return;
+#ifdef Q_OS_ANDROID
+    if (visible && androidPad_->editing()) { androidPad_->finishEditing(); return; }
+#endif
     gamepadMenuVisible_ = visible;
+#ifdef Q_OS_ANDROID
+    androidPad_->setPlaying(!visible && session_.hasGame());
+#endif
     picoWindows_->setWorkspaceSuspended(visible);
     input_->setMenuNavigation(visible, isActiveWindow() || input_->backgroundGamepadEnabled());
     releaseInput(true);
@@ -1321,8 +1419,11 @@ void MainWindow::showGamepadMenu(bool visible) {
     } else { gamepadMenu_->hide(); gamepadMenu_->clearBackground(); restoreInputFocus(); }
     // Only the existing background-pause reason belongs to this menu.
     // Manual/debugger pauses remain intact, and online sessions continue.
-    session_.setBackgroundPaused(!videoExporting_ && !netplay_->active() &&
-        (visible || menuPauseActive_ || QApplication::activeModalWidget() || QApplication::activePopupWidget()));
+    bool pause=visible || menuPauseActive_ || QApplication::activeModalWidget() || QApplication::activePopupWidget();
+#ifdef Q_OS_ANDROID
+    pause |= androidPad_->editing() || QApplication::applicationState()!=Qt::ApplicationActive;
+#endif
+    session_.setBackgroundPaused(!videoExporting_ && !netplay_->active() && pause);
 }
 
 void MainWindow::buildMenus() {
@@ -1836,7 +1937,11 @@ void MainWindow::buildMenus() {
     audio_->setMuted(muteAction_->isChecked());
     view_->setMutedStatus(muteAction_->isChecked());
     connect(muteAction_, &QAction::toggled, this, [this](bool muted) {
+#ifdef Q_OS_ANDROID
+        audio_->setMuted(muted || !androidAudioFocus_);
+#else
         audio_->setMuted(muted);
+#endif
         view_->setMutedStatus(muted);
         settings_.setValue(QStringLiteral("audio/muted"), muted);
     });
@@ -2712,7 +2817,11 @@ void MainWindow::setVolume(int value) {
     value = qBound(0, value, 100);
     if (value == volume_) return;
     volume_ = value;
+#ifdef Q_OS_ANDROID
+    audio_->setVolume(androidDuck_ ? value/4 : value);
+#else
     audio_->setVolume(value);
+#endif
     view_->showOsd(Localization::text(QStringLiteral("Громкость: %1%"))
                        .arg(value), 1200, QStringLiteral("volume"));
     emit volumeChanged(value);
@@ -2926,7 +3035,11 @@ void MainWindow::editSettings(int initialPage) {
     auto* startupGamepad = new QCheckBox(Localization::text(QStringLiteral("Запускать в интерфейсе для геймпада")), &dialog);
     startupGamepad->setObjectName(QStringLiteral("startupGamepadMode"));
     startupGamepad->setChecked(settings_.value(QStringLiteral("ui/startInGamepadMode"), false).toBool());
+#ifdef Q_OS_ANDROID
+    startupGamepad->hide();
+#else
     general->addRow(startupGamepad);
+#endif
     auto* gamepadTheme=new QComboBox(&dialog);
     gamepadTheme->setObjectName(QStringLiteral("gamepadTheme"));
     gamepadTheme->addItem(Localization::text(QStringLiteral("Автоматически")));
@@ -3396,6 +3509,15 @@ void MainWindow::editSettings(int initialPage) {
     pages->addWidget(biosPlaceholder);
     bool biosCreated = false;
     const auto createBiosPage = [this, &dialog, pages, biosPlaceholder, addPage] {
+        const auto importFolder=[&dialog](const QString& title) {
+#ifdef Q_OS_ANDROID
+            Q_UNUSED(dialog);
+            Q_UNUSED(title);
+            return AndroidPad::importDirectory();
+#else
+            return GamepadDialogs::getExistingDirectory(&dialog,title,QDir::homePath());
+#endif
+        };
         auto* bios = addPage(QStringLiteral("BIOS"),
             Localization::text(QStringLiteral("BIOS Sega CD и MegaLD, дополнительные BIOS Mega Drive и 32X.")));
         const auto reportBiosImport = [&dialog](const QString& title, const QStringList& imported,
@@ -3469,9 +3591,8 @@ void MainWindow::editSettings(int initialPage) {
         mdLayout->addLayout(mdActions);
         bios->addRow(mdGroup);
         connect(checkMd, &QPushButton::clicked, &dialog, refreshMdBios);
-        connect(importMd, &QPushButton::clicked, &dialog, [this, &dialog, refreshMdBios, reportBiosImport] {
-            const auto source = GamepadDialogs::getExistingDirectory(
-                &dialog, Localization::text(QStringLiteral("Папка с BIOS Mega Drive")), QDir::homePath());
+        connect(importMd, &QPushButton::clicked, &dialog, [this, importFolder, refreshMdBios, reportBiosImport] {
+            const auto source = importFolder(Localization::text(QStringLiteral("Папка с BIOS Mega Drive")));
             if (source.isEmpty()) return;
             QString error;
             const auto imported = MegaDriveBios::importDirectory(source, dataPath_, error);
@@ -3538,9 +3659,8 @@ void MainWindow::editSettings(int initialPage) {
         bios->addRow(cdGroup);
         connect(checkCd, &QPushButton::clicked, &dialog, refreshCdBios);
         connect(importCd, &QPushButton::clicked, &dialog,
-                [this, &dialog, refreshCdBios, reportBiosImport] {
-            const QString source = GamepadDialogs::getExistingDirectory(
-                &dialog, Localization::text(QStringLiteral("Папка с BIOS Sega CD")), QDir::homePath());
+                [this, importFolder, refreshCdBios, reportBiosImport] {
+            const QString source = importFolder(Localization::text(QStringLiteral("Папка с BIOS Sega CD")));
             if (source.isEmpty()) return;
             QString error;
             const QStringList imported = SegaCdBios::importDirectory(source, dataPath_, error);
@@ -3576,8 +3696,8 @@ void MainWindow::editSettings(int initialPage) {
         importLd->setObjectName(QStringLiteral("importLdBios")); ldActions->addWidget(importLd); ldActions->addStretch();
         ldLayout->addLayout(ldActions); bios->addRow(ldGroup);
         connect(checkLd,&QPushButton::clicked,&dialog,refreshLdBios);
-        connect(importLd,&QPushButton::clicked,&dialog,[this,&dialog,refreshLdBios,reportBiosImport] {
-            const auto source=GamepadDialogs::getExistingDirectory(&dialog,Localization::text(QStringLiteral("Папка с BIOS MegaLD")),QDir::homePath());
+        connect(importLd,&QPushButton::clicked,&dialog,[this, importFolder,refreshLdBios,reportBiosImport] {
+            const auto source=importFolder(Localization::text(QStringLiteral("Папка с BIOS MegaLD")));
             if (source.isEmpty()) return;
             QString error; const auto imported=SegaLdBios::importDirectory(source,dataPath_,error);
             refreshLdBios();
@@ -3625,9 +3745,8 @@ void MainWindow::editSettings(int initialPage) {
         bios->addRow(x32Group);
         connect(check32x, &QPushButton::clicked, &dialog, refresh32xBios);
         connect(import32x, &QPushButton::clicked, &dialog,
-                [this, &dialog, refresh32xBios, reportBiosImport] {
-            const QString source = GamepadDialogs::getExistingDirectory(
-                &dialog, Localization::text(QStringLiteral("Папка с BIOS 32X")), QDir::homePath());
+                [this, importFolder, refresh32xBios, reportBiosImport] {
+            const QString source = importFolder(Localization::text(QStringLiteral("Папка с BIOS 32X")));
             if (source.isEmpty()) return;
             QString error;
             const QStringList imported = Sega32xBios::importDirectory(source, dataPath_, error);
@@ -4533,6 +4652,13 @@ void MainWindow::updatePicoHints() {
 }
 
 void MainWindow::updateInputEnabled() {
+#ifdef Q_OS_ANDROID
+    if (QApplication::applicationState()!=Qt::ApplicationActive || (androidPad_ && androidPad_->editing())) {
+        input_->setEnabled(false);
+        session_.setBackgroundPaused(true);
+        return;
+    }
+#endif
     if (gamepadMenuVisible_) {
         // A disabled desktop menu (e.g. during video export) also gates the
         // alternative presentation, even when individual QActions stay enabled.
@@ -4907,6 +5033,10 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (event->type() != QEvent::KeyPress && event->type() != QEvent::KeyRelease &&
         event->type() != QEvent::ShortcutOverride)
         return QMainWindow::eventFilter(watched, event);
+#ifdef Q_OS_ANDROID
+    if (watched==QApplication::focusWidget() && watched->property("kegaTouchEditor").toBool())
+        return QMainWindow::eventFilter(watched,event);
+#endif
     // Let the Pico keyboard accessory consume keys before pad bindings and
     // emulator shortcuts, regardless of application event-filter order.
     if (picoWindows_ && picoWindows_->keyboardInput())

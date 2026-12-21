@@ -99,8 +99,13 @@ class ShaderView final : public QOpenGLWidget, protected QOpenGLFunctions {
 public:
     explicit ShaderView(GameView* owner) : QOpenGLWidget(owner), owner_(owner) {
         QSurfaceFormat format;
+#ifdef Q_OS_ANDROID
+        format.setRenderableType(QSurfaceFormat::OpenGLES);
+        format.setVersion(3, 0);
+#else
         format.setRenderableType(QSurfaceFormat::OpenGL);
         format.setVersion(2, 1);
+#endif
         format.setProfile(QSurfaceFormat::NoProfile);
         format.setSwapInterval(1);
         format.setDepthBufferSize(0);
@@ -183,8 +188,8 @@ protected:
             initialized_ = false;
             doneCurrent();
         }, Qt::DirectConnection);
-        if (context()->isOpenGLES()) {
-            failed(QStringLiteral("Desktop OpenGL 2.1 or newer is required for GLSL video shaders."));
+        if (context()->isOpenGLES() && context()->format().majorVersion() < 3) {
+            failed(QStringLiteral("OpenGL ES 3.0 or newer is required for GLSL video shaders."));
             return;
         }
         QString error;

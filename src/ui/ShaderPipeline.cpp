@@ -1,4 +1,5 @@
 #include "ShaderPipeline.h"
+#include <utility>
 #include "BlarggPass.h"
 #include "BlarggKernel.h"
 
@@ -103,7 +104,12 @@ bool ShaderPipeline::compile(const QByteArray& source, std::unique_ptr<Program>&
     const auto format = QOpenGLContext::currentContext()->format();
     const int glVersion = format.majorVersion() * 100 + format.minorVersion() * 10;
     std::vector<QByteArray> directives;
-    if (match.hasMatch()) {
+    if (gles_) {
+        // Legacy RetroArch VERTEX/FRAGMENT sources use the GLSL ES 1.00
+        // vocabulary. Modern sources already select in/out via __VERSION__.
+        const int versionNumber = match.captured().section(QLatin1Char(' '), 1, 1).toInt();
+        directives.push_back(versionNumber >= 130 ? "#version 300 es" : "#version 100");
+    } else if (match.hasMatch()) {
         directives.push_back(match.captured().trimmed().toUtf8());
     } else if (glVersion >= 300) {
         // RetroArch glcore starts at 130; newer compatibility GLSL accepts
@@ -119,6 +125,7 @@ bool ShaderPipeline::compile(const QByteArray& source, std::unique_ptr<Program>&
     code.remove(QRegularExpression(QStringLiteral("^\\s*#pragma\\s+parameter[^\\n]*"),
                                    QRegularExpression::MultilineOption));
     QByteArray definitions = "#define PARAMETER_UNIFORM\n#define _HAS_ORIGINALASPECT_UNIFORMS\n";
+    if (gles_) definitions += "precision highp float;\nprecision highp int;\nprecision highp sampler2D;\n";
     for (const auto& pass : preset_.passes)
         if (!pass.alias.isEmpty()) definitions += "#define " + pass.alias.toUtf8() + "_ALIAS\n";
 
@@ -249,6 +256,11 @@ bool ShaderPipeline::compile(const QByteArray& source, std::unique_ptr<Program>&
 
 bool ShaderPipeline::initialize(const ShaderPreset& preset, QString& error) {
     initializeOpenGLFunctions();
+    auto* context = QOpenGLContext::currentContext();
+    gles_ = context->isOpenGLES();
+    const bool missingBorder = gles_ && context->format().version() < qMakePair(3,2) &&
+        !context->hasExtension("GL_EXT_texture_border_clamp") &&
+        !context->hasExtension("GL_OES_texture_border_clamp");
     if (preset.blarggFilter && (preset.blarggFilter < 2 || preset.blarggFilter > 4 ||
                                 !preset.passes.isEmpty() || !preset.path.isEmpty()))
         return fail(error, QStringLiteral("Invalid built-in Blargg preset."));
@@ -256,12 +268,25 @@ bool ShaderPipeline::initialize(const ShaderPreset& preset, QString& error) {
         preset.feedbackPass < -1 || preset.feedbackPass >= preset.passes.size())
         return fail(error, QStringLiteral("Invalid GLSL pass count or feedback pass."));
     preset_ = preset;
+    if (missingBorder) {
+        for (auto& pass : preset_.passes) {
+            if (pass.wrap != GL_CLAMP_TO_BORDER) continue;
+            // Nearest-neighbor passes can supply their own exact transparent
+            // border when the GPU lacks the border-clamp extension.
+            if (pass.linear || !pass.source.contains("#ifdef KEGA_SOFTWARE_BORDER"))
+                return fail(error,QStringLiteral("This shader requires clamp-to-border support."));
+            pass.wrap = GL_CLAMP_TO_EDGE;
+            pass.source.prepend("#define KEGA_SOFTWARE_BORDER 1\n");
+        }
+        for (const auto& lut : preset.textures)
+            if (lut.wrap == GL_CLAMP_TO_BORDER)
+                return fail(error,QStringLiteral("This LUT requires clamp-to-border support."));
+    }
     glGetIntegerv(GL_MAX_TEXTURE_SIZE, &maxTexture_);
-    auto* context = QOpenGLContext::currentContext();
     canSrgb_ = context->format().majorVersion() >= 3 || context->hasExtension("GL_EXT_framebuffer_sRGB")
         || context->hasExtension("GL_ARB_framebuffer_sRGB");
     int history = 0;
-    for (const ShaderPass& pass : preset.passes) {
+    for (const ShaderPass& pass : std::as_const(preset_.passes)) {
         if (pass.srgb && !pass.floating && !canSrgb_)
             return fail(error, QStringLiteral("This GPU does not support sRGB framebuffer writes."));
         std::unique_ptr<Program> program;
@@ -506,7 +531,7 @@ bool ShaderPipeline::render(const QImage& frame, unsigned framebuffer, const QSi
     // Like RetroArch, keep the top row at v=0 for source images, LUTs and intermediate
     // targets. The display pass selects screen-facing vertices. RGB32 normally uploads without a copy.
 #if Q_BYTE_ORDER == Q_LITTLE_ENDIAN
-    const bool uploadBgra = frame.format() == QImage::Format_RGB32;
+    const bool uploadBgra = !gles_ && frame.format() == QImage::Format_RGB32;
 #else
     const bool uploadBgra = false;
 #endif
@@ -533,10 +558,22 @@ bool ShaderPipeline::render(const QImage& frame, unsigned framebuffer, const QSi
     }
     glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
     if (inputMips) glGenerateMipmap(GL_TEXTURE_2D);
-    const auto allocate = [](const ShaderPass& pass, QSize size) {
+    const auto allocate = [this](const ShaderPass& pass, QSize size) {
         QOpenGLFramebufferObjectFormat format;
-        format.setInternalTextureFormat(passFormat(pass));
-        return std::make_unique<QOpenGLFramebufferObject>(size, format);
+        // Qt 6.4 passes GL_UNSIGNED_BYTE even for GL_RGBA32F on ES.
+        // Re-specify the attached color texture with the required data type.
+        const bool floatEs = gles_ && pass.floating;
+        format.setInternalTextureFormat(floatEs ? GL_RGBA8 : passFormat(pass));
+        auto target = std::make_unique<QOpenGLFramebufferObject>(size, format);
+        if (floatEs && target->isValid()) {
+            target->bind();
+            glBindTexture(GL_TEXTURE_2D, target->texture());
+            glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,size.width(),size.height(),0,GL_RGBA,GL_FLOAT,nullptr);
+            if (glGetError() != GL_NO_ERROR ||
+                glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+                target.reset();
+        }
+        return target;
     };
     if (preset_.feedbackPass >= 0) {
         const size_t index = size_t(preset_.feedbackPass);
@@ -544,7 +581,7 @@ bool ShaderPipeline::render(const QImage& frame, unsigned framebuffer, const QSi
         if (!feedbackBuffer_ || feedbackBuffer_->size() != feedbackSize_) {
             feedbackBuffer_.reset();
             feedbackBuffer_ = allocate(preset_.passes[preset_.feedbackPass], feedbackSize_);
-            if (!feedbackBuffer_->isValid() || !feedbackBuffer_->bind())
+            if (!feedbackBuffer_ || !feedbackBuffer_->isValid() || !feedbackBuffer_->bind())
                 return fail(error, QStringLiteral("Cannot allocate shader feedback buffer."));
             glClearColor(0, 0, 0, 0);
             glClear(GL_COLOR_BUFFER_BIT);
@@ -568,18 +605,18 @@ bool ShaderPipeline::render(const QImage& frame, unsigned framebuffer, const QSi
         auto& buffer = buffers_[size_t(i)];
         if (!buffer) {
             buffer = allocate(pass, output);
-            if (!buffer->isValid())
+            if (!buffer || !buffer->isValid())
                 return fail(error, QStringLiteral("GPU cannot create the requested framebuffer for pass %1.").arg(i + 1));
         }
         buffer->bind();
         // Passes may discard fragments or draw a smaller quad. Never expose a previous frame there.
         glClear(GL_COLOR_BUFFER_BIT);
-        if (pass.srgb && !pass.floating) glEnable(GL_FRAMEBUFFER_SRGB);
+        if (!gles_ && pass.srgb && !pass.floating) glEnable(GL_FRAMEBUFFER_SRGB);
         glViewport(0, 0, output.width(), output.height());
         draw(*programs_[size_t(i)], source, input, output,
              pass.frameCountMod ? frameCount % pass.frameCountMod : frameCount, direction, pass.linear, pass.wrap,
              usesSpriteOwnership && i == 0 ? int(hasSpriteOwnership) : -1, pass.mipmap);
-        if (pass.srgb && !pass.floating) glDisable(GL_FRAMEBUFFER_SRGB);
+        if (!gles_ && pass.srgb && !pass.floating) glDisable(GL_FRAMEBUFFER_SRGB);
         source = buffer->texture();
         if (i + 1 < preset_.passes.size() && preset_.passes[i + 1].mipmap) {
             glBindTexture(GL_TEXTURE_2D, source);

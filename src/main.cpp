@@ -1,12 +1,16 @@
 #include "i18n/Localization.h"
 #include "core/EmulationSession.h"
 #include "ui/MainWindow.h"
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
 #include "ui/LinuxDesktopEntry.h"
 #endif
 #include "update/UpdateInstaller.h"
 
 #include <QApplication>
+#ifdef Q_OS_ANDROID
+#include <QJniObject>
+#include <QStandardPaths>
+#endif
 #include <QCommandLineOption>
 #include <QCommandLineParser>
 #include <QDir>
@@ -27,6 +31,7 @@
 #include <vector>
 #endif
 
+#ifndef Q_OS_ANDROID
 namespace {
 QString executableDirectory() {
 #ifdef Q_OS_WIN
@@ -68,7 +73,7 @@ void configurePluginPaths() {
         // A deployed package is self-contained. System Qt multimedia plugins
         // can depend on a different/full FFmpeg and must not be mixed into it.
         QCoreApplication::setLibraryPaths({bundled});
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
         // Use the portal from this Qt kit; the desktop supplies the actual picker.
         // Host platform-theme plugins may use an incompatible Qt ABI.
         if (QFileInfo::exists(QDir(bundled).filePath(
@@ -84,11 +89,17 @@ void configurePluginPaths() {
     QCoreApplication::setLibraryPaths(paths);
 }
 }
+#endif
 
 int main(int argc, char* argv[]) {
-    configurePluginPaths(); // The platform plugin loads in QApplication's constructor.
+#ifndef Q_OS_ANDROID
+    configurePluginPaths();
+#endif
+#ifdef Q_OS_ANDROID
+    qputenv("ANDROID_OPENSSL_SUFFIX","_3");
+#endif
     QApplication app(argc, argv);
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     QGuiApplication::setDesktopFileName(QStringLiteral("io.github.citrongames.KegaRefusion"));
 #endif
     // Select before achievements or any other SSL client initializes a backend.
@@ -99,7 +110,14 @@ int main(int argc, char* argv[]) {
     QApplication::setApplicationVersion(QStringLiteral(KEGA_VERSION));
     QApplication::setOrganizationName(QStringLiteral("Kega Refusion"));
     app.setWindowIcon(QIcon(QStringLiteral(":/icons/app.png")));
+#ifdef Q_OS_ANDROID
+    const QString appDirectory = QStandardPaths::writableLocation(QStandardPaths::AppDataLocation);
+    const auto media = QJniObject(QNativeInterface::QAndroidApplication::context())
+        .callObjectMethod("mediaDirectory","()Ljava/lang/String;").toString();
+    if (!media.isEmpty()) qputenv("KEGA_ANDROID_MEDIA",media.toUtf8());
+#else
     const QString appDirectory = QCoreApplication::applicationDirPath();
+#endif
     Localization::initialize(appDirectory,
         QDir(appDirectory).filePath(QStringLiteral("data")));
 
@@ -146,6 +164,12 @@ int main(int argc, char* argv[]) {
                                  Localization::text(QStringLiteral("Необязательный путь к игре")));
     parser.process(app);
 
+#ifdef Q_OS_ANDROID
+    const auto info = QJniObject(QNativeInterface::QAndroidApplication::context()).callObjectMethod(
+        "getApplicationInfo", "()Landroid/content/pm/ApplicationInfo;");
+    const QString libDir = info.getObjectField<jstring>("nativeLibraryDir").toString();
+    const QString corePath = QDir(libDir).filePath(QStringLiteral("libgenesis_plus_gx_libretro.so"));
+#else
 #ifdef Q_OS_WIN
     const QString defaultCore = QStringLiteral("genesis_plus_gx_libretro.dll");
 #else
@@ -156,6 +180,7 @@ int main(int argc, char* argv[]) {
             ? parser.value(coreOption)
             : QDir(appDirectory).filePath(QStringLiteral("cores/") + defaultCore))
                                  .absoluteFilePath();
+#endif
     const QString dataPath = QFileInfo(
         parser.isSet(dataOption)
             ? parser.value(dataOption)
@@ -169,7 +194,7 @@ int main(int argc, char* argv[]) {
         return 2;
     }
 
-#ifdef Q_OS_LINUX
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     if (QGuiApplication::platformName().startsWith(QLatin1String("wayland")))
         installLinuxDesktopEntry(appDirectory);
 #endif
@@ -214,6 +239,9 @@ int main(int argc, char* argv[]) {
     }
 
     MainWindow window(session, dataPath, smokeTest);
+#ifdef Q_OS_ANDROID
+    window.showFullScreen();
+#else
     window.show();
     if (!smokeTest && !parser.isSet(performanceOption)) {
         QTimer::singleShot(0, &window, [&window] {
@@ -231,6 +259,7 @@ int main(int argc, char* argv[]) {
         });
         QTimer::singleShot(1500, &window, [&window] { window.checkForUpdates(false); });
     }
+#endif
     if (parser.isSet(performanceOption)) {
         QTimer::singleShot(500, &app,[&] {
             if (auto* gpu = window.findChild<QOpenGLWidget*>(QStringLiteral("gpuVideo")))

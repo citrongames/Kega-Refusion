@@ -222,6 +222,9 @@ void GameLibrary::browse(const QString& directory,const QStringList& suffixes,co
             };
             add(QDir::homePath());
             for(const auto& path:shortcuts){if(job->cancel)break;add(path);}
+#ifdef Q_OS_ANDROID
+            add(qEnvironmentVariable("KEGA_ANDROID_MEDIA"));
+#else
             if(!job->cancel)for(const auto& drive:QDir::drives())add(drive.absoluteFilePath());
 #ifdef Q_OS_LINUX
             QSet<QByteArray> devices;
@@ -242,6 +245,7 @@ void GameLibrary::browse(const QString& directory,const QStringList& suffixes,co
 #endif
                 add(storage.rootPath());
             }
+#endif
         } else {
             const QFileInfo dir(directory);
             if(!dir.isDir()||!dir.isReadable())job->error=QStringLiteral("Папка недоступна.");

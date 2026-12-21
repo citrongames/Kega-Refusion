@@ -703,10 +703,19 @@ vec3 admixS( float A, float B, float C, float D, float E, float F, float G, floa
 
 //**************************************************************************************************zz**
 
+#ifdef KEGA_SOFTWARE_BORDER
+vec3 fetchWithBorder(vec2 uv)
+{
+    if (any(lessThan(uv,vec2(0.0))) || any(greaterThanEqual(uv,vec2(1.0)))) return vec3(0.0);
+    return texture2D(Texture,uv).rgb;
+}
+#define srcf(c,d) fetchWithBorder(vTexCoord + vec2(c,d) * texelSize)
+#else
+#define srcf(c,d) texture2D(Texture, vTexCoord + vec2(c,d) * texelSize).rgb
+#endif
 void main()
 {
     vec2 texelSize = 1.0 / TextureSize;
-#define srcf(c,d) texture2D(Texture, vTexCoord + vec2(c,d) * texelSize).rgb
 #define src(c,d) packColor(srcf(c,d))
 
 	vec3 vE = srcf(0.0, 0.0);

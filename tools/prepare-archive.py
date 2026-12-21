@@ -123,7 +123,7 @@ def limit_decoders(directory):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--platform", choices=("linux", "windows"), required=True)
+    parser.add_argument("--platform", choices=("linux", "windows", "android"), required=True)
     args = parser.parse_args()
     prefix = DEPS / "archive" / args.platform
     stamp = prefix / "build-id"
@@ -141,6 +141,10 @@ def main():
               "-DBUILD_SHARED_LIBS=OFF", "-DBUILD_TESTING=OFF"]
     if args.platform == "windows":
         common += ["-DCMAKE_TOOLCHAIN_FILE=" + str(ROOT / "cmake/mingw-w64-x86_64.cmake")]
+    if args.platform == "android":
+        common += ["-DCMAKE_TOOLCHAIN_FILE=" + os.environ["ANDROID_NDK_ROOT"] + "/build/cmake/android.toolchain.cmake",
+                   "-DANDROID_ABI=arm64-v8a", "-DANDROID_PLATFORM=android-28", "-DCMAKE_POSITION_INDEPENDENT_CODE=ON",
+                   "-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=ONLY", "-DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=ON"]
     def build(name, options):
         output = DEPS / "archive-build" / args.platform / name
         subprocess.run(["cmake", "-S", str(directories[name]), "-B", str(output)]

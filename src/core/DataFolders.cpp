@@ -15,7 +15,11 @@ using Folders = QMap<QString, QString>;
 const QString platformGroup = QStringLiteral("folders/windows/");
 constexpr auto pathCase = Qt::CaseInsensitive;
 #else
+#ifdef Q_OS_ANDROID
+const QString platformGroup = QStringLiteral("folders/android/");
+#else
 const QString platformGroup = QStringLiteral("folders/linux/");
+#endif
 constexpr auto pathCase = Qt::CaseSensitive;
 #endif
 const QString relativeGroup = QStringLiteral("folders/relative/");
@@ -110,10 +114,19 @@ QStringList DataFolders::categories() {
 }
 
 QString DataFolders::defaultSetting(const QString& dataRoot, const QString& category) {
+#ifdef Q_OS_ANDROID
+    Q_UNUSED(dataRoot);
+    // Keep application-private settings, identities and save memory internal.
+    // User-provided assets and recordings can also be transferred via USB.
+    const auto media = qEnvironmentVariable("KEGA_ANDROID_MEDIA");
+    if (!media.isEmpty() && category != "saves" && category != "states")
+        return QDir(media).filePath(category);
+#else
     if (category == QLatin1String("shaders") || category == QLatin1String("scripts") || category == QLatin1String("pico-zones") || category == QLatin1String("library-media")) {
         const QString bundled = QDir(QCoreApplication::applicationDirPath()).filePath(category);
         return QDir(dataRoot).relativeFilePath(bundled);
     }
+#endif
     return category;
 }
 

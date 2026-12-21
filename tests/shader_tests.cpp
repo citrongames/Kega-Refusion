@@ -671,12 +671,14 @@ int main(int argc, char** argv) {
             return 0;
         }
         QSurfaceFormat format;
-        format.setRenderableType(QSurfaceFormat::OpenGL);
-        format.setVersion(2, 1);
+        const bool es = app.arguments().contains(QStringLiteral("--gles"));
+        format.setRenderableType(es ? QSurfaceFormat::OpenGLES : QSurfaceFormat::OpenGL);
+        format.setVersion(es ? 3 : 2, es ? 0 : 1);
         format.setDepthBufferSize(0);
         QOpenGLContext context;
         context.setFormat(format);
         require(context.create(), "native OpenGL context unavailable (use --parser-only on headless platforms)");
+        require(!es || context.isOpenGLES(), "The GLES test requires a real ES context");
         QOffscreenSurface surface;
         surface.setFormat(context.format());
         surface.create();

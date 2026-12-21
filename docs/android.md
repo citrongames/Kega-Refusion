@@ -1,0 +1,77 @@
+# Android ARM64 test build
+
+Kega Refusion uses the same emulation core, gamepad interface, input mappings,
+audio thread, video renderer and game library as the desktop builds. The APK
+requires Android 9 (API 28) or later, ARM64 and OpenGL ES 3.0. It is for device
+testing. The desktop updater does not install it.
+
+## Using the application
+
+- Launch in landscape. The library opens first. Use **Actions** to open a single
+  file or add a folder. Android grants the application read access to that item.
+  Re-select the folder if permission is revoked. For multi-file games, add the
+  **folder** containing the CUE and tracks, M3U and discs, MMI and data files,
+  or ROM and patches. A single-document grant does not cover siblings.
+- Local random-access files are read through a descriptor. A provider returning a
+  non-seekable stream requires a temporary seekable file, limited to 32 MiB.
+  For larger images choose a local provider that supports seeking.
+- Settings, battery saves and save states are in private app storage by default.
+  Android can remove these when uninstalling the app. For BIOS files, use
+  **Settings → BIOS** and select a source folder. The normal BIOS checks and
+  import rules apply. When shared media storage is available, the default
+  folders for scripts, shaders, recordings, screenshots, patches and media
+  are under `Android/media/io.github.citrongames.kegarefusion/`.
+  Pico touch maps ship in the APK. Optional page images go in `pico-pages`.
+  No games, BIOS images, covers or page scans are included.
+- Open the in-game menu with the upper-left pause control, Android Back or
+  the assigned gamepad button. The secondary default is R2 for devices where
+  the OS reserves Guide. Change the touch controls, size, opacity, position
+  and menu corner in the video menu. When automatic controls are hidden,
+  the first tap brings them back without pressing a game button.
+- Leaving a local game for the background releases input, pauses and requests
+  a flush of changed battery memory. Returning to the live session opens the
+  pause menu. No automatic save state is made. If Android terminates the
+  process, start again in the library. Manually save progress before leaving.
+
+## Building the test APK on Linux or WSL
+
+Install the native build prerequisites (Git, CMake, Ninja, GNU Make, Python 3,
+Perl, rsync, a C/C++ toolchain), JDK 17 and the Android SDK command-line tools.
+Set `ANDROID_HOME` to the SDK and `JAVA_HOME` to the JDK. Install the Android
+and Linux host kits of Qt 6.10.2, including Multimedia, SVG and translations.
+The Android file engine is tied to this version of Qt CorePrivate. The default
+Qt root is `$HOME/.cache/kegarefusion-qt`. Set `KEGA_QT_ROOT` to the directory
+containing `6.10.2/{gcc_64,android_arm64_v8a}` for a different installation.
+
+```sh
+sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools" "ndk;27.2.12479018"
+bash tools/build-android.sh
+```
+
+The build downloads the pinned dependency sources and Gradle components on
+first use. It stages the core and its isolated Game Gear Link Cable peer as
+native libraries. The application uses Qt's Activity with SDL2 virtual
+controllers, OpenSSL 3, libarchive, FFmpeg, Lua, rcheevos, GGPO and ARM64
+libco. It builds the Release configuration and signs the test APK with the
+local Android debug key. Keep the same key for in-place test upgrades.
+The output is `build/android/KegaRefusion-android-arm64-v8a-test.apk`.
+Do not publish this debug-signed package as a production release.
+
+## Validation boundary
+
+The package check verifies the signature, ABI, alignment, required assets,
+entry points and strong native imports against the packaged libraries and
+the API 28 NDK stubs. The Linux tests cover the shared code, including device
+mappings. Offscreen desktop GL and Mesa EGL tests exercise the common
+renderer. For an ES run use the following command after building Linux tests.
+
+```sh
+QT_XCB_GL_INTEGRATION=xcb_egl LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a build/linux/bin/shader_tests --gles --gpu-only
+```
+
+The package includes the console implementations for Mega Drive, Master
+System, Game Gear, SG-1000, Sega CD, 32X, CD+32X, MegaLD, Pico, Copera and
+Firecore. 32X currently executes SH-2 through the shared interpreter on ARM64.
+A separate hardware pass is required before claiming speed, audio latency,
+driver-specific shader support or cross-architecture replay/netplay compatibility.
+See [the device checklist](android-port-plan.md#порядок-реализации-и-критерии-завершения).

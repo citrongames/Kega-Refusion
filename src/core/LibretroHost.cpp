@@ -5,6 +5,10 @@
 #include "DataFolders.h"
 #include "StateCompression.h"
 #include <QSysInfo>
+#ifdef Q_OS_ANDROID
+#include <cstdio>
+extern "C" FILE *kega_android_open_media(const char *);
+#endif
 #include <rc_hash.h>
 #include <rc_consoles.h>
 #include "RomArchive.h"
@@ -212,6 +216,12 @@ bool LibretroHost::initialize(QString& error) {
     exactCoreHash_ = coreHash_;
     if (linkParent_) library_.setLoadHints(QLibrary::ResolveAllSymbolsHint | QLibrary::DeepBindHint);
     if (!library_.load()) { error = library_.errorString(); return false; }
+#ifdef Q_OS_ANDROID
+    using SetMediaOpener = void (*)(FILE *(*)(const char *));
+    auto setMediaOpener = reinterpret_cast<SetMediaOpener>(library_.resolve("retro_kegarefusion_android_media_open"));
+    if (!setMediaOpener) { error = library_.errorString(); return false; }
+    setMediaOpener(kega_android_open_media);
+#endif
 #define RESOLVE(name) api_->name = reinterpret_cast<decltype(api_->name)>(library_.resolve("retro_" #name)); \
     if (!api_->name) { error = QStringLiteral("Ядро не поддерживает retro_" #name); return false; }
     RESOLVE(init); RESOLVE(deinit); RESOLVE(api_version); RESOLVE(get_system_info); RESOLVE(get_system_av_info);
