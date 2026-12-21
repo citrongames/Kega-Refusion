@@ -755,6 +755,22 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
     auto box=[&](QRect r,int id,const QString& t,bool selected=false,bool dropdown=false,bool retained=false){hits_.push_back({r,id});const bool down=pressed_==id&&pointerInside_;p.setBrush(down?pressed:selected?highlight:retained?retainedFill:bg);p.setPen(QPen(selected||down?accent:retained?retainedBorder:OsdPalette::border(),selected||retained?2:1));p.drawRoundedRect(r.adjusted(1,1,-1,-1),6*s,6*s);label(r.adjusted(int(12*s),0,-int((dropdown?34:9)*s),0),t,text,false,id);
         if(dropdown){p.setPen(QPen(text,2*s));const QPointF c(r.right()-19*s,r.center().y());p.drawLine(c+QPointF(-5*s,-3*s),c+QPointF(0,3*s));p.drawLine(c+QPointF(0,3*s),c+QPointF(5*s,-3*s));}
     };
+    auto verticalHints=[&](const QRect& area,bool up,bool down,qreal gap){
+        if(!area.isValid() || (!up && !down))return;
+        p.save();
+        // Decorative hints outside the content clip, with no focus or hit targets.
+        p.setPen(QPen(muted,2*s,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
+        const qreal arrowX=area.center().x();
+        if(up){
+            const qreal y=area.top()-gap;
+            p.drawPolyline(QPolygonF{QPointF(arrowX-7*s,y+3*s),QPointF(arrowX,y-3*s),QPointF(arrowX+7*s,y+3*s)});
+        }
+        if(down){
+            const qreal y=area.bottom()+gap;
+            p.drawPolyline(QPolygonF{QPointF(arrowX-7*s,y-3*s),QPointF(arrowX,y+3*s),QPointF(arrowX+7*s,y-3*s)});
+        }
+        p.restore();
+    };
     if(details_&&selection()<rows_.size()){
         const auto& entry=rows_[selection()];const auto metadata=catalog_.media(entry.path);
         font(20,true);box(QRect(margin,int(24*s),int(150*s),int(48*s)),300003,loc("Назад"),true);
@@ -773,17 +789,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         const int textHeight=p.fontMetrics().boundingRect(QRect(0,0,body.width(),100000),Qt::TextWordWrap,description).height();
         detailMaxScroll_=std::max(0,textHeight-body.height());detailScroll_=std::clamp(detailScroll_,0,detailMaxScroll_);
         p.save();p.setClipRect(body);p.setPen(text);p.drawText(QRect(body.x(),body.y()-detailScroll_,body.width(),std::max(body.height(),textHeight)),Qt::TextWordWrap|Qt::AlignTop,description);p.restore();
-        // Decorative hints outside the text clip, with no focus or hit targets.
-        p.setPen(QPen(muted,2*s,Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
-        const qreal arrowX=body.center().x();
-        if(detailScroll_>0){
-            const qreal y=body.top()-11*s;
-            p.drawPolyline(QPolygonF{QPointF(arrowX-7*s,y+3*s),QPointF(arrowX,y-3*s),QPointF(arrowX+7*s,y+3*s)});
-        }
-        if(detailScroll_<detailMaxScroll_){
-            const qreal y=body.bottom()+11*s;
-            p.drawPolyline(QPolygonF{QPointF(arrowX-7*s,y-3*s),QPointF(arrowX,y+3*s),QPointF(arrowX+7*s,y-3*s)});
-        }
+        verticalHints(body,detailScroll_>0,detailScroll_<detailMaxScroll_,11*s);
         if(menu_->showControlHints()){
             font(16);label(QRect(margin,height()-int(45*s),width()-2*margin,int(32*s)),
                            loc("Вверх / вниз — прокрутка    %1 — назад").arg(menu_->backLabel()),muted);
@@ -867,12 +873,15 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         p.translate(center);p.scale(s,s);
         p.setPen(Qt::NoPen);p.setBrush(accent);p.drawPath(star);p.restore();
     };
+    const int rowHeight=int(54*s),count=visibleRows();
+    // Keep the bottom hint fixed as partial rows slide past both edges.
+    const QRect listArea(margin,y,listWidth,std::min(count*rowHeight,bottom-y));
     p.save();p.setClipRect(QRect(0,y,width(),std::max(0,bottom-y)));
     if(rows_.isEmpty()){
         font(24);label(QRect(margin,y,width()-2*margin,bottom-y),filePicker_?loc("Нет подходящих файлов. Измените поиск или выберите другую папку."):page_==Page::Recent?loc("Здесь появятся запущенные игры. Откройте файл или добавьте папку."):loc("Нет игр. Измените поиск или добавьте папку."),muted,true);
     }else if(shelf()){
         p.save();p.setClipRect(QRect(margin,y,width()-2*margin,bottom-y));
-        const int count=columns(),w=(width()-2*margin)/count;
+        const int w=(width()-2*margin)/count;
         for(int i=first_;i<std::min(int(rows_.size()),first_+count+int(touchOffset_>0));++i){const auto& e=rows_[i];QRect card(margin+(i-first_)*w-touchOffset_,y,w-int(14*s),std::min(bottom-y,int(345*s)));
             box(card,i,{},!scrolled_&&gameFocus&&selection()==i,false,!scrolled_&&!gameFocus&&selection()==i);picture(card.adjusted(int(10*s),int(10*s),-int(10*s),-int(100*s)),e);font(20,true);label(QRect(card.x()+int(12*s),card.bottom()-int(92*s),card.width()-int(24*s),int(80*s)),entryName(e),text,true,i);
             hits_.last().rect=card.intersected(p.clipBoundingRect().toRect());
@@ -887,8 +896,10 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         if(first_+count<rows_.size())p.drawPolyline(QPolygonF{QPointF(width()-18*s,arrowY-8*s),QPointF(width()-10*s,arrowY),QPointF(width()-18*s,arrowY+8*s)});
         if(selection()<rows_.size()){font(17);label(QRect(margin,bottom-int(30*s),width()-2*margin,int(28*s)),QFileInfo(rows_[selection()].path).fileName(),muted);}
     }else {
-        const int h=int(54*s);
-        for(int i=first_;i<std::min(int(rows_.size()),first_+visibleRows()+int(touchOffset_>0));++i){
+        const int h=rowHeight;
+        p.save();
+        p.setClipRect(QRect(0,y,width(),listArea.height()),Qt::IntersectClip);
+        for(int i=first_;i<std::min(int(rows_.size()),first_+count+int(touchOffset_>0));++i){
             const auto& e=rows_[i];
             const QRect row(margin,y+(i-first_)*h-touchOffset_,listWidth,h-5);
             box(row,i,{},!scrolled_&&gameFocus&&selection()==i,false,!scrolled_&&!gameFocus&&selection()==i);
@@ -901,6 +912,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
             label(row.adjusted(int(58*s),0,-int((favorite?44:9)*s),0),entryName(e),text,false,i);
             if(favorite)favoriteStar(QPointF(row.right()-24*s,row.center().y()),false);
         }
+        p.restore();
         if(selection()<rows_.size()){
             const auto& e=rows_[selection()];const int x=2*margin+listWidth,w=width()-x-margin;
             if(filePicker_){font(22,true);label(QRect(x,y,w,int(120*s)),e.parent?loc("На уровень выше"):entryName(e),text,true);
@@ -919,6 +931,8 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         }
     }
     p.restore();
+    if(!shelf() && !rows_.isEmpty())
+        verticalHints(listArea,first_>0 || touchOffset_>0,first_+count<rows_.size(),7*s);
     if(keyboard_){
 #ifdef Q_OS_ANDROID
         if(touchEditor_ && touchEditor_->isVisible())return;

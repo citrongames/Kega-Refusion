@@ -120,13 +120,43 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
             opened.clear();
         }
         prefs.setValue("library/views/favorites","list");
+        prefs.setValue("library/views/recent","list");
+        prefs.setValue("recent/files",files.mid(0,4));
         GamepadMenu list;
         list.configureLibrary(prefs,root.path());list.resize(1100,720);
         list.show();list.showLibrary();browser=list.library();
         browser->selectPage(GamepadLibrary::Page::Favorites);
         QObject::connect(browser,&GamepadLibrary::openRequested,&list,[&](const QString& name){opened=name;});
-        check(!browser->touchShelf({70,255}) && browser->touchScroll(120),"favorites list drag");
-        list.grab();
+        // At 1100x720 there are seven 54px rows, with hints centered over
+        // the list column. Check the rendered hints, not just scroll offsets.
+        auto hints=[&](bool up,bool down){
+            const auto view=browser->grab().toImage();
+            const auto ratio=view.devicePixelRatio();
+            auto ink=[&](int y){
+                for(int j=y-4;j<=y+4;j++)for(int x=345;x<=359;x++)
+                    if(view.pixel(qRound(x*ratio),qRound(j*ratio))!=view.pixel(qRound(330*ratio),qRound(j*ratio)))return true;
+                return false;
+            };
+            check(ink(218)==up && ink(609)==down,"wrong vertical scroll hints");
+        };
+        hints(false,true);
+        for(int i=0;i<7;++i)browser->navigate(MenuNavigation::Down);
+        hints(true,true);
+        for(int i=0;i<7;++i)browser->navigate(MenuNavigation::Up);
+        hints(false,true);
+        browser->selectPage(GamepadLibrary::Page::Recent);
+        check(browser->rows().size()==4,"short recent list fixture");
+        hints(false,false);
+        browser->selectPage(GamepadLibrary::Page::Favorites);
+        check(!browser->touchShelf({70,255}) && browser->touchScroll(1),"favorites first pixel");
+        hints(true,true);
+        check(browser->touchScroll(100000),"scroll to last row");
+        hints(true,false);
+        list.setTheme(GamepadMenu::Theme::Light);
+        check(browser->touchScroll(-100000),"scroll to first row");
+        hints(false,true);
+        check(browser->touchScroll(120),"favorites list drag");
+        hints(true,true);
         const auto next=browser->rows().at(2).path;
         browser->beginTouch({70,240});browser->tapTouch({70,240});
         check(opened==next,"list hit test after fractional drag");
