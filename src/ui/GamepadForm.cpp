@@ -100,6 +100,20 @@ public:
         else if(auto* slider=qobject_cast<QSlider*>(widget)){adjust=[slider](int d){slider->setValue(slider->value()+d*slider->singleStep());};value=[slider]{return QString::number(slider->value());};}
         if(adjust){auto* action=menu->addAction(name);action->setObjectName(widget->objectName());action->setProperty("gamepadAdjustable",true);
             updates.push_back([action,widget,name,value]{action->setText(name+" "+value());action->setEnabled(widget->isEnabled());});
+#ifdef Q_OS_ANDROID
+            auto range=[this,action](auto* field) {
+                if(!field || field->property("gamepadDirectEntry").toBool())return;
+                updates.push_back([this,action,field]{
+                    ui.setTouchRange(action,field->value(),field->minimum(),field->maximum(),field->singleStep());
+                });
+                connect(&ui,&GamepadMenu::touchValueChanged,action,[this,action,field](QAction* selected,double next){
+                    if(action==selected){field->setValue(next);refresh();}
+                });
+            };
+            range(qobject_cast<QSpinBox*>(widget));
+            range(qobject_cast<QDoubleSpinBox*>(widget));
+            range(qobject_cast<QSlider*>(widget));
+#endif
             connect(action,&QAction::triggered,this,[this,widget,name,adjust]{
                 if(auto* spin=qobject_cast<QSpinBox*>(widget);spin&&spin->property("gamepadDirectEntry").toBool()){
                     const auto text=ui.inputDialog(name,QString::number(spin->value()),3);bool ok=false;const int value=text.toInt(&ok);
@@ -153,7 +167,11 @@ public:
                     a->setText(name.isEmpty()?code:name);
                     a->setChecked(data(0,Qt::CheckStateRole).toInt()==Qt::Checked);
                     a->setProperty("gamepadSubtitle",(a->isChecked()?loc("Включён"):loc("Выключен"))+" · "+code);
+#ifdef Q_OS_ANDROID
+                    a->setProperty("gamepadHint",loc("Касание — включить или выключить, стрелка — изменить"));
+#else
                     a->setProperty("gamepadHint",loc("Подтверждение — включить/выключить; вправо — изменить"));
+#endif
                 }
             }
             ui.update();

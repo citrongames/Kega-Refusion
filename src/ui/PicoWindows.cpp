@@ -340,6 +340,9 @@ struct PicoWindows::Impl : PicoPanels {
     bool visible()const{return couch&&profile&&workspace&&workspace->isVisible();}
     void hints() {
         if(!workspaceHint)return;
+#ifdef Q_OS_ANDROID
+        workspaceHint->setVisible(!confirmHint.isEmpty() && !backHint.isEmpty());
+#endif
         const QString navigation=trp("%1 — выбрать · %2 — назад").arg(confirmHint,backHint);
         const QString mouse=trp("Направления меню / правый стик — мышь · %1 — левая кнопка · %2 — назад").arg(confirmHint,backHint);
         const QString pen=trp("Направления меню / правый стик — перо · %1 — нажатие · %2 — назад").arg(confirmHint,backHint);

@@ -126,6 +126,13 @@ struct GamepadScripts::Impl {
                     else if(kind==ScriptUiKind::Checkbox)e.value=checked;
                     send(e);
                 });
+#ifdef Q_OS_ANDROID
+                if(c.kind==ScriptUiKind::Number)QObject::connect(&ui,&GamepadMenu::touchValueChanged,a,[this,a,e](QAction* selected,double value) mutable {
+                    ScriptUiControl c;
+                    if(selected!=a || !current(e,c) || c.kind!=ScriptUiKind::Number)return;
+                    e.value=std::clamp(value,c.minimum,c.maximum);send(e);
+                });
+#endif
                 if(c.kind==ScriptUiKind::Number)QObject::connect(&ui,&GamepadMenu::adjusted,a,[this,a,e](QAction* selected,int direction) mutable {
                     if(selected!=a)return;
                     ScriptUiControl c;if(!current(e,c)||c.kind!=ScriptUiKind::Number)return;
@@ -149,6 +156,7 @@ struct GamepadScripts::Impl {
             if(rebuild||page.menu->actions().isEmpty())build(page,w,snapshot.epoch);
             for(int i=0;i<w.controls.size();++i) {
                 const auto& c=w.controls[i];auto* a=page.controls[i];if(!a)continue;
+                if(c.kind==ScriptUiKind::Number)ui.setTouchRange(a,c.value.toDouble(),c.minimum,c.maximum,c.step);
                 QString title=caption(c);
                 if(c.kind==ScriptUiKind::Text||c.kind==ScriptUiKind::Number)title+=" · "+c.value.toString();
                 if(c.kind==ScriptUiKind::Select)title+=" · "+c.items.value(c.value.toInt()-1);

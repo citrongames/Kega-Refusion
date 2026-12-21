@@ -24,6 +24,8 @@ for field in ("native-code: 'arm64-v8a'", "sdkVersion:'28'", "targetSdkVersion:'
               "launchable-activity: name='io.github.citrongames.kegarefusion.KegaActivity'"):
     require(field in badging, f"Missing {field}")
 require("MANAGE_EXTERNAL_STORAGE" not in badging, "Unexpected broad storage permission")
+for permission in ("INTERNET", "ACCESS_NETWORK_STATE"):
+    require(f"android.permission.{permission}'" in badging, f"Missing network permission {permission}")
 def check_imports(ndk, work, libraries):
     # A DT_NEEDED check alone misses a strong reference to a symbol added
     # after minSdk, or to an entry point only present in the host process.

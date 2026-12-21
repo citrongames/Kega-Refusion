@@ -44,6 +44,35 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         check(menu.grab().save(QDir(root).filePath("details.png")),"details capture");QElapsedTimer timer;timer.start();for(int i=0;i<60;++i){menu.library()->navigate(MenuNavigation::Down);menu.grab();}std::printf("Media library navigation + paint: %.3f ms/step\n",timer.nsecsElapsed()/60000000.0);menu.hide();return 0;
     }
     {
+        GamepadMenu ui;
+        ui.setTouchInterface();ui.setGameTitle("Mobile");ui.resize(1100,720);
+        QAction volume("Volume", &ui),slot("Slot",&ui);
+        ui.addEntry(&volume,0,true);ui.addEntry(&slot,0,true);
+        ui.setTouchRange(&volume,80,0,100,1);
+        int level=80,activations=0,steps=0;
+        QObject::connect(&ui,&GamepadMenu::touchValueChanged,&ui,[&](QAction* a,double v){
+            check(a==&volume,"slider affected another action");level=qRound(v);
+            ui.setTouchRange(a,v,0,100,1);
+        });
+        QObject::connect(&ui,&GamepadMenu::adjusted,&ui,[&](QAction*,int n){steps+=n;});
+        QObject::connect(&ui,&GamepadMenu::activated,&ui,[&](QAction*){++activations;});
+        ui.show();ui.resetSelection();QApplication::processEvents();ui.grab();
+        check(!ui.showControlHints(),"mobile keyboard prompts");
+        ui.setDeviceHints("Pad","A","B","LB / RB");ui.useGamepad();
+        check(ui.showControlHints(),"missing gamepad hints");
+        ui.usePointer();check(!ui.showControlHints(),"touch did not clear pad hints");
+        ui.touchTap({270,192},{270,192});
+        check(level==50 && !activations,"tap middle of slider");
+        check(ui.touchAdjust({270,192},-10) && level==0,"drag to minimum");
+        check(ui.touchAdjust({270,192},880) && level==100,"drag to maximum");
+        check(!ui.touchAdjust({270,245},150),"selector interpreted as a slider");
+        ui.touchTap({40,245},{40,245});check(steps==-1,"large previous control");
+        ui.touchTap({493,245},{493,245});check(steps==0,"large next control");
+        ui.touchTap({270,245},{270,245});check(activations==1,"center action");
+        volume.setEnabled(false);ui.touchTap({270,192},{270,192});
+        check(level==100,"disabled slider changed");
+    }
+    {
         GamepadMenu touch;
         touch.setGameTitle("Touch fixture");
         touch.resize(960,400);

@@ -784,7 +784,11 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
             const qreal y=body.bottom()+11*s;
             p.drawPolyline(QPolygonF{QPointF(arrowX-7*s,y-3*s),QPointF(arrowX,y+3*s),QPointF(arrowX+7*s,y-3*s)});
         }
-        font(16);label(QRect(margin,height()-int(45*s),width()-2*margin,int(32*s)),loc("Вверх / вниз — прокрутка    %1 — назад").arg(menu_->backLabel()),muted);return;
+        if(menu_->showControlHints()){
+            font(16);label(QRect(margin,height()-int(45*s),width()-2*margin,int(32*s)),
+                           loc("Вверх / вниз — прокрутка    %1 — назад").arg(menu_->backLabel()),muted);
+        }
+        return;
     }
     font(16,true);label(QRect(margin,int(17*s),width()-margin*2,int(30*s)),"KEGA REFUSION",accent);
     const QRect back(margin,int(60*s),int(132*s),int(47*s));hits_.push_back({back,300003});
@@ -961,6 +965,7 @@ void GamepadLibrary::paintEvent(QPaintEvent*){
         p.restore();
     }
     font(16);label(QRect(margin,height()-int(75*s),width()-2*margin,int(30*s)),message_,accent);
+    if(!menu_->showControlHints())return;
     QString help=(filePicker_||menu_->sectionLabel().isEmpty())?loc("%1 — открыть    %2 — назад").arg(menu_->confirmLabel(),menu_->backLabel()):loc("%1 — открыть    %2 — назад    %3 — раздел").arg(menu_->confirmLabel(),menu_->backLabel(),menu_->sectionLabel());
     if(canOpenContext(focused()))help+="    "+loc("Удержание %1 — действия").arg(menu_->confirmLabel());
     font(16,true);label(QRect(margin,height()-int(39*s),width()-2*margin,int(30*s)),help,text);

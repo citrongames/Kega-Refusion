@@ -248,9 +248,13 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     resize(920, 620);
     setAcceptDrops(true);
     view_ = new GameView(this);
+#ifdef Q_OS_ANDROID
+    view_->setCursorIdleTimeout(0);
+#else
     const bool hideIdleCursor = settings_.value(QStringLiteral("view/hideIdleCursor"), true).toBool();
     const int cursorIdleSeconds = qBound(1, settings_.value(QStringLiteral("view/cursorIdleSeconds"), 1).toInt(), 60);
     view_->setCursorIdleTimeout(hideIdleCursor ? cursorIdleSeconds : 0);
+#endif
     view_->setOsdEnabled(settings_.value(QStringLiteral("view/osd"), true).toBool());
     view_->setMovieCounterAsTime(settings_.value(QStringLiteral("recording/counterUnit"),
         QStringLiteral("time")).toString() != QLatin1String("frames"));
@@ -1253,6 +1257,22 @@ void MainWindow::createGamepadMenu() {
         action->trigger();
         refreshGamepadMenu();
     });
+#ifdef Q_OS_ANDROID
+    connect(gamepadMenu_, &GamepadMenu::touchValueChanged, this, [this](QAction* action,double value){
+        if (loading_ || moviePending_ || videoExporting_) return;
+        if (action==gamepadVolumeAction_) setVolume(qRound(value));
+        else if(action->property("shaderParameterId").isValid()) {
+            const auto id=action->property("shaderParameterId").toString();
+            if(setShaderParameter(id,value)) {
+                for(const auto& parameter:view_->shaderParameters()) if(parameter.id==id) {
+                    action->setText(Localization::text(parameter.label)+QStringLiteral(": %1").arg(parameter.value,0,'g',6));
+                    gamepadMenu_->setTouchRange(action,parameter.value,parameter.minimum,parameter.maximum,parameter.step>0?parameter.step:.01);
+                    break;
+                }
+            }
+        }
+    });
+#endif
     connect(gamepadMenu_, &GamepadMenu::adjusted, this, [this](QAction* action, int direction) {
         if (loading_ || moviePending_ || videoExporting_) return;
         if (action == gamepadSlotAction_) setSlot(stateSlot_+10+direction);
@@ -1369,6 +1389,7 @@ void MainWindow::refreshGamepadMenu() {
     for(int i=0;i<gamepadLatencyActions_.size();++i)gamepadLatencyActions_[i]->setChecked(i==int(audio_->latencyProfile()));
     gamepadLowPassAction_->setChecked(settings_.value(QStringLiteral("audio/lowPass"),false).toBool());
     gamepadVolumeAction_->setText(Localization::text(QStringLiteral("Громкость: %1%")).arg(volume_));
+    gamepadMenu_->setTouchRange(gamepadVolumeAction_,volume_,0,100,1);
 }
 void MainWindow::setGamepadMode(bool enabled) {
 #ifdef Q_OS_ANDROID
@@ -1927,6 +1948,9 @@ void MainWindow::buildMenus() {
     picoMenu_->addAction(Localization::text(QStringLiteral("Устройства")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->toggleWindow(2);})->setObjectName("picoDevicesAction");
     viewMenu->addSeparator();
     fullscreenAction_ = viewMenu->addAction(Localization::text(QStringLiteral("Полный экран")));
+#ifdef Q_OS_ANDROID
+    fullscreenAction_->setEnabled(false);
+#endif
     fullscreenAction_->setAutoRepeat(false);
     fullscreenAction_->setCheckable(true);
     connect(fullscreenAction_, &QAction::toggled, this, &MainWindow::setFullscreenMode);
@@ -2657,6 +2681,7 @@ void MainWindow::populateGamepadShaderParameters() {
     for(const auto& parameter:parameters){
         auto* action=gamepadShaderParameters_->addAction(Localization::text(parameter.label)+QStringLiteral(": %1").arg(parameter.value,0,'g',6));
         action->setProperty("shaderParameterId",parameter.id);
+        gamepadMenu_->setTouchRange(action,parameter.value,parameter.minimum,parameter.maximum,parameter.step>0?parameter.step:.01);
         action->setProperty("gamepadAdjustable",true);
         connect(action,&QAction::triggered,this,[this,action]{adjustGamepadShaderParameter(action,1);});
     }
@@ -2666,7 +2691,10 @@ void MainWindow::adjustGamepadShaderParameter(QAction* action,int direction) {
     for(const auto& parameter:view_->shaderParameters())if(parameter.id==id){
         const double step=parameter.step>0?parameter.step:0.01;
         const double value=std::clamp(double(parameter.value)+direction*step,double(parameter.minimum),double(parameter.maximum));
-        if(setShaderParameter(id,value))action->setText(Localization::text(parameter.label)+QStringLiteral(": %1").arg(value,0,'g',6));
+        if(setShaderParameter(id,value)) {
+            action->setText(Localization::text(parameter.label)+QStringLiteral(": %1").arg(value,0,'g',6));
+            gamepadMenu_->setTouchRange(action,value,parameter.minimum,parameter.maximum,step);
+        }
         return;
     }
 }
@@ -3049,11 +3077,13 @@ void MainWindow::editSettings(int initialPage) {
     gamepadTheme->addItem(Localization::text(QStringLiteral("Тёмная")));
     gamepadTheme->setCurrentIndex(int(gamepadMenu_->theme()));
     general->addRow(Localization::text(QStringLiteral("Тема интерфейса для геймпада:")),gamepadTheme);
+#ifndef Q_OS_ANDROID
     const bool checkUpdatesOnStartup = settings_.value(QStringLiteral("updates/checkOnStartup"), true).toBool();
     auto* startupUpdates = new QCheckBox(Localization::text(QStringLiteral("Проверять обновления при запуске")), &dialog);
     startupUpdates->setObjectName(QStringLiteral("checkUpdatesOnStartup"));
     startupUpdates->setChecked(checkUpdatesOnStartup);
     general->addRow(startupUpdates);
+#endif
     const bool jpeg = settings_.value(QStringLiteral("screenshot/format"), QStringLiteral("png"))
                           .toString() == QLatin1String("jpeg");
     auto* screenshotFormat = new QComboBox(&dialog);
@@ -3068,6 +3098,7 @@ void MainWindow::editSettings(int initialPage) {
     showOsd->setChecked(osdEnabled);
     general->addRow(showOsd);
 
+#ifndef Q_OS_ANDROID
     const bool hideIdleCursor = settings_.value(QStringLiteral("view/hideIdleCursor"), true).toBool();
     const int cursorIdleSeconds = qBound(1, settings_.value(QStringLiteral("view/cursorIdleSeconds"), 1).toInt(), 60);
     auto* hideCursor = new QCheckBox(Localization::text(QStringLiteral("Скрывать неподвижный курсор через")), &dialog);
@@ -3080,6 +3111,7 @@ void MainWindow::editSettings(int initialPage) {
     cursorDelay->setEnabled(hideIdleCursor);
     connect(hideCursor, &QCheckBox::toggled, cursorDelay, &QWidget::setEnabled);
     general->addRow(hideCursor, cursorDelay);
+#endif
     auto* speed = new QComboBox(&dialog);
     speed->setObjectName(QStringLiteral("fastForwardFactor"));
     for (int factor : {2, 3, 4, 6, 8, 12, 16, 32, 0})
@@ -3995,21 +4027,25 @@ void MainWindow::editSettings(int initialPage) {
     if (result == QDialog::Accepted) {
         settings_.setValue(QStringLiteral("ui/startInGamepadMode"), startupGamepad->isChecked());
         setGamepadTheme(gamepadTheme->currentIndex());
+#ifndef Q_OS_ANDROID
         if (startupUpdates->isChecked() != checkUpdatesOnStartup) {
             settings_.setValue(QStringLiteral("updates/checkOnStartup"), startupUpdates->isChecked());
             if (updateDialog_) updateDialog_->setCheckOnStartup(startupUpdates->isChecked());
         }
+#endif
         const QString selectedNickname = netplaySettings->nickname();
         if (!selectedNickname.isEmpty() && selectedNickname != netplay_->nickname())
             netplay_->setNickname(selectedNickname);
         if ((screenshotFormat->currentIndex() == 1) != jpeg)
             settings_.setValue(QStringLiteral("screenshot/format"), screenshotFormat->currentData());
         osdAction_->setChecked(showOsd->isChecked());
+#ifndef Q_OS_ANDROID
         if (hideCursor->isChecked() != hideIdleCursor)
             settings_.setValue(QStringLiteral("view/hideIdleCursor"), hideCursor->isChecked());
         if (cursorDelay->value() != cursorIdleSeconds)
             settings_.setValue(QStringLiteral("view/cursorIdleSeconds"), cursorDelay->value());
         view_->setCursorIdleTimeout(hideCursor->isChecked() ? cursorDelay->value() : 0);
+#endif
         if (language->currentData().toString() != selectedLanguage)
             settings_.setValue(QStringLiteral("ui/language"), language->currentData());
         if (cdAttachment->isEnabled() && x32Attachment->isEnabled()) {
@@ -4637,6 +4673,12 @@ void MainWindow::releaseInput(bool preserveMenuModes) {
 
 void MainWindow::updatePicoHints() {
     if(picoWindows_ && picoWindows_->workspaceVisible()) {
+#ifdef Q_OS_ANDROID
+        if(!gamepadMenu_->showControlHints()){
+            picoWindows_->setWorkspaceHints({},{},{},{});
+            return;
+        }
+#endif
         const auto mapping=input_->mapping(ConsoleProfile::Pico,0);
         const auto deviceKey=input_->assignedDeviceKey(0);
         auto label=[&](int target,int key){

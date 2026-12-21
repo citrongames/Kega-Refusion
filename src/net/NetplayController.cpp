@@ -113,7 +113,7 @@ NetplayController::NetplayController(EmulationSession& session,const QString& da
         if(!active_||!hosting_||!automaticAddress_||!addressPending_)return;
         addressPending_=false;addressRetry_=address.isEmpty();
         if(address.isEmpty())addressStatus_=t("Не удалось определить внешний адрес. Можно повторить или указать его в дополнительных параметрах при создании лобби.");
-        else {setHostAddress(address);addressStatus_=t("Адрес определён через %1. Для подключения нужен доступ к TCP-порту %2.").arg(addressDiscovery_->connectionName()).arg(transport_.localPort());}
+        else {setHostAddress(address);addressStatus_=t("Адрес определён через %1. Для игры нужен доступ к порту %2 по TCP и UDP.").arg(addressDiscovery_->connectionName()).arg(transport_.localPort());}
         Q_UNUSED(detail);
         refreshLobby();
     });

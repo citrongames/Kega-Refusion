@@ -43,6 +43,10 @@ public:
     void useKeyboard();
     void useGamepad();
     void useNavigation();
+    void setTouchInterface() { touchInterface_=true; }
+    bool showControlHints() const { return !touchInterface_ || (!keyboardHints_ && !confirm_.isEmpty()); }
+    void setTouchRange(QAction* action,double value,double low,double high,double step);
+    bool touchAdjust(QPoint start,int x);
     void setConfirmPressed(bool pressed, bool keyboard = false);
     void cancelPress();
     void touchTap(QPoint start,QPoint end);
@@ -73,6 +77,7 @@ signals:
     void soundRequested(MenuSound sound);
     void activated(QAction* action);
     void adjusted(QAction* action, int direction);
+    void touchValueChanged(QAction* action,double value);
     void backRequested();
     void pageOpened(QMenu* menu);
     void pageClosed(QMenu* menu);
@@ -128,7 +133,7 @@ private:
     double backgroundAspect_ = 4.0/3.0;
     bool backgroundStretch_ = false;
     QString title_, device_, confirm_, back_, sections_;
-    bool keyboardHints_=true;
+    bool keyboardHints_=true, touchInterface_=false;
     Theme theme_ = Theme::Automatic;
     QPoint hiddenPointerPosition_;
     int hoveredTab_ = -1;

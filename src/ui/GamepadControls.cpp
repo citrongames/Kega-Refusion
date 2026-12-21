@@ -40,13 +40,26 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
         else{m.pad=defaults.pad;m.padSecondary=defaults.padSecondary;}
         input_.setMenuMapping(navigationDevice_,m);refreshNavigation();});
     adapter_=root_->addMenu(adapters_);
+#ifndef Q_OS_ANDROID
     background_=root_->addAction(loc("Геймпад работает в фоне"));background_->setCheckable(true);
     connect(background_,&QAction::triggered,&input_,&InputManager::setBackgroundGamepadEnabled);
     mouseCapture_=root_->addAction(loc("Захватывать мышь"));mouseCapture_->setCheckable(true);
     connect(mouseCapture_,&QAction::triggered,&input_,&InputManager::setMouseCaptureEnabled);
+#endif
     device_=playerMenu_->addMenu(devices_);deadzone_=playerMenu_->addAction(QString());deadzone_->setProperty("gamepadAdjustable",true);
     connect(deadzone_,&QAction::triggered,this,[this]{auto m=editableMapping(player_);m.deadzonePercent=m.deadzonePercent>=60?5:m.deadzonePercent+5;input_.setMapping(profile_,player_,m);refreshPlayer();});
     connect(&menu_,&GamepadMenu::adjusted,this,&GamepadControls::adjust);
+#ifdef Q_OS_ANDROID
+    connect(&menu_,&GamepadMenu::touchValueChanged,this,[this](QAction* a,double value) {
+        if(input_.profile()!=profile_ || (a!=deadzone_ && a!=sensitivity_))return;
+        auto m=editableMapping(player_);
+        if(a==deadzone_)m.deadzonePercent=qRound(value);
+        else if(profile_==ConsoleProfile::Pico||m.aimSource==AimSource::Mouse)m.mouseSensitivity=qRound(value);
+        else m.analogSensitivity=qRound(value);
+        input_.setMapping(profile_,player_,m);
+        refreshPlayer();
+    });
+#endif
     type_=playerMenu_->addMenu(types_);
     sixButton_=playerMenu_->addAction(loc("6 кнопок"));sixButton_->setCheckable(true);sixButton_->setObjectName("gamepadControlSixButton");
     connect(sixButton_,&QAction::triggered,this,[this](bool on){auto m=editableMapping(player_);m.sixButton=on;applyHardware(m);});
@@ -88,7 +101,9 @@ GamepadControls::GamepadControls(InputManager& input,GamepadMenu& menu,std::func
     auto* assign=options_->addAction(loc("Назначить"));assign->setProperty("gamepadOpensPage",true);connect(assign,&QAction::triggered,this,[this]{sequence_.clear();if(sourceKind_==Source::Mouse){menu_.openPage(mouseButtons_);return;}menu_.openPage(capture_);startCapture();});
     auto* clear=options_->addAction(loc("Очистить"));connect(clear,&QAction::triggered,this,&GamepadControls::clearBinding);
     waiting_=capture_->addAction(QString());waiting_->setEnabled(false);
+#ifndef Q_OS_ANDROID
     menu_.setActionHint(waiting_,QStringLiteral("Esc — ")+loc("Отмена"));
+#endif
     accept_=capture_->addAction(loc("Применить"));accept_->setObjectName("gamepadBindingAccept");connect(accept_,&QAction::triggered,this,&GamepadControls::applyCaptured);
     retry_=capture_->addAction(loc("Повторить"));connect(retry_,&QAction::triggered,this,&GamepadControls::startCapture);
     connect(&menu_,&GamepadMenu::pageOpened,this,[this](QMenu* page){
@@ -126,7 +141,9 @@ void GamepadControls::refreshRoot(){
     for(const auto& choice:ControllerChoices::adapters(profile_,input_.jcart()))if(choice.second==int(input_.adapter()))adapter_->setText(loc("Адаптер контроллеров")+": "+choice.first);
     adapter_->setVisible(profile_==ConsoleProfile::MegaDrive||profile_==ConsoleProfile::MasterSystem);adapter_->setEnabled(!locked());
     menu_.setActionHint(adapter_,locked()?loc("Недоступно во время записи ввода или сетевого управления устройствами."):QString());
+#ifndef Q_OS_ANDROID
     background_->setChecked(input_.backgroundGamepadEnabled());mouseCapture_->setChecked(input_.mouseCaptureEnabled());
+#endif
 }
 QString GamepadControls::targetName(int target)const{return navigationEditing_?InputManager::menuTargetName(target):target>=16?BindingEditor::commandName(target):InputManager::targetName(profile_,target,input_.controllerType(player_));}
 QString GamepadControls::bindingName(int target)const{
@@ -166,6 +183,8 @@ void GamepadControls::refreshPlayer(){
 #endif
     crosshair_->setVisible(m.connected&&gun);crosshair_->setChecked(m.showCrosshair);
     const bool mouseSpeed=profile_==ConsoleProfile::Pico||m.aimSource==AimSource::Mouse;
+    menu_.setTouchRange(deadzone_,m.deadzonePercent,5,60,5);
+    menu_.setTouchRange(sensitivity_,mouseSpeed?m.mouseSensitivity:m.analogSensitivity,25,400,25);
     sensitivity_->setVisible(m.connected&&(isRelativeController(type)||profile_==ConsoleProfile::Pico));
     sensitivity_->setText(loc(mouseSpeed?"Скорость мыши":"Скорость стика")+QStringLiteral(": %1%").arg(mouseSpeed?m.mouseSensitivity:m.analogSensitivity));
     if(sourceKind_==Source::Mouse&&!(gun||analog))sourceKind_=Source::Pad;
@@ -182,7 +201,10 @@ void GamepadControls::populateDevices(){
 }
 void GamepadControls::populateBindings(QMenu* page,bool commands){
     page->clear();const auto m=input_.mapping(profile_,player_);
-    const auto targets=navigationEditing_?InputManager::menuTargets():commands?BindingEditor::commands:InputManager::gameTargets(profile_,m.sixButton,input_.controllerType(player_));
+    auto targets=navigationEditing_?InputManager::menuTargets():commands?BindingEditor::commands:InputManager::gameTargets(profile_,m.sixButton,input_.controllerType(player_));
+#ifdef Q_OS_ANDROID
+    if(commands&&!navigationEditing_)targets.removeAll(FullscreenCommand);
+#endif
     auto* all=page->addAction(loc("Назначить всё"));all->setProperty("gamepadOpensPage",true);all->setVisible(sourceKind_!=Source::Mouse);connect(all,&QAction::triggered,this,[this,targets]{sequence_=targets;if(sequence_.isEmpty())return;target_=sequence_.first();menu_.openPage(capture_);startCapture();});
     for(int target:targets){auto* a=page->addAction(targetName(target)+QStringLiteral(": ")+bindingName(target));a->setProperty("bindingTarget",target);a->setProperty("gamepadOpensPage",true);
         connect(a,&QAction::triggered,this,[this,target]{target_=target;menu_.openPage(options_);});}
@@ -201,7 +223,9 @@ void GamepadControls::clearBinding(){
     if(sourceKind_==Source::Mouse){m.setMouseBinding(input_.controllerType(player_),target_,0,0);m.setMouseBinding(input_.controllerType(player_),target_,1,0);input_.setMapping(profile_,player_,m);refreshOptions();return;}m.setPadBinding(target_,0,{});m.setPadBinding(target_,1,{});input_.setMapping(profile_,player_,m);refreshOptions();}
 void GamepadControls::stopCapture(){qApp->removeEventFilter(this);captureTimer_.stop();waitingForInput_=false;pending_={};pendingKey_=0;if(input_.capturing())input_.cancelCapture();}
 void GamepadControls::startCapture(){
+#ifndef Q_OS_ANDROID
     menu_.setActionHint(waiting_,navigationEditing_&&sourceKind_==Source::Keyboard?QString():QStringLiteral("Esc — ")+loc("Отмена"));
+#endif
     stopCapture();qApp->installEventFilter(this);capture_->setProperty("gamepadHeading",targetName(target_));accept_->setEnabled(false);retry_->setEnabled(false);
     if(sourceKind_==Source::Keyboard){waiting_->setText(loc("Нажмите клавишу или сочетание, затем подтвердите назначение."));waitingForInput_=true;captureTimer_.start();return;}
     captureDevice_=selectedDevice();

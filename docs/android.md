@@ -36,6 +36,14 @@ testing. The desktop updater does not install it.
   and Paddle default to movement only. In **Controls → Player → Tap button**
   choose a device button to hold while touching the game or **None** for
   movement alone. The Pico mouse has its own **Pico mouse tap** setting.
+- Drag across a numerical setting such as volume, or tap the desired position
+  on its scale. Swipe vertically to scroll without changing the setting.
+  For options with arrows, tap an end to step or the center to select.
+- Netplay uses one port for both TCP (lobby) and UDP (gameplay), **33445**
+  by default. Joining does not require forwarding a port. On the same LAN,
+  use the host's local address in the invitation. For internet play the host
+  must be reachable from outside the network on both protocols. Automatic
+  address detection does not configure port forwarding.
 - Leaving a local game for the background releases input, pauses and requests
   a flush of changed battery memory. Returning to the live session opens the
   pause menu. No automatic save state is made. If Android terminates the

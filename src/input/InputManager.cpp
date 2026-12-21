@@ -348,8 +348,12 @@ struct InputManager::Impl {
             adapters[p] = allowedAdapter(profile, ControllerAdapter(settings.value(
                 adapterSetting(profile), 0).toInt()));
         }
+#ifdef Q_OS_ANDROID
+        mouseCaptureEnabled = false;
+#else
         backgroundGamepadEnabled = settings.value(QStringLiteral("input/backgroundGamepad"), false).toBool();
         mouseCaptureEnabled = settings.value(QStringLiteral("input/mouseCapture"), true).toBool();
+#endif
         SDL_SetHint(SDL_HINT_JOYSTICK_ALLOW_BACKGROUND_EVENTS,
                     backgroundGamepadEnabled ? "1" : "0");
         for (int p = 0; p < 5; ++p) for (int player = 0; player < playerCount; ++player) {

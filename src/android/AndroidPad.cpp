@@ -62,6 +62,7 @@ void JNICALL documentEvent(JNIEnv*,jclass,jstring value,jstring displayName,jboo
 
 AndroidPad::AndroidPad(GameView* view, InputManager* input, GamepadMenu* menu,QSettings& settings)
     : QWidget(view),view_(view),input_(input),menu_(menu),settings_(settings) {
+    menu_->setTouchInterface();
     setAttribute(Qt::WA_AcceptTouchEvents);
     setFocusPolicy(Qt::NoFocus);
     qApp->installEventFilter(this);
@@ -232,6 +233,7 @@ bool AndroidPad::eventFilter(QObject* watched,QEvent* event) {
     const auto pos=mouse->position();
     if (type==QEvent::MouseButtonPress || type==QEvent::MouseButtonDblClick) {
         if (mouse->button()!=Qt::LeftButton) return false;
+        menu_->usePointer();
         stopTap_=inertia_.isActive();
         cancelGesture();
         swipeTarget_=watched;
@@ -254,6 +256,8 @@ bool AndroidPad::eventFilter(QObject* watched,QEvent* event) {
         return true;
     }
     if (library) library->cancelPress();
+    if (!library && gesture_.direction==MenuGesture::Horizontal &&
+        menu_->touchAdjust(gesture_.origin.toPoint(),qRound(pos.x()))) return true;
     if ((gesture_.direction==MenuGesture::Horizontal)!=shelfDrag_) {
         if (released && gesture_.back(pos)) systemBack();
         return true;
