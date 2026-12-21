@@ -12,7 +12,7 @@ case "$platform" in
     if [[ $(uname -m) == x86_64 ]]; then use_drc=1; fi
     ;;
   android)
-    use_drc=${KEGA_ANDROID_SH2_DRC:-0}
+    use_drc=${KEGA_ANDROID_SH2_DRC:-1}
     [[ "$use_drc" =~ ^[01]$ ]] || { echo "KEGA_ANDROID_SH2_DRC must be 0 or 1." >&2; exit 2; }
     extension=so
     bin="${ANDROID_NDK_ROOT:?Set ANDROID_NDK_ROOT}/toolchains/llvm/prebuilt/linux-x86_64/bin"

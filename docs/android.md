@@ -90,14 +90,15 @@ QT_XCB_GL_INTEGRATION=xcb_egl LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a build/linux/bi
 
 The package includes the console implementations for Mega Drive, Master
 System, Game Gear, SG-1000, Sega CD, 32X, CD+32X, MegaLD, Pico, Copera and
-Firecore. The default ARM64 build uses the SH-2 interpreter. To compare it
-with the experimental ARM64 recompiler, rebuild the core and APK together.
+Firecore. Android ARM64 builds use the SH-2 dynamic recompiler by default
+for 32X and Sega CD + 32X. To build an interpreter-only reference APK for
+comparison, run
 
-```sh
-KEGA_ANDROID_SH2_DRC=1 bash tools/build-android.sh
-```
+§§§sh
+KEGA_ANDROID_SH2_DRC=0 bash tools/build-android.sh
+§§§
 
-Use `KEGA_ANDROID_SH2_DRC=0` for the reference build. The `--package-only`
+Run §bash tools/build-android.sh§ again to restore the default. The §--package-only§
 option keeps the previously built core. If Android refuses an executable
 mapping the recompiler falls back to the interpreter. No special permission
 or external plug-in is needed.
