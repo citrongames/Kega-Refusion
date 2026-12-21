@@ -9,9 +9,10 @@ testing. The desktop updater does not install it.
 
 - Launch in landscape. The library opens first. Use **Actions** to open a single
   file or add a folder. Android grants the application read access to that item.
-  On first library access after restart a worker checks folder membership,
-  file sizes and modification times. An outdated or incomplete catalog is
-  rebuilt automatically. Re-select the folder if permission is revoked. For multi-file games, add the
+  The library opens from its local cache without scanning game folders.
+  Adding or removing a folder refreshes the list. After changing files on
+  disk, select **Refresh** in the library folders menu. Re-select the
+  folder if permission is revoked. For multi-file games, add the
   **folder** containing the CUE and tracks, M3U and discs, MMI and data files,
   or ROM and patches. A single-document grant does not cover siblings.
 - Local random-access files are read through a descriptor. A provider returning a

@@ -88,7 +88,7 @@ void GamepadLibrary::open(){
     const auto previous=location();show();raise();setFocus();
     // An explicitly empty list must not resurrect a cache left behind when
     // the final folder was removed immediately before quitting.
-    if(!roots_.isEmpty() || !settings_.contains("library/folders"))catalog_.load(roots_);
+    if(!roots_.isEmpty() || !settings_.contains("library/folders"))catalog_.load();
     configureMedia();catalog_.refreshImages();catalog_.validate(recent_);
     restoreLocation(previous);
 }
@@ -593,7 +593,7 @@ void GamepadLibrary::activate(int id){
     }
     if(filePicker_){if(pickerMode_==1){outputName_=QFileInfo(entry.path).fileName();toolbar_=2;update();}else emit fileSelected(entry.path);return;}
     if(RomArchive::isArchive(entry.path)&&entry.member<0){rememberLocation();directory_=entry.path;files_.clear();rows_.clear();page_=Page::Archive;selection()=0;toolbar_=0;catalog_.browseArchive(entry.path);updateRows();return;}
-    catalog_.cancelScan();emit openRequested(entry.path,entry.member,entry.memberName,entry.size);
+    emit openRequested(entry.path,entry.member,entry.memberName,entry.size);
 }
 void GamepadLibrary::goBack(){
     menu_->playSound(MenuSound::Back);cancelPress();

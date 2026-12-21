@@ -38,7 +38,6 @@ struct GameLibrary::Job {
     std::shared_ptr<LibraryMediaCatalog> catalog;
     QStringList missing;
     bool replace=false;
-    QStringList rescan;
     bool push(Entry entry) {
         QMutexLocker lock(&mutex);
         while(pending.size()>=2048 && !cancel)space.wait(&mutex,50);
@@ -112,12 +111,9 @@ void GameLibrary::launch(const std::shared_ptr<Job>& job){
 void GameLibrary::startPoll(){if(!poll_.isActive())poll_.start();}
 bool GameLibrary::busy()const{return bool(scan_);}
 bool GameLibrary::browsing()const{return bool(browser_);}
-// Include skipped duplicates, tracks and empty subfolders. A cached catalog is
-// valid only for a completed scan of the same tree. Do not open any ROM here.
 template<class Job, class Visit>
-static QString walkLibrary(const QStringList& roots,Job& job,Visit visit) {
+static void walkLibrary(const QStringList& roots,Job& job,Visit visit) {
     QSet<QString> visited;
-    QCryptographicHash stamp(QCryptographicHash::Sha256);
     QStringList directories=roots;
     directories.sort();
     while(!directories.isEmpty()&&!job.cancel) {
@@ -136,40 +132,32 @@ static QString walkLibrary(const QStringList& roots,Job& job,Visit visit) {
         }
         if(job.cancel)break;
         std::sort(directories.begin()+before,directories.end());
-        stamp.addData(dir.toUtf8());stamp.addData(QByteArrayView("\0",1));
         std::sort(files.begin(),files.end(),[](const auto& a,const auto& b){return a.filePath()<b.filePath();});
-        for(const auto& file:files) {
-            stamp.addData(file.fileName().toUtf8());stamp.addData(QByteArrayView("\0",1));
-            stamp.addData(QByteArray::number(file.size()));stamp.addData(":");
-            stamp.addData(QByteArray::number(file.lastModified().toMSecsSinceEpoch()));stamp.addData(";");
-        }
         visit(files);
     }
-    return QString::fromLatin1(stamp.result().toHex());
 }
 
-void GameLibrary::load(const QStringList& roots) {
+// Opening the library never walks game folders. This also works when a
+// removable drive or an Android document provider is temporarily offline.
+void GameLibrary::load() {
     if(loaded_||scan_)return;
     loaded_=true;scan_=std::make_shared<Job>();auto job=scan_;const auto path=cachePath_;
-    job->work=[job=job.get(),path,roots]{
+    job->work=[job=job.get(),path]{
         QFile file(path);
-        QJsonObject root;
         if(file.open(QIODevice::ReadOnly)&&file.size()<=32*1024*1024) {
-            root=QJsonDocument::fromJson(file.readAll()).object();
-        }
-        if(!roots.isEmpty() && (root.value("version").toInt()!=1 || !root.value("games").isArray() ||
-            root.value("stamp").toString().isEmpty() ||
-            root.value("stamp").toString()!=walkLibrary(roots,*job,[](const auto&){}))) {
-            if(!job->cancel)job->rescan=roots;
-        } else {
+            const auto root=QJsonDocument::fromJson(file.readAll()).object();
             int count=0;
+            QVector<Entry> cached;
             if(root.value("version").toInt()==1)for(const auto& item:root.value("games").toArray()) {
-                if(++count>MaxEntries)break;
-                if(job->cancel)break;
+                if(++count>MaxEntries||job->cancel)break;
                 const auto o=item.toObject();const auto p=o.value("path").toString();
                 if(p.isEmpty()||p.size()>4096||!supported(p))continue;
-                if(!job->push({p,o.value("system").toString(systemFor(p)),qint64(o.value("size").toDouble()),false,-1,{}}))break;
+                cached.push_back({p,o.value("system").toString(systemFor(p)),qint64(o.value("size").toDouble()),false,-1,{}});
             }
+            // Publish the bounded snapshot in one handoff, without a timer
+            // round trip for every 2048 entries of an already built index.
+            QMutexLocker lock(&job->mutex);
+            if(!job->cancel)job->pending.swap(cached);
         }
         job->done=true;
     };launch(job);startPoll();
@@ -210,7 +198,7 @@ void GameLibrary::scan(const QStringList& roots) {
             }
             candidates.push_back({entry.path,value});return false;
         };
-        const auto stamp=walkLibrary(roots,*job,[&](const QVector<QFileInfo>& files){
+        walkLibrary(roots,*job,[&](const QVector<QFileInfo>& files){
             tracks.clear();
             // Do not list the BIN tracks of a CUE as separate cartridges.
             for(const auto& f:files)if(f.suffix().compare("cue",Qt::CaseInsensitive)==0) {
@@ -233,7 +221,7 @@ void GameLibrary::scan(const QStringList& roots) {
             QJsonArray rows;for(const auto& e:all)rows.push_back(QJsonObject{{"path",e.path},{"system",e.system},{"size",double(e.size)}});
             if(job->cancel){job->done=true;return;}
             QDir().mkpath(QFileInfo(cache).absolutePath());QSaveFile out(cache);
-            const auto bytes=QJsonDocument(QJsonObject{{"version",1},{"stamp",stamp},{"games",rows}}).toJson(QJsonDocument::Compact);
+            const auto bytes=QJsonDocument(QJsonObject{{"version",1},{"games",rows}}).toJson(QJsonDocument::Compact);
             if(!out.open(QIODevice::WriteOnly)||out.write(bytes)!=bytes.size()||(!job->cancel&&!out.commit()))
                 job->error=QStringLiteral("Не удалось сохранить список библиотеки.");
         }
@@ -371,7 +359,8 @@ void GameLibrary::requestImages(const QStringList& paths,bool covers) {
 void GameLibrary::remove(const QString& path) {
     const auto id=identity(path);missing_.insert(id);known_.remove(id);entries_.removeIf([&](const Entry& e){return identity(e.path)==id;});emit changed();
 }
-void GameLibrary::stopTransient(){if(metadata_){retire(metadata_);mediaConfigured_=false;}cancelScan();retire(browser_);retire(validation_);retire(pictures_);imageRequest_.clear();}
+// A requested library update must finish even when the menu closes.
+void GameLibrary::stopTransient(){if(metadata_){retire(metadata_);mediaConfigured_=false;}retire(browser_);retire(validation_);retire(pictures_);imageRequest_.clear();}
 void GameLibrary::drain() {
     retired_.removeIf([](const auto& job){return bool(job->done);});
     launch(scan_);launch(browser_);launch(validation_);launch(pictures_);launch(metadata_);launch(previewWrites_);launch(mediaEdit_);
@@ -392,10 +381,6 @@ void GameLibrary::drain() {
         if(!batch.isEmpty())emit changed();
         if(scan_->done) {
             bool empty;{QMutexLocker lock(&scan_->mutex);empty=scan_->pending.isEmpty();}if(empty){
-                if(!scan_->cancel&&!scan_->rescan.isEmpty()){
-                    const auto roots=scan_->rescan;
-                    stop(scan_);scan(roots);return;
-                }
                 const bool cancelled=scan_->cancel,rescanned=scan_->replace;const QString error=scan_->error;
                 if(scan_->replace&&!cancelled){entries_=std::move(scanned_);known_.clear();for(const auto& e:entries_)known_.insert(identity(e.path));}
                 scanned_.clear();stop(scan_);emit changed();emit scanFinished(cancelled,error,rescanned);

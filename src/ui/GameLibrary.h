@@ -22,7 +22,7 @@ public:
     static QString title(const Entry& entry);
     explicit GameLibrary(QString cachePath, QObject* parent=nullptr);
     ~GameLibrary() override;
-    void load(const QStringList& roots = {});
+    void load();
     void scan(const QStringList& roots);
     void cancelScan();
     void browse(const QString& directory, const QStringList& suffixes = {}, const QStringList& shortcuts = {});

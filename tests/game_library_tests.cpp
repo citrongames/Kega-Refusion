@@ -84,24 +84,36 @@ int main(int argc,char** argv){
         root.mkpath("restart/a");root.mkpath("restart/b/nested");
         const auto first=root.filePath("restart/a"),second=root.filePath("restart/b");
         write(first+"/old.md");write(second+"/nested/new.sms");
-        auto restart=[&](QStringList roots,QStringList expected,bool rescan) {
-            GameLibrary lib(path);bool rebuilt=false;
-            QObject::connect(&lib,&GameLibrary::scanFinished,[&](bool,const QString&,bool scan){rebuilt=scan;});
-            lib.load(roots);waitUntil([&]{return !lib.busy();});
+        auto checkCatalog=[&](QStringList expected,QStringList roots={},bool update=false) {
+            GameLibrary lib(path);bool notified=false,rebuilt=false;
+            QObject::connect(&lib,&GameLibrary::scanFinished,[&](bool cancelled,const QString& error,bool scan){
+                require(!cancelled&&error.isEmpty(),"catalog job failed");
+                notified=true;rebuilt=scan;
+            });
+            if(update)lib.scan(roots);else lib.load();
+            lib.stopTransient(); // Closing the menu must not cancel an index update.
+            waitUntil([&]{return lib.idle();});
             QStringList found;for(const auto& item:lib.entries())found<<QFileInfo(item.path).fileName();
             found.sort();expected.sort();
-            require(found==expected&&rebuilt==rescan,"stale folder inventory after restart");
+            require(notified&&found==expected&&rebuilt==update,"unexpected catalog after restart");
         };
-        restart({first},{"old.md"},true);
-        restart({first},{"old.md"},false);
-        restart({first,second},{"old.md","new.sms"},true);
+        checkCatalog({});
+        checkCatalog({"old.md"},{first},true);
+        checkCatalog({"old.md"});
+        checkCatalog({"old.md","new.sms"},{first,second},true);
         require(QFile::remove(first+"/old.md"),"remove fixture");
         write(first+"/other.gg");
-        restart({first,second},{"other.gg","new.sms"},true);
-        restart({second,first},{"other.gg","new.sms"},false);
-        restart({second},{"new.sms"},true);
+        checkCatalog({"old.md","new.sms"}); // No startup scan, even with changes on disk.
+        checkCatalog({"other.gg","new.sms"},{first,second},true);
+        checkCatalog({"other.gg","new.sms"});
+        checkCatalog({"new.sms"},{second},true);
+        checkCatalog({"new.sms"});
+        checkCatalog({},{},true);
+        checkCatalog({});
         write(path,"corrupt");
-        restart({second},{"new.sms"},true);
+        checkCatalog({});
+        checkCatalog({"new.sms"},{second},true);
+        checkCatalog({"new.sms"});
     }
     QStringList missing;bool validated=false;QObject::connect(&catalog,&GameLibrary::validated,[&](const QStringList& paths){missing=paths;validated=true;});
     catalog.validate({a,root.filePath("gone.md")});waitUntil([&]{return validated;});require(missing==QStringList{root.filePath("gone.md")},"missing-path validation wrong");
@@ -359,6 +371,11 @@ int main(int argc,char** argv){
             write(dir+"/Console."+ext,QByteArray("context ")+ext.toUtf8());
         QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
         prefs.setValue("recent/files",QStringList{first,second});prefs.setValue("library/folders",QStringList{dir});
+        {
+            GameLibrary initial(dir+"/library.json");
+            initial.scan({dir});waitUntil([&]{return initial.idle();});
+            write(dir+"/AddedLater.sms","unindexed file");
+        }
         GamepadMenu host;host.setTheme(GamepadMenu::Theme::Dark);host.configureLibrary(prefs,dir);host.resize(1280,720);host.show();host.showLibrary();
         auto* browser=host.library();waitUntil([&]{return browser->catalog()->idle();});settle(250);browser->selectPage(GamepadLibrary::Page::Recent);
         int launches=0,removed=0;QString removedPath;
@@ -420,6 +437,11 @@ int main(int argc,char** argv){
         write(first,"view first");write(second,"view second");
         QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
         prefs.setValue("recent/files",QStringList{first,second});prefs.setValue("library/folders",QStringList{dir});
+        {
+            GameLibrary initial(dir+"/library.json");
+            initial.scan({dir});waitUntil([&]{return initial.idle();});
+            write(dir+"/AddedLater.sms","unindexed file");
+        }
         {
             GamepadMenu host;host.setTheme(GamepadMenu::Theme::Dark);host.configureLibrary(prefs,dir);
             host.resize(1280,720);host.show();host.showLibrary();auto* browser=host.library();
