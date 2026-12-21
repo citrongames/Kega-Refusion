@@ -64,6 +64,30 @@ int main() {
         check(gesture.direction==MenuGesture::Pending,"tap jitter");
         gesture.move({12,35});gesture.move({120,25});
         check(gesture.direction==MenuGesture::Vertical&&!gesture.back({120,25}),"vertical drag changed axis");
+        // Repeat swipes towards a clamped end. Neither the last tiny move
+        // nor the synthetic release back towards the origin may reverse it.
+        for(int sign : {-1,1})for(int i=0;i<12;++i){
+            gesture.start({10,100});
+            check(gesture.velocity==0,"previous fling leaked into swipe");
+            const QPointF edge(10,100-sign*40);
+            gesture.move(edge);
+            const int pixels=gesture.scrollDelta(edge,false);
+            check(pixels==40*sign,"wrong drag direction");
+            gesture.sample(pixels,16,true);
+            check(gesture.velocity*sign>0,"fling direction wrong");
+            gesture.sample(pixels,16,false);
+            check(gesture.velocity==0,"edge retained momentum");
+            check(!gesture.scrollDelta(edge+QPointF(0,sign*4),false),"edge jitter reversed scroll");
+            check(!gesture.scrollDelta({10,100},true),"lift reversed scroll");
+        }
+        gesture.start({100,20});gesture.move({60,20});
+        gesture.sample(gesture.scrollDelta({60,20},false),16,true);
+        check(!gesture.scrollDelta({64,20},false),"shelf jitter");
+        const int reverse=gesture.scrollDelta({72,20},false);
+        gesture.sample(reverse,16,true);
+        check(reverse==-12&&gesture.velocity<0,"deliberate reversal kept old momentum");
+        gesture.sample(-1,100,true);
+        check(std::abs(gesture.velocity)<.2,"stale speed after pause");
         gesture.start({10,50});gesture.move({80,52});
         check(gesture.back({80,52})&&!gesture.back({44,52}),"back distance");
     }

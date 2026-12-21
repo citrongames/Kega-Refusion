@@ -66,6 +66,7 @@ private:
     int keyboardConfirmKey_=0;
     GamepadTextScroll textScroll_{*this};
     GamepadTextScroll descriptionScroll_{*this};
+    GamepadTextScroll pathScroll_{*this};
     GamepadMenu* menu_;
     QString mediaRoot_;
     QSettings& settings_;

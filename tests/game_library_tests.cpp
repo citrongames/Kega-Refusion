@@ -178,7 +178,8 @@ int main(int argc,char** argv){
     for(int i=0;i<5;++i){QKeyEvent backspace(QEvent::KeyPress,Qt::Key_Backspace,Qt::NoModifier);library->handleKey(&backspace);}library->handleKey(&accept);
     require(library->rows().size()==2,"search clear failed");
     // It existed when listed, then disappeared before confirmation.
-    require(QFile::remove(a),"remove fixture");library->activateSelected();require(opened==1,"deleted selection was launched");require(library->rows().size()==1&&library->rows().first().path==b,"deleted row not removed");
+    waitUntil([&]{return library->catalog()->idle();});
+    require(QFile::remove(a),"remove selected game fixture");library->activateSelected();require(opened==1,"deleted selection was launched");require(library->rows().size()==1&&library->rows().first().path==b,"deleted row not removed");
     library->selectPage(GamepadLibrary::Page::All);settle();
     for(const QSize size:{QSize(640,480),QSize(1280,720),QSize(1280,800),QSize(1920,1080),QSize(3840,2160)}){menu.resize(size);settle(10);require(library->size()==menu.size(),"library bounds after resize");require(!library->grab().isNull(),"library rendering empty");}
     menu.resize(1280,720);library->selectPage(GamepadLibrary::Page::Recent);settle();
@@ -206,7 +207,7 @@ int main(int argc,char** argv){
         focusToolbar(browser);
         if(index==0){browser->navigate(MenuNavigation::Confirm);return;}
         browser->navigate(MenuNavigation::Right);
-        if(count==6&&index>1)browser->navigate(MenuNavigation::Right);
+        if(count==6&&index>1){browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Right);}
         browser->navigate(MenuNavigation::Confirm);
         if(count==6&&index>1){for(int i=2;i<index;++i)browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);}
         else if(count==4){for(int i=1;i<index;++i)browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);}
@@ -220,10 +221,34 @@ int main(int argc,char** argv){
     focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
     library->navigate(MenuNavigation::Up);library->navigate(MenuNavigation::Confirm);
     require(library->rows().size()>1,"All systems did not reset filter");library->selectPage(GamepadLibrary::Page::Recent);
+    {
+        const auto dir=root.filePath("folder-ui");QDir().mkpath(dir);
+        QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
+        prefs.setValue("library/folders",QStringList{QDir::rootPath(),dir+"/"+QString(140,'W')});
+        GamepadMenu host;host.configureLibrary(prefs,dir);host.resize(1100,720);host.show();host.showLibrary();
+        auto* browser=host.library();
+        for(auto page:{GamepadLibrary::Page::Recent,GamepadLibrary::Page::All,GamepadLibrary::Page::Favorites}){
+            browser->selectPage(page);focusToolbar(browser);
+            browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Right);
+            browser->navigate(MenuNavigation::Confirm);
+            require(browser->page()==GamepadLibrary::Page::Folders,"dedicated folders button missing");
+            browser->navigate(MenuNavigation::Back);
+            require(browser->page()==page,"folders Back lost original tab");
+        }
+        browser->selectPage(GamepadLibrary::Page::Folders);browser->grab();
+        const QPoint second(80,300);
+        browser->beginTouch(second);settle(620);browser->tapTouch(second);browser->grab();
+        require(browser->page()==GamepadLibrary::Page::Folders,"holding a folder opened it");
+        auto* scroll=browser->findChild<QVariantAnimation*>("gamepadTextScroll");
+        require(scroll&&scroll->state()==QAbstractAnimation::Running,"long folder did not scroll");
+        browser->navigate(MenuNavigation::Up);browser->grab();
+        require(scroll->state()==QAbstractAnimation::Stopped,"short folder kept scrolling");
+        host.hide();
+    }
     // Actions is a transient popup: Back closes it without leaving the library,
     // and dismissing it over a game must not activate that underlying game.
     int backRequests=0;QObject::connect(library,&GamepadLibrary::backRequested,[&]{++backRequests;});
-    focusToolbar(library);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
+    focusToolbar(library);for(int i=0;i<3;++i)library->navigate(MenuNavigation::Right);library->navigate(MenuNavigation::Confirm);
     if(const auto out=qEnvironmentVariable("KEGA_ACTIONS_SCREENSHOT");!out.isEmpty())require(menu.grab().save(out),"actions screenshot failed");
     library->navigate(MenuNavigation::Back);require(backRequests==0&&library->page()==GamepadLibrary::Page::Recent,"popup Back escaped library");
     library->navigate(MenuNavigation::Confirm);const int beforeDismiss=opened;click(library,QPoint(80,260));
@@ -396,7 +421,7 @@ int main(int argc,char** argv){
         require(QFileInfo::exists(first)&&prefs.value("library/favorites").toStringList().contains(first),"remove recent touched ROM or favorite");
         require(browser->catalog()->entries().size()==9,"remove recent removed catalog entry");
         // The same removal is available in the existing Recent > Actions list.
-        focusToolbar(browser);browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Confirm);
+        focusToolbar(browser);for(int i=0;i<3;++i)browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Confirm);
         browser->navigate(MenuNavigation::Up);browser->navigate(MenuNavigation::Confirm);
         require(removed==2&&removedPath==second&&browser->rows().isEmpty()&&QFileInfo::exists(second),"Actions did not remove the last recent safely");
         browser->selectPage(GamepadLibrary::Page::Favorites);browser->grab();
@@ -449,7 +474,7 @@ int main(int argc,char** argv){
             require(browser->view(Page::Recent)==View::Covers&&browser->view(Page::All)==View::List&&browser->view(Page::Favorites)==View::Covers,"wrong default library views");
             QString launched;QObject::connect(browser,&GamepadLibrary::openRequested,[&](const QString& path,int,const QString&,qint64){launched=path;});
             auto choose=[&](View view){
-                focusToolbar(browser);for(int i=0;i<3;++i)browser->navigate(MenuNavigation::Right);
+                focusToolbar(browser);browser->navigate(MenuNavigation::Left);
                 browser->navigate(MenuNavigation::Confirm);
                 if(browser->view(browser->page())!=view)browser->navigate(MenuNavigation::Down);
                 browser->navigate(MenuNavigation::Confirm);
@@ -479,7 +504,7 @@ int main(int argc,char** argv){
             const QRect star(margin+listWidth-int(41*scale),int((225+selected*54+7)*scale),int(32*scale),int(35*scale));
             require(listFavorite.copy(star)!=listPlain.copy(star),"list favorite star absent from right edge");
             // Closing the chooser with Back returns to View, not Actions.
-            focusToolbar(browser);for(int i=0;i<3;++i)browser->navigate(MenuNavigation::Right);
+            focusToolbar(browser);browser->navigate(MenuNavigation::Left);
             browser->navigate(MenuNavigation::Confirm);browser->navigate(MenuNavigation::Back);
             browser->navigate(MenuNavigation::Confirm);browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);
             require(browser->view(Page::Recent)==View::Covers,"view popup Back lost toolbar focus");

@@ -28,6 +28,7 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <cstdio>
+#include <algorithm>
 #include <stdexcept>
 static void check(bool value,const char* text){if(!value)throw std::runtime_error(text);}
 static void wait(const std::function<bool()>& done){QElapsedTimer t;t.start();while(!done()&&t.elapsed()<30000){QApplication::processEvents();QThread::msleep(1);}check(done(),"timeout");}
@@ -42,6 +43,44 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         wait([&]{return menu.library()->catalog()->idle();});QEventLoop delay;QTimer::singleShot(350,&delay,&QEventLoop::quit);delay.exec();wait([&]{return menu.library()->catalog()->idle();});
         check(menu.grab().save(QDir(root).filePath("shelf.png")),"shelf capture");menu.library()->selectPage(GamepadLibrary::Page::All);wait([&]{return menu.library()->catalog()->idle();});
         check(menu.grab().save(QDir(root).filePath("details.png")),"details capture");QElapsedTimer timer;timer.start();for(int i=0;i<60;++i){menu.library()->navigate(MenuNavigation::Down);menu.grab();}std::printf("Media library navigation + paint: %.3f ms/step\n",timer.nsecsElapsed()/60000000.0);menu.hide();return 0;
+    }
+    {
+        QTemporaryDir data;
+        QSettings prefs(data.filePath("settings.ini"),QSettings::IniFormat);
+        const auto rom=data.filePath("Preview (USA).md");
+        write(rom,"preview fixture");
+        prefs.setValue("recent/files",QStringList{rom});
+        prefs.setValue("library/views/recent","list");
+        GamepadMenu host;host.setTouchInterface();host.configureLibrary(prefs,data.path());
+        host.resize(1600,720);host.show();host.showLibrary();
+        auto* browser=host.library();browser->selectPage(GamepadLibrary::Page::Recent);
+        auto* catalog=browser->catalog();
+        wait([&]{return catalog->idle();});
+        const auto marker=qRgb(241,9,147);
+        for(const auto size:{QSize(320,240),QSize(320,224),QSize(160,144)}){
+            QImage snap(size,QImage::Format_RGB32);snap.fill(marker);
+            auto media=catalog->media(rom);
+            media.snapshot=data.filePath(QString("preview-%1.png").arg(size.height()));
+            media.description="A description with room for multiple lines of text below the screenshot.";
+            check(snap.save(media.snapshot),"save preview fixture");
+            catalog->setMedia(rom,media);
+            wait([&]{return catalog->idle();});
+            catalog->refreshImages();catalog->requestImages({rom},false);
+            wait([&]{return catalog->idle();});
+            const auto view=browser->grab().toImage().convertToFormat(QImage::Format_RGB32);
+            const int mid=view.width()*4/5;
+            int w=0,h=0;
+            for(int y=0;y<view.height();++y){
+                const auto* row=reinterpret_cast<const QRgb*>(view.constScanLine(y));
+                if(row[mid]!=marker)continue;
+                if(!h)w=std::count(row,row+view.width(),marker);
+                ++h;
+            }
+            std::printf("Library preview %dx%d -> %dx%d\n",size.width(),size.height(),w,h);
+            check(h>=280*view.devicePixelRatio(),"wide screen preview still too small");
+            check(qAbs(w-h*double(size.width())/size.height())<=3*view.devicePixelRatio(),"preview aspect distorted");
+        }
+        host.hide();
     }
     {
         GamepadMenu ui;

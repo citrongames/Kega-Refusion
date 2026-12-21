@@ -213,6 +213,7 @@ void AndroidPad::deviceEvent(int id,int control,int value,const QString& name) {
 
 void AndroidPad::cancelGesture() {
     inertia_.stop();
+    glideTarget_=nullptr;
     if (auto* library=qobject_cast<GamepadLibrary*>(swipeTarget_.data())) library->cancelPress();
     swipeTarget_=nullptr;
 }
@@ -263,15 +264,13 @@ bool AndroidPad::eventFilter(QObject* watched,QEvent* event) {
         if (released && gesture_.back(pos)) systemBack();
         return true;
     }
-    const int pixels=shelfDrag_ ? qRound(gesture_.previous.x())-qRound(pos.x())
-                                : qRound(gesture_.previous.y())-qRound(pos.y());
+    const int pixels=gesture_.scrollDelta(pos,released);
     if (pixels) {
-        const int ms=qMax(1,int(dragClock_.restart()));
-        const qreal speed=qBound(-3.,pixels/double(ms),3.);
-        velocity_=scroll(target,pixels) ? (velocity_==0 ? speed : .6*velocity_+.4*speed) : 0;
-        gesture_.previous=pos;
+        const int ms=int(dragClock_.restart());
+        gesture_.sample(pixels,ms,scroll(target,pixels));
     }
-    if (released && dragClock_.elapsed()<70 && std::abs(velocity_)>.2) {
+    if (released && dragClock_.elapsed()<70 && std::abs(gesture_.velocity)>.2) {
+        velocity_=gesture_.velocity;
         glideTarget_=target;
         dragClock_.restart();
         inertia_.start();
