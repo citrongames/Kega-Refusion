@@ -1,4 +1,5 @@
 #include "android/ResourcePolicy.h"
+#include "android/FrameCpuPolicy.h"
 #include "android/TouchLayout.h"
 #include "android/TouchFrame.h"
 #include "android/TouchPointer.h"
@@ -11,6 +12,20 @@ static void check(bool valid,const char* why) {
 }
 
 int main() {
+    {
+        using Scores = std::array<unsigned,8>;
+        const unsigned split = FrameCpuPolicy::threshold(Scores{1843,1843,1843,1843,2208,2208,2208,2208});
+        check(split >= 1843 && split < 2208,"keep the complete performance cluster");
+        check(FrameCpuPolicy::threshold(Scores{0,500,700,700,0,1000,0,500}) > 500,"non-contiguous allowed CPUs");
+        check(!FrameCpuPolicy::threshold(Scores{}),"unknown CPU topology");
+        check(!FrameCpuPolicy::threshold(Scores{900,900,900,900}),"uniform CPUs");
+        check(!FrameCpuPolicy::threshold(Scores{900,900,900,1000}),"avoid a single prime CPU");
+        check(!FrameCpuPolicy::threshold(Scores{950,950,1000,1000}),"near-identical scores");
+        FrameCpuPolicy pressure;
+        for(int i=0;i<60;++i) check(!pressure.busy(i%15 ? 5000 : -1,16689),"isolated late frames");
+        for(int i=0;i<29;++i) check(!pressure.busy(1000,16689),"premature CPU selection");
+        check(pressure.busy(0,16689),"sustained 32X load");
+    }
     {
         AndroidResourcePolicy policy;
         for(int i=0;i<20;++i) {

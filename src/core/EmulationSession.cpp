@@ -20,6 +20,9 @@
 #include "RewindAudio.h"
 #include "ScriptStateEnvelope.h"
 #include "FramePacer.h"
+#ifdef Q_OS_ANDROID
+#include "android/FrameCpus.h"
+#endif
 #include "PerformanceMetrics.h"
 #include "VideoFrameGeometry.h"
 #include <QPainter>
@@ -1112,11 +1115,18 @@ void EmulationSession::run() {
     Cheats::Search cheatSearch;
     NetRollbackSession networkTimeline;
     RewindRecorder history;
+#ifdef Q_OS_ANDROID
+    AndroidFrameCpus frameCpus;
+#endif
     bool historyEnabled = rewindEnabled_.load();
     int historyMemoryMiB = rewindMemoryMiB_.load();
     bool historyHealthy = true;
     bool manualHistory = false;
     auto clearHistory = [&] {
+#ifdef Q_OS_ANDROID
+        // A newly created rewind worker must inherit the original mask.
+        frameCpus.release();
+#endif
         history.buffer().setByteLimit(qsizetype(historyMemoryMiB) * 1024 * 1024);
         history.buffer().configure(true);
         history.clear();
@@ -1796,7 +1806,12 @@ void EmulationSession::run() {
             audioQueueUs_.load(),audioTargetUs_.load(),audioClockAvailable_.load());
         if (factor != 0) {
             const auto period = qint64(100000000000.0 * clockScale / (host.fps() * factor * speedPercent));
-            const auto deadline = pacer.next(nowNs(),period);
+            const auto ready = nowNs();
+            const auto deadline = pacer.next(ready,period);
+#ifdef Q_OS_ANDROID
+            if (!fast && speedPercent == 100 && host.has32x())
+                frameCpus.frame(deadline-ready,period);
+#endif
             if (speedPercent < 100 && !paused) {
                 slowDeadlineNs = deadline;
                 slowStartNs = deadline - period;
@@ -2934,8 +2949,14 @@ void EmulationSession::run() {
                     movieBoundary();
                 }
                 stopScripts(Localization::text(QStringLiteral("Скрипты остановлены: игра или оборудование изменились.")));
+#ifdef Q_OS_ANDROID
+                frameCpus.release();
+#endif
                 if (host.load(command.path,error,command.value,
                               command.archiveEntry ? &*command.archiveEntry : nullptr,command.allowPatches)) {
+#ifdef Q_OS_ANDROID
+                    if (host.has32x()) frameCpus.prepare();
+#endif
                     debugAvailable = {}; emit debugControlsChanged(0,0);
                     host.setLinkPresentationRole(networkRole_.load());
                     loaded_.store(true); releaseButtons(); paused = false;
@@ -3563,6 +3584,9 @@ void EmulationSession::run() {
         // Achievement HTTP is asynchronous and must never gate gameplay.
         // Its completion callback publishes GameReady only when data is usable.
         const bool nowPaused = host.loaded() && (paused || background);
+#ifdef Q_OS_ANDROID
+        if (nowPaused || !host.loaded() || backgroundPaused_.load()) frameCpus.release();
+#endif
         if (nowPaused != effectivePaused) {
             effectivePaused = nowPaused; emit effectivePauseChanged(nowPaused); clearAudio(); pacer.reset(nowNs());
         }
