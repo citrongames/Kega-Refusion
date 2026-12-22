@@ -14,7 +14,7 @@ struct TouchLayout {
     std::array<Key, 8> buttons;
     ConsoleProfile profile;
     ControllerType device;
-    bool directional() const { return device == ControllerType::Pad; }
+    bool directional() const { return device == ControllerType::Pad || device == ControllerType::HeartBeat; }
     std::array<QPointF,3> applied{};
     QPointF offset(int group) const { return applied[group]; }
     TouchLayout(int w, int h, int scale, ConsoleProfile system, const std::array<QPointF,3>& offsets,
@@ -53,6 +53,12 @@ struct TouchLayout {
             buttons[1].text=profile==ConsoleProfile::Pico ? "●" : "1";
             buttons[2].text=profile==ConsoleProfile::Pico ? "✎" : "2";
             if (profile==ConsoleProfile::MasterSystem) buttons[6].text="Pause";
+        }
+        if (device == ControllerType::HeartBeat) {
+            buttons[2].text = "RPM-";
+            buttons[3].text = "BPM-";
+            buttons[4].text = "BPM+";
+            buttons[5].text = "RPM+";
         }
         if (isLightgun(device)) {
             buttons[0].text = "◎";

@@ -108,7 +108,7 @@ bool LibretroHost::supportsLinkCable() const {
     if (!api_->system_hw) return false;
     const auto hardware = api_->system_hw();
     if (hardware == 0x40) return true; // Native Game Gear EXT port.
-    return hardware == 0x80 && !hasCdHardware() &&
+    return hardware == 0x80 && !hasCdHardware() && !hasHeartBeat() &&
         !(api_->features && (api_->features() & 2u)) &&
         !(api_->paprium_active && api_->paprium_active());
 }

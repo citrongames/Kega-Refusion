@@ -57,4 +57,5 @@ struct DebuggerSnapshot {
     bool canEdit = false;
     QStringList writableRegisters;
     bool linkSupported = false, linkEnabled = false;
+    int heartBeatBpm = -1, heartBeatRpm = 0;
 };

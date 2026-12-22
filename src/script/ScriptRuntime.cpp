@@ -135,9 +135,10 @@ constexpr Controller Controllers[] = {
                AxisX | AxisY},
     {"paddle", {"button"}, AxisX},
     {"pico", {"red", nullptr,nullptr,nullptr,"up","down","left","right","pen"}},
-    {"sportspad", {"button1", nullptr, nullptr, "pause", nullptr, nullptr, nullptr, nullptr, "button2"}, AxisX | AxisY}
+    {"sportspad", {"button1", nullptr, nullptr, "pause", nullptr, nullptr, nullptr, nullptr, "button2"}, AxisX | AxisY},
+    {"heartbeat", {"b", "a", nullptr, "start", "up", "down", "left", "right", "c", "y", "x", "z"}}
 };
-static_assert(std::size(Controllers) == size_t(InputDisplayDevice::SportsPad) + 1);
+static_assert(std::size(Controllers) == size_t(InputDisplayDevice::HeartBeat) + 1);
 
 struct InputOverride {
     InputDisplayDevice device = InputDisplayDevice::None;
@@ -842,6 +843,11 @@ struct ScriptRuntime::Script {
             if (const auto* name = controller.buttons[bit])
                 booleanField(L, name, (buttons & (1u << bit)) != 0);
         }
+        if (kind == InputDisplayDevice::HeartBeat) {
+            const auto& trainer = script.hardware->controllers(*script.host).players[player];
+            integerField(L, "bpm", trainer.x);
+            integerField(L, "rpm", trainer.y);
+        }
         if (controller.axes && player < script.input->aim.size()) {
             const auto aim = script.input->aim[player];
             if (controller.axes & AxisX) integerField(L, "x", qint16(aim & 0xffff));
@@ -882,6 +888,8 @@ struct ScriptRuntime::Script {
                 const auto bit = quint16(1u << (button - controller.buttons.begin()));
                 patch.mask |= bit;
                 patch.buttons = (patch.buttons & ~bit) | (flag(L, -1) ? bit : 0);
+            } else if (kind == InputDisplayDevice::HeartBeat && (field == "bpm" || field == "rpm")) {
+                // input.set(player, input.get(player)) may include these read-only sensor fields.
             } else if ((field == "x" && (controller.axes & AxisX)) ||
                        (field == "y" && (controller.axes & AxisY))) {
                 if (lua_type(L, -1) == LUA_TSTRING) checkedString(L, -1, 32);

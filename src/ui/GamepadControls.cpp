@@ -163,7 +163,7 @@ void GamepadControls::refreshPlayer(){
     const auto type=input_.controllerType(player_);const bool gun=isLightgun(type),analog=isAnalogController(type);
     type_->setVisible(profile_!=ConsoleProfile::Pico&&!chained());type_->setEnabled(!locked());
     QString typeName=loc("Геймпад");
-    switch(type){case ControllerType::LightPhaser:typeName="Light Phaser";break;case ControllerType::Menacer:typeName="Menacer";break;case ControllerType::Justifier:typeName="Justifier";break;case ControllerType::Mouse:typeName="MD Mouse";break;case ControllerType::Paddle:typeName="SMS Paddle";break;case ControllerType::SportsPad:typeName="Sports Pad";break;default:break;}
+    switch(type){case ControllerType::HeartBeat:typeName="HeartBeat Catalyst";break;case ControllerType::LightPhaser:typeName="Light Phaser";break;case ControllerType::Menacer:typeName="Menacer";break;case ControllerType::Justifier:typeName="Justifier";break;case ControllerType::Mouse:typeName="MD Mouse";break;case ControllerType::Paddle:typeName="SMS Paddle";break;case ControllerType::SportsPad:typeName="Sports Pad";break;default:break;}
     type_->setText(loc("Устройство")+": "+(m.connected?typeName:loc("Нет")));
     sixButton_->setVisible(m.connected&&profile_==ConsoleProfile::MegaDrive&&type==ControllerType::Pad);sixButton_->setChecked(m.sixButton);sixButton_->setEnabled(!locked());
     secondGun_->setVisible(profile_==ConsoleProfile::MegaDrive&&input_.adapter()==ControllerAdapter::None&&player_==1&&m.connected&&type==ControllerType::Justifier);

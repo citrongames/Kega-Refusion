@@ -41,6 +41,10 @@ int main() {
         check(policy.rewindMiB(96)==96,"preference lost after memory recovery");
     }
     {
+        const TouchLayout trainer(800,400,100,ConsoleProfile::MegaDrive,{},ControllerType::HeartBeat);
+        check(trainer.directional() && !trainer.active(2,true),"HeartBeat directional controls");
+        for (const auto& k : trainer.buttons)
+            if (k.id != 2) check(trainer.hit(k.center,false)==(1u<<k.id),"HeartBeat touch button");
         const TouchLayout normal(800,400,100,ConsoleProfile::MegaDrive,{});
         for (auto safe:{QMargins(44,0,0,0),QMargins(0,0,44,0)}) {
             const TouchLayout layout(800,400,100,ConsoleProfile::MegaDrive,{},ControllerType::Pad,safe);

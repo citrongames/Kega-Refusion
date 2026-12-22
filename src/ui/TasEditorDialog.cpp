@@ -139,10 +139,14 @@ public:
             if(device==InputDisplayDevice::None || device==InputDisplayDevice::Pico)continue;
             const auto prefix=QString("P%1 ").arg(p+1);
             auto button=[&](const char* title,int bit,UiSymbol::Shape symbol=UiSymbol::None){columns.append({prefix+trt(title),p,0,quint16(1u<<bit),true,symbol});};
-            const bool pad=device>=InputDisplayDevice::MegaDrive3 && device<=InputDisplayDevice::SG1000;
+            const bool trainer=device==InputDisplayDevice::HeartBeat;
+            const bool pad=trainer || (device>=InputDisplayDevice::MegaDrive3 && device<=InputDisplayDevice::SG1000);
             if(pad) {
                 button("Вверх",4,UiSymbol::Up);button("Вниз",5,UiSymbol::Down);button("Влево",6,UiSymbol::Left);button("Вправо",7,UiSymbol::Right);
-                if(device==InputDisplayDevice::MegaDrive3 || device==InputDisplayDevice::MegaDrive6) {
+                if(trainer) {
+                    button("A",1);button("B",0);button("Пульс −",10);button("Пульс +",9);
+                    button("Темп −",8);button("Темп +",11);button("Start",3);
+                } else if(device==InputDisplayDevice::MegaDrive3 || device==InputDisplayDevice::MegaDrive6) {
                     button("A",1);button("B",0);button("C",8);
                     if(device==InputDisplayDevice::MegaDrive6){button("X",10);button("Y",9);button("Z",11);button("Mode",2);}
                     button("Start",3);

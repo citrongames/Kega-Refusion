@@ -115,6 +115,52 @@ QByteArray makePortProbeRom() {
     word(quint16(0x6000|((loop-(pc+2))&255)));
     return rom;
 }
+// Original 68000 program. Query page geometry over port A at 2400 baud,
+// poll RX-ready and copy the two successive replies into work RAM.
+void testHeartBeatPort(const QString& corePath) {
+    QTemporaryDir temp;
+    require(temp.isValid(), "trainer port directory");
+    LibretroHost host(corePath, temp.path());
+    auto rom = makeTestRom();
+    rom[0x190] = 'R';
+    const auto normal = temp.filePath("serial.md");
+    writeFile(normal, rom);
+    QString error;
+    require(host.load(normal, error) && !host.hasHeartBeat(), "serial false positive");
+    require(host.setControllerKind(0, ControllerType::HeartBeat) && host.hasHeartBeat(), "manual trainer");
+    require(host.setControllerKind(0, ControllerType::Pad) && !host.hasHeartBeat(), "detach trainer");
+    host.unload();
+
+    rom.replace(0x500, 19, "(C) HEARTBEAT CORP.");
+    int pc = 0x200;
+    auto word = [&](quint16 value) { rom[pc++] = char(value >> 8); rom[pc++] = char(value); };
+    auto send = [&](quint16 address, quint16 value) {
+        word(0x13fc); word(value); word(0xa1); word(address);
+    };
+    send(0x13, 0x70);
+    send(0x0f, 11);
+    for (int i = 0; i < 2; ++i) {
+        word(0x0839); word(1); word(0xa1); word(0x13); // BTST #1,S-CTRL
+        word(0x67f6);                                  // BEQ.S wait
+        word(0x7000);                                  // MOVEQ #0,D0
+        word(0x1039); word(0xa1); word(0x11);          // MOVE.B RXDATA,D0
+        word(0x33c0); word(0xff); word(2*i);          // MOVE.W D0,work RAM
+    }
+    word(0x60fe);
+    const auto path = temp.filePath("trainer.md");
+    writeFile(path, rom);
+    require(host.load(path, error) && host.hasHeartBeat(), "trainer probe identification");
+    QLibrary inspect(corePath);
+    const auto memory = reinterpret_cast<void*(*)(unsigned)>(inspect.resolve("retro_get_memory_data"));
+    require(memory && memory(RETRO_MEMORY_SYSTEM_RAM), "trainer probe memory");
+    for (int i = 0; i < 3; ++i) host.runFrame();
+    quint16 result[2];
+    std::memcpy(result, memory(RETRO_MEMORY_SYSTEM_RAM), sizeof(result));
+    require(result[0] == 16 && result[1] == 32, "trainer serial port page geometry");
+    host.unload();
+    require(host.load(normal,error) && !host.hasHeartBeat(), "trainer probe teardown");
+}
+
 void testControllerPorts(const QString& corePath) {
     QTemporaryDir temp;require(temp.isValid(),"port test directory");
     const QString path=temp.filePath("original-ports.md");
@@ -2250,6 +2296,81 @@ void testUserPatches(const QString& corePath, const QString& directory) {
 
 // Optional real-cartridge test. Never write into the game's directory or
 // depend on the user's own BIOS, sidecar patches or saved states.
+// Optional original-cartridge test. Never publish test cartridges or their data.
+void testHeartBeat(const QString& corePath, const QString& path) {
+    QTemporaryDir tmp;
+    require(tmp.isValid(), "HeartBeat temporary directory");
+    const auto ordinary = tmp.filePath("normal.md");
+    auto rom = makeTestRom();
+    writeFile(ordinary, rom);
+    QString error;
+    LibretroHost host(corePath, tmp.path());
+    host.setAutoApplyPatches(false);
+    host.setControllerSixButton(0, false);
+    require(host.load(path, error) && host.hasHeartBeat(), "automatic trainer");
+    const auto play = [&](int start, int count) {
+        std::vector<Output> outputs;
+        for (int i = start; i < start+count; ++i) {
+            unsigned keys = 0;
+            const int sec = i/60;
+            if (sec >= 14) {
+                if (sec==14 || sec==15 || sec==17 || sec==20 || sec==23) keys=i%60<12 ? 8 : 0;
+                else if (sec>=29 && sec<34) keys=1u<<9;
+                else if (sec>=34 && sec<38) keys=1u<<11;
+                else keys=i%60<15 ? 2 : 0;
+            }
+            host.setButtons(0,keys);
+            if (count<=120) outputs.push_back(runAndCapture(host));
+            else host.runFrame();
+        }
+        return outputs;
+    };
+    play(0,13); // in-flight serial reply
+    const auto startup = host.serialize();
+    const auto initial = play(13,100);
+    require(!startup.isEmpty() && host.unserialize(startup) && initial==play(13,100), "trainer boot replay");
+    play(113,2000);
+    const auto rewind = host.captureRewindState();
+    const auto movie = host.captureMovieState();
+    const auto network = host.captureNetworkState();
+    const auto reference = play(2113,120);
+    const auto sensor = host.inputDisplay().players[0];
+    require(sensor.device==InputDisplayDevice::HeartBeat && sensor.x>60 && sensor.y>0, "sensor changes");
+    const auto debug = host.debuggerSnapshot();
+    require(!debug.linkSupported && debug.heartBeatBpm==sensor.x && debug.heartBeatRpm==sensor.y, "trainer debugger");
+    const auto repeat = [&] { return reference == play(2113,120) && host.inputDisplay().players[0]==sensor; };
+    require(host.restoreRewindState(rewind) && repeat(), "trainer rewind replay");
+    require(host.restoreMovieState(movie,error) && repeat(), "trainer movie replay");
+    require(host.restoreNetworkState(network,error) && repeat(), "trainer network replay");
+    play(2233,1600);
+    require(host.flushSaveRam(error), "trainer battery");
+    QLibrary inspect(corePath);
+    const auto memory = reinterpret_cast<void*(*)(unsigned)>(inspect.resolve("retro_get_memory_data"));
+    const auto size = reinterpret_cast<size_t(*)(unsigned)>(inspect.resolve("retro_get_memory_size"));
+    auto battery = [&] {
+        require(memory && size && size(RETRO_MEMORY_SAVE_RAM)==517 && memory(RETRO_MEMORY_SAVE_RAM),
+                "trainer battery size");
+        return QByteArray(static_cast<const char*>(memory(RETRO_MEMORY_SAVE_RAM)),517);
+    };
+    const auto profile = battery();
+    require(profile != QByteArray(517, char(0xff)), "trainer profile initialized");
+    host.unload();
+    require(host.load(path,error) && battery()==profile, "trainer battery reload");
+    auto config = host.movieConfiguration();
+    require(host.prepareMovie(config,error) && host.restoreMovieState(movie,error) && repeat(),
+            "trainer movie from cold start");
+    require(host.restoreMovieConfiguration(error,true), "trainer end movie");
+    config.insert(QStringLiteral("networkCompatibility"), QString::fromLatin1(host.networkCompatibility().toHex()));
+    require(host.prepareNetwork(config,error) && host.restoreNetworkState(network,error) && repeat(),
+            "trainer netplay configuration");
+    require(host.restoreMovieConfiguration(error,true), "trainer end netplay");
+    host.unload();
+    require(host.load(ordinary,error) && !host.hasHeartBeat(), "trainer teardown");
+    for (int i=0;i<15;++i) host.runFrame();
+    const auto first=runAndCapture(host);
+    require(first.frame!=runAndCapture(host).frame, "MD after trainer");
+}
+
 void testMdp(const QString& corePath, const QString& path) {
     QTemporaryDir tmp;
     require(tmp.isValid(), "MDP temporary directory");
@@ -2327,14 +2448,18 @@ int main(int argc, char** argv) {
     if (argc != 2 && !(argc == 3 && (mode == QLatin1String("--patches") || mode == QLatin1String("--video-geometry") ||
                                      mode == QLatin1String("--state-files") || mode == QLatin1String("--archive-only") || mode == QLatin1String("--controller-ports") ||
                                      mode == QLatin1String("--lightguns") || mode == QLatin1String("--sms-fm") || mode == QLatin1String("--checksum-only") || mode == QLatin1String("--vmv-audio") || mode == QLatin1String("--pirate-mappers") || mode == QLatin1String("--aq-microwire") || mode == QLatin1String("--sonic-mapper") || mode == QLatin1String("--large-ssf-mapper") || mode == QLatin1String("--svp-bus") || mode == QLatin1String("--sdk99-hardware") || mode == QLatin1String("--barver-hardware"))) &&
-        !(argc == 4 && (mode == QLatin1String("--mdp") || mode == QLatin1String("--user-patches") || mode == QLatin1String("--network-opll-write") || mode == QLatin1String("--network-opll-read")))) {
-        std::fprintf(stderr, "usage: core_integration_tests /path/to/genesis_plus_gx_libretro.so [--barver-hardware|--sdk99-hardware|--svp-bus|--sonic-mapper|--large-ssf-mapper|--aq-microwire|--pirate-mappers|--vmv-audio|--checksum-only|--video-geometry|--archive-only|--controller-ports|--lightguns|--sms-fm|--network-opll-write DIR|--network-opll-read DIR|--mdp ROM]\n");
+        !(argc == 4 && (mode == QLatin1String("--heartbeat") || mode == QLatin1String("--mdp") || mode == QLatin1String("--user-patches") || mode == QLatin1String("--network-opll-write") || mode == QLatin1String("--network-opll-read")))) {
+        std::fprintf(stderr, "usage: core_integration_tests /path/to/genesis_plus_gx_libretro.so [--barver-hardware|--sdk99-hardware|--svp-bus|--sonic-mapper|--large-ssf-mapper|--aq-microwire|--pirate-mappers|--vmv-audio|--checksum-only|--video-geometry|--archive-only|--controller-ports|--lightguns|--sms-fm|--network-opll-write DIR|--network-opll-read DIR|--mdp ROM|--heartbeat ROM]\n");
         return 2;
     }
     try {
         if (mode == QLatin1String("--patches")) {
             testRomPatches(QString::fromLocal8Bit(argv[1]));
             std::puts("Patching, region, isolated saves, rewind, input replay, archive and download bypass passed"); return 0;
+        }
+        if (mode == QLatin1String("--heartbeat")) {
+            testHeartBeat(QString::fromLocal8Bit(argv[1]), QString::fromLocal8Bit(argv[3]));
+            std::puts("HeartBeat serial, controls, rewind, movie, network and teardown passed"); return 0;
         }
         if (mode == QLatin1String("--mdp")) {
             testMdp(QString::fromLocal8Bit(argv[1]), QString::fromLocal8Bit(argv[3]));
@@ -2398,6 +2523,7 @@ int main(int argc, char** argv) {
         }
         if (mode == QLatin1String("--controller-ports")) {
             testControllerPorts(QString::fromLocal8Bit(argv[1]));
+            testHeartBeatPort(QString::fromLocal8Bit(argv[1]));
             std::puts("controller port connection, live ID, state restore, hard reset and reload passed");return 0;
         }
         if (mode == QLatin1String("--video-geometry")) {

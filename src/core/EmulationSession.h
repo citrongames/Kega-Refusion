@@ -203,6 +203,7 @@ signals:
     void movieStatusChanged(int mode, const QString& path, quint64 frame, quint64 length, double fps);
     void controllerTopologyChanged(int adapter, unsigned playerCount);
     void networkRoleChanged(int role);
+    void heartBeatChanged(bool enabled);
     void jcartChanged(bool enabled);
     void movieHardwareChanged(const QByteArray& controllersJson);
     void inputDisplayChanged();
@@ -333,6 +334,7 @@ private:
     std::atomic<unsigned> buttons_[MaxControllerPlayers]{};
     // Packed pending X/Y and reset generation; sampled only when a frame accepts input.
     std::array<std::atomic<quint64>,3> mouseMotion_{};
+    std::atomic_bool heartBeat_{false};
     std::atomic_bool jcart_{false};
     std::atomic<quint64> gunPositions_[3]{{quint64(1)<<32},{quint64(1)<<32},{quint64(1)<<32}};
 };

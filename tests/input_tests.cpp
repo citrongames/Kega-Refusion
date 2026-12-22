@@ -1371,6 +1371,14 @@ void testAnalogControllers() {
     manager.setMapping(ConsoleProfile::MasterSystem, 0, paddle);
     require(manager.mouseButtonMask(0, unsigned(Qt::LeftButton)) == 1u,
             "Paddle mouse action did not map to joypad B");
+    manager.setProfile(ConsoleProfile::MegaDrive);
+    const auto previous = manager.requestedControllerType(0);
+    manager.setHeartBeat(true);
+    require(manager.controllerType(0)==ControllerType::HeartBeat &&
+            manager.requestedControllerType(0)==previous, "trainer changed user mapping");
+    manager.setHeartBeat(false);
+    require(manager.controllerType(0)==previous, "trainer retained after detach");
+    manager.setProfile(ConsoleProfile::MasterSystem);
     auto sports=manager.mapping(ConsoleProfile::MasterSystem,0);
     sports.controllerType=ControllerType::SportsPad;
     manager.setMapping(ConsoleProfile::MasterSystem,0,sports);

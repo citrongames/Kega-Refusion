@@ -221,6 +221,7 @@ public:
     ControllerAdapter requestedControllerAdapter() const { return adapter_; }
     unsigned controllerPlayerCount() const;
     bool hasJCart() const;
+    bool hasHeartBeat() const;
     unsigned jcartPlayerBase() const;
     bool setControllerConnected(unsigned port, bool connected);
     bool controllerConnected(unsigned port) const;
@@ -407,6 +408,7 @@ private:
     bool variablesUpdated_ = false, autoFixChecksum_ = false;
     bool autoApplyPatches_ = false;
     QStringList appliedPatches_;
+    bool heartBeat_ = false;
     bool firecoreDmcPcm_ = true, activeFirecoreDmcPcm_ = false;
     bool preMovieFirecoreDmcPcm_ = false;
     bool nukedYm2612_ = false;

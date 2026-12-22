@@ -49,7 +49,7 @@ unsigned NetplayTimeline::localInputSource(int role,const QJsonObject& configura
     const unsigned target=unsigned(role-1);
     if(target>=unsigned(controllers.size()))return 0;
     const int kind=controllers[int(target)].toObject().value("kind").toInt(-1);
-    if(kind<=int(ControllerType::Pad) || kind>int(ControllerType::SportsPad))return 0;
+    if(kind<=int(ControllerType::Pad) || kind>int(ControllerType::HeartBeat))return 0;
     for(unsigned source=0;source<MaxGunPlayers && source<unsigned(controllers.size());++source) {
         const auto device=controllers[int(source)].toObject();
         if(device.value("connected").toBool() && device.value("kind").toInt(-1)==kind)return source;

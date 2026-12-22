@@ -118,7 +118,8 @@ QString adapterSetting(ConsoleProfile profile) {
 }
 ControllerType slotControllerType(ConsoleProfile profile, int player, ControllerType type) {
     if (profile == ConsoleProfile::MegaDrive && player == 0)
-        return type == ControllerType::Mouse ? type : ControllerType::Pad;
+        return type == ControllerType::Mouse || type == ControllerType::HeartBeat ? type : ControllerType::Pad;
+    if (type == ControllerType::HeartBeat) return ControllerType::Pad;
     if (player == 2) return profile == ConsoleProfile::MegaDrive
         ? ControllerType::Justifier : ControllerType::Pad;
     if (player >= 3) return ControllerType::Pad;
@@ -236,6 +237,7 @@ struct InputManager::Impl {
     std::array<std::array<bool, playerCount>, 5> adapterConnections{};
     ControllerAdapter movieAdapter = ControllerAdapter::None;
     bool jcartActive = false;
+    bool heartBeatActive = false;
     bool movieJCart = false;
     unsigned movieJCartBase = 0;
     bool effectiveJCart() const {
@@ -243,6 +245,7 @@ struct InputManager::Impl {
         return movieControllersActive && profile == movieProfile ? movieJCart : jcartActive;
     }
     ControllerAdapter effectiveAdapter() const {
+        if (heartBeatActive && profile == ConsoleProfile::MegaDrive) return ControllerAdapter::None;
         if (movieControllersActive && profile == movieProfile) return movieAdapter;
         const ControllerAdapter selected = adapters[profileIndex(profile)];
         return effectiveJCart() && adapterPlayerCount(selected) == MaxControllerPlayers
@@ -263,6 +266,10 @@ struct InputManager::Impl {
         return base && player >= int(base) && player < int(base + 2);
     }
     ControllerType effectiveType(int player) const {
+        if (heartBeatActive && !player && profile == ConsoleProfile::MegaDrive) return ControllerType::HeartBeat;
+        return requestedType(player);
+    }
+    ControllerType requestedType(int player) const {
         return effectiveAdapter() != ControllerAdapter::None || jcartPlayer(player)
             ? ControllerType::Pad : effective(player).controllerType;
     }
@@ -1434,6 +1441,12 @@ QVector<int> InputManager::gameTargets(ConsoleProfile profile, bool sixButton, C
     return QVector<int>(targets.begin(), targets.end());
 }
 QString InputManager::targetName(ConsoleProfile profile, int target, ControllerType type) {
+    if (type == ControllerType::HeartBeat) {
+        if (target == 10) return Localization::text(QStringLiteral("Пульс −"));
+        if (target == 9) return Localization::text(QStringLiteral("Пульс +"));
+        if (target == 8) return Localization::text(QStringLiteral("Темп −"));
+        if (target == 11) return Localization::text(QStringLiteral("Темп +"));
+    }
     if(profile==ConsoleProfile::Pico && target==0)return Localization::text(QStringLiteral("Красная кнопка"));
     if(profile==ConsoleProfile::Pico && target==8)return Localization::text(QStringLiteral("Нажатие пера"));
 
@@ -1485,6 +1498,13 @@ QString InputManager::targetName(ConsoleProfile profile, int target, ControllerT
 }
 bool InputManager::jcart() const { return d->effectiveJCart(); }
 unsigned InputManager::jcartPlayerBase() const { return d->effectiveJCartBase(); }
+void InputManager::setHeartBeat(bool enabled) {
+    if (d->heartBeatActive == enabled) return;
+    d->heartBeatActive = enabled;
+    emit deviceTypeChanged(0, int(d->effectiveType(0)));
+    emit configurationChanged();
+    d->recompute();
+}
 void InputManager::setJCart(bool enabled) {
     if (d->jcartActive == enabled) return;
     const ControllerAdapter oldAdapter = d->effectiveAdapter();
@@ -1629,7 +1649,7 @@ void InputManager::setMovieControllers(const QByteArray& controllersJson) {
             const QJsonValue sixButton = object.value(QStringLiteral("sixButton"));
             const QJsonValue kind = object.value(QStringLiteral("kind"));
             if (!connected.isBool() || !sixButton.isBool() || !kind.isDouble() ||
-                kind.toInt(-1) < 0 || kind.toInt(-1) > int(ControllerType::SportsPad)) {
+                kind.toInt(-1) < 0 || kind.toInt(-1) > int(ControllerType::HeartBeat)) {
                 qWarning("Ignoring invalid movie controller configuration");
                 return;
             }
@@ -1696,6 +1716,10 @@ bool InputManager::isConnected(unsigned player) const {
 }
 bool InputManager::sixButton(unsigned player) const {
     return player < playerCount && d->effective(int(player)).sixButton;
+}
+// Do not feed a cartridge's automatic port override back into the next game.
+ControllerType InputManager::requestedControllerType(unsigned player) const {
+    return player < playerCount ? d->requestedType(int(player)) : ControllerType::Pad;
 }
 ControllerType InputManager::controllerType(unsigned player) const {
     return player < playerCount ? d->effectiveType(int(player)) : ControllerType::Pad;

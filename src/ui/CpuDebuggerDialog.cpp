@@ -935,7 +935,9 @@ void CpuDebuggerDialog::updateControls() {
         }
         const QString frame = text("Кадр %1").arg(snapshot_.frame);
         const QString unit = cpuName(snapshot_.stopped && snapshot_.event ? stopCpu : cpuId_);
-        status_->setText(QStringLiteral("%1 · %2 · %3").arg(unit, state, frame)
+        const auto trainer = snapshot_.heartBeatBpm < 0 ? QString() :
+            QStringLiteral(" · HeartBeat %1 BPM / %2 RPM").arg(snapshot_.heartBeatBpm).arg(snapshot_.heartBeatRpm);
+        status_->setText(QStringLiteral("%1 · %2 · %3").arg(unit, state, frame) + trainer
             + (snapshot_.partialFrame ? QStringLiteral(" · ") + text("Незавершённый кадр") : QString()));
     }
 }

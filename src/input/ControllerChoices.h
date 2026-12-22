@@ -22,6 +22,7 @@ inline QVector<Choice> devices(ConsoleProfile profile,int player,ControllerAdapt
     QVector<Choice> result={{Localization::text(QStringLiteral("Нет")),-1},{Localization::text(QStringLiteral("Геймпад")),0}};
     if(adapter!=ControllerAdapter::None||jcartPlayer)return result;
     if(profile==ConsoleProfile::MegaDrive&&player<2){
+        if(player==0) result.append({QStringLiteral("HeartBeat Catalyst"),int(ControllerType::HeartBeat)});
         result.append({QStringLiteral("MD Mouse"),int(ControllerType::Mouse)});
         if(player==1){result.append({QStringLiteral("Menacer"),int(ControllerType::Menacer)});result.append({QStringLiteral("Justifier"),int(ControllerType::Justifier)});}
     }else if(profile==ConsoleProfile::MasterSystem&&player<2){

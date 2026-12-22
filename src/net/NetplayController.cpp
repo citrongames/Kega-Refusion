@@ -42,7 +42,7 @@ QJsonObject snapshotMetadata(const QByteArray& bytes) {
 QString manifestId(const QByteArray& bytes) { const auto m=NetFileTransfer::Manifest::fromBytes(bytes); return m?QString::fromLatin1(m->id.toHex()):QString(); }
 bool validRoleKinds(const QJsonArray& kinds) {
     if(kinds.size()>int(MaxControllerPlayers))return false;
-    for(const auto& value:kinds)if(!value.isDouble() || value.toInt(-1)<0 || value.toInt(-1)>int(ControllerType::SportsPad))return false;
+    for(const auto& value:kinds)if(!value.isDouble() || value.toInt(-1)<0 || value.toInt(-1)>int(ControllerType::HeartBeat))return false;
     return true;
 }
 bool validJCartMetadata(const QJsonObject& data,int count) {

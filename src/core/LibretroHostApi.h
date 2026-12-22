@@ -59,6 +59,8 @@ struct LibretroHost::Api {
     void (*debug_backdrop)(uint32_t) = nullptr;
     bool (*multitap)(unsigned, unsigned, unsigned) = nullptr;
     bool (*configure_controllers)(unsigned,unsigned,unsigned,uint32_t) = nullptr;
+    unsigned (*heartbeat)() = nullptr;
+    void (*heartbeat_manual)(bool) = nullptr;
     uint32_t (*input_map)() = nullptr;
     bool (*jcart)() = nullptr;
     void (*debug_gain)(unsigned,unsigned) = nullptr;

@@ -80,6 +80,45 @@ inline void pico(QPainter& p, const InputDisplaySlot& s) {
     p.drawLine(QPointF(50,24),QPointF(49,26));
 }
 
+inline void heartBeat(QPainter& p, const InputDisplaySlot& s) {
+    QPainterPath housing;
+    housing.addRoundedRect(QRectF(1,1,56,28),6,6);
+    body(p,housing);
+    p.save();
+    p.translate(10,15);
+    p.scale(.77,.77);
+    dpad(p,s,0,0);
+    p.restore();
+    miniButton(p,{7,24,6,2},down(s,3));
+    button(p,46,22,2.7,down(s,1));
+    button(p,53,19,2.7,down(s,0));
+    // Vector digits stay aligned at small scales and with any system font.
+    static constexpr unsigned segments[] = {63,6,91,79,102,109,125,7,127,111};
+    const QLineF lines[] = {{0,0,3,0},{3,0,3,3},{3,3,3,6},{0,6,3,6},{0,3,0,6},{0,0,0,3},{0,3,3,3}};
+    auto digits = [&](unsigned value, int y) {
+        p.setPen(QPen(pressed(),.85));
+        for (int x=36; x>=26; x-=5,value/=10) {
+            for (int j=0;j<7;++j)
+                if (segments[value%10] & (1u<<j)) p.drawLine(lines[j].translated(x,y));
+            if (value<10) break;
+        }
+    };
+    digits(s.x,5);
+    digits(s.y,17);
+    QPainterPath heart;
+    heart.moveTo(21,11);
+    heart.cubicTo(12,5,19,2,21,6);
+    heart.cubicTo(23,2,30,5,21,11);
+    p.fillPath(heart,QColor(255,103,116));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QPointF(21,20),3,3);
+    p.drawLine(QPointF(19,22),QPointF(23,18));
+    button(p,45,7,1.9,down(s,10));
+    button(p,52,7,1.9,down(s,9));
+    button(p,45,13,1.9,down(s,8));
+    button(p,52,13,1.9,down(s,11));
+}
+
 inline void md6(QPainter& p, const InputDisplaySlot& s) {
     QPainterPath shape;
     shape.moveTo(2, 17);
@@ -339,6 +378,7 @@ inline void paddle(QPainter& p, const InputDisplaySlot& s) {
 
 inline void device(QPainter& p, const InputDisplaySlot& s) {
     switch (s.device) {
+    case InputDisplayDevice::HeartBeat: heartBeat(p,s); break;
     case InputDisplayDevice::MegaDrive3: md3(p, s); break;
     case InputDisplayDevice::MegaDrive6: md6(p, s); break;
     case InputDisplayDevice::MasterSystem: sms(p, s); break;
@@ -365,7 +405,8 @@ struct RowGeometry {
 inline InputDisplayState visualState(InputDisplayState state) {
     for (auto& slot : state.players) {
         if (slot.device == InputDisplayDevice::Paddle) slot.y = 0;
-        else if (slot.device != InputDisplayDevice::Mouse && slot.device != InputDisplayDevice::SportsPad) slot.x = slot.y = 0;
+        else if (slot.device != InputDisplayDevice::Mouse && slot.device != InputDisplayDevice::SportsPad &&
+                 slot.device != InputDisplayDevice::HeartBeat) slot.x = slot.y = 0;
         if (slot.device != InputDisplayDevice::LightPhaser &&
             slot.device != InputDisplayDevice::Menacer &&
             slot.device != InputDisplayDevice::Justifier) slot.offscreen = false;

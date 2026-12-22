@@ -1,0 +1,212 @@
+--- a/core/io_ctrl.h
++++ b/core/io_ctrl.h
+@@ -47,6 +47,7 @@
+ 
+ #define REGION_JAPAN_NTSC 0x00
+ #define REGION_JAPAN_PAL  0x40
++#include "heartbeat/heartbeat.h"
+ #define REGION_USA        0x80
+ #define REGION_EUROPE     0xC0
+ 
+--- a/core/io_ctrl.c
++++ b/core/io_ctrl.c
+@@ -76,6 +76,7 @@
+   unsigned int th, falling;
+   if (!io_link_yield) return;
+   io_link_yield(io_link_user, cycles);
++  if (!io_link_peer) return;
+   th = io_link_peer_th();
+   falling = io_link_previous_th && !th;
+   if (UNLIKELY(kr_trace_filters & KR_TRACE_LINK) && th != io_link_previous_th)
+@@ -93,6 +94,7 @@
+ 
+ void io_link_connect(uint8 *peer, void (*yield)(void *, unsigned int), void *user)
+ {
++  if (hb_active) return;
+   if (io_link_yield)
+   {
+     io_link_irq_pending = 0;
+@@ -122,6 +124,8 @@
+   if (io_link_yield) m68k_set_irq(io_link_vdp_irq);
+ }
+ 
++#include "heartbeat/heartbeat.inc"
++
+ uint8 region_code = REGION_USA;
+ 
+ static struct port_t
+@@ -359,7 +363,8 @@
+ 
+ void io_reset(void)
+ {
+-  if (io_link_yield)
++  if (hb_active) hb_reset();
++  else if (io_link_yield)
+   {
+     io_link_irq_pending = 0;
+     io_link_vdp_irq = 0;
+@@ -452,6 +457,11 @@
+ 
+ void io_68k_write(unsigned int offset, unsigned int data)
+ {
++  if (hb_active && offset == 7) { hb_send(data); return; }
++  if (hb_active && offset == 9) {
++    io_reg[9] = (data & 0xf8) | (io_reg[9] & 7);
++    return;
++  }
+   /* Synchronize before either cable output data or direction changes. */
+   if (io_link_yield && (offset == 2 || offset == 5)) io_link_sync(m68k.cycles);
+   switch (offset)
+@@ -536,7 +546,14 @@
+ unsigned int io_68k_read(unsigned int offset)
+ {
+   if (io_link_yield && (offset == 2 || offset == 5)) io_link_sync(m68k.cycles);
+-  if (io_link_yield && offset == 2)
++  if (hb_active && offset == 8) {
++    io_reg[9] &= ~(HB_RX_READY | HB_OVERRUN);
++#ifdef KEGAREFUSION_32X
++    if (hb.command == HB_POLL) kegarefusion_input_polled = 1;
++#endif
++    return io_reg[8];
++  }
++  if (io_link_peer && offset == 2)
+   {
+     unsigned int peer = io_link_peer[2] | ~io_link_peer[5];
+     unsigned int pins = (peer & 15) | 16 | ((peer & 32) << 1) | ((peer & 64) >> 1);
+--- a/core/system.c
++++ b/core/system.c
+@@ -1114,6 +1114,7 @@
+ #endif
+ 
+   /* adjust timings for next frame */
++  if (hb_active) hb_end_frame(mcycles_vdp);
+   if (system_hw == SYSTEM_PICO) kr_pico_end_frame(mcycles_vdp);
+   input_end_frame(mcycles_vdp);
+   m68k.refresh_cycles -= mcycles_vdp;
+--- a/core/state.c
++++ b/core/state.c
+@@ -211,6 +211,11 @@
+     sms_cart_switch(~io_reg[0x0E]);
+   }
+ 
++  if (hb_active) {
++    if (bufferptr + HB_STATE_SIZE >= STATE_SIZE - MD_CART_COMPAT_STATE_SIZE - KR_INPUT_STATE_SIZE - KR_REWIND_RASTER_BYTES ||
++        !hb_load(state + bufferptr)) return 0;
++    bufferptr += HB_STATE_SIZE;
++  }
+   if (system_hw == SYSTEM_PICO) {
+     if (!kr_pico_restore(state + bufferptr)) return 0;
+     bufferptr += KR_PICO_STATE_BYTES;
+@@ -329,6 +334,10 @@
+     bufferptr += sms_cart_context_save(&state[bufferptr]);
+   }
+ 
++  if (hb_active) {
++    if (bufferptr + HB_STATE_SIZE >= STATE_SIZE - MD_CART_COMPAT_STATE_SIZE - KR_INPUT_STATE_SIZE - KR_REWIND_RASTER_BYTES) return 0;
++    bufferptr += hb_save(state + bufferptr);
++  }
+   if (system_hw == SYSTEM_PICO) {
+     if(bufferptr + KR_PICO_STATE_BYTES >= STATE_SIZE - MD_CART_COMPAT_STATE_SIZE - KR_INPUT_STATE_SIZE - KR_REWIND_RASTER_BYTES) return 0;
+     kr_pico_save(state + bufferptr); bufferptr += KR_PICO_STATE_BYTES;
+--- a/core/loadrom.c
++++ b/core/loadrom.c
+@@ -733,6 +733,9 @@
+     if (!kr_mdp) return 0;
+   }
+ 
++  if (system_hw == SYSTEM_MD && !kr_mdp && !kr_firecore_active)
++    hb_identify(cart.rom, size);
++
+   /* initialize ROM size */
+   sms_cart_new_content();
+   cart.romsize = size;
+@@ -785,7 +788,7 @@
+   }
+ 
+   /* 16-bit ROM cartridge (max. 8MB) with optional CD hardware add-on support enabled */
+-  else if (!kr_mdp && !kr_firecore_active && (system_hw == SYSTEM_MD) && (cart.romsize <= 0x800000) && (config.add_on != HW_ADDON_NONE))
++  else if (!hb_detected && !kr_mdp && !kr_firecore_active && (system_hw == SYSTEM_MD) && (cart.romsize <= 0x800000) && (config.add_on != HW_ADDON_NONE))
+   {
+     int len;
+     char fname[256];
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3419,6 +3419,7 @@
+    if (port > 1)
+      return;
+ 
++   if (hb_active && !port && device == RETRO_DEVICE_MDPAD_3B) device = RETRO_DEVICE_MDPAD_6B;
+    switch(device)
+    {
+       case RETRO_DEVICE_NONE:
+@@ -3835,6 +3836,17 @@
+ 
+ /* Linked instances remain isolated core modules, owned by one emulation thread.
+  * These pointers/callbacks are process-local and never enter native state data. */
++RETRO_API unsigned retro_kegarefusion_heartbeat(void)
++{
++   return hb_readout();
++}
++
++RETRO_API void retro_kegarefusion_heartbeat_manual(bool enable)
++{
++   if (system_hw == SYSTEM_MD && !kegarefusion_32x_attached && !kr_firecore_active && !kr_mdp)
++      hb_enable(hb_detected || enable);
++}
++
+ RETRO_API uint8_t *retro_kegarefusion_link_io(void)
+ {
+    return io_reg;
+@@ -3933,6 +3945,7 @@
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
+ {
++  if(hb_active) return "md-heartbeat-v1";
+   if(kr_sc_profile) return "sc3000-ppi-v1";
+   if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2-reset-phase-v1-bus-refresh-v2":"pico-devices-v2-reset-phase-v1-bus-refresh-v2-pcm-reset-v1";
+    if (system_hw == SYSTEM_MCD && cdd_legacy_pinball())
+@@ -4263,6 +4276,8 @@
+ 
+ static void extended_md_close(void)
+ {
++   hb_enable(0);
++   hb_detected = 0;
+    free(kr_mdp);
+    kr_mdp = NULL;
+    if (kr_firecore_active)
+@@ -4553,6 +4568,10 @@
+          memcpy(boot_rom+i, boot_rom, 0x800);
+    }
+ 
++   if (system_hw == SYSTEM_MD && !kr_firecore_active && !kr_mdp) {
++      memset(hb_battery, 0xff, HB_BATTERY_SIZE);
++      if (hb_detected) hb_enable(1);
++   }
+    /* Select the Sega 32X SSF register layout before cartridge init. */
+    md_cart_32x_ssf = !strcasecmp(content_ext, "32x");
+ 
+@@ -4562,7 +4581,7 @@
+       kr_yx5200_set_directory(info_ext, info ? info->path : NULL);
+    system_reset();
+ #ifdef KEGAREFUSION_32X
+-   if (!kr_megald_active && !kr_firecore_active && !kr_mdp && !kegarefusion_load_32x(dir, content_ext)) goto error;
++   if (!hb_active && !kr_megald_active && !kr_firecore_active && !kr_mdp && !kegarefusion_load_32x(dir, content_ext)) goto error;
+ #endif
+    is_running = false;
+ 
+@@ -4668,6 +4687,7 @@
+    switch (id)
+    {
+       case RETRO_MEMORY_SAVE_RAM:
++         if (hb_detected && hb_active) return hb_battery;
+          if (sms_cart_irata_flash()) return sms_cart_irata_flash();
+          return sram.on ? sram.sram : NULL;
+       case RETRO_MEMORY_SYSTEM_RAM:
+@@ -4685,6 +4705,7 @@
+    {
+       case RETRO_MEMORY_SAVE_RAM:
+       {
++         if (hb_detected && hb_active) return HB_BATTERY_SIZE;
+          if (sms_cart_irata_flash()) return SMS_IRATA_FLASH_SIZE;
+          /* return 0 if SRAM is disabled */
+          if (!sram.on)

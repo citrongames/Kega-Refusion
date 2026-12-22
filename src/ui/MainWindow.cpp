@@ -319,6 +319,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(input_, &InputManager::menuBindingsChanged, this, &MainWindow::updatePicoHints);
     connect(input_, &InputManager::devicesChanged, this, &MainWindow::updatePicoHints);
     connect(input_, &InputManager::commandKeysChanged, this, &MainWindow::updatePicoHints);
+    connect(&session_, &EmulationSession::heartBeatChanged, input_, &InputManager::setHeartBeat);
     connect(&session_, &EmulationSession::jcartChanged, input_, &InputManager::setJCart);
     view_->setMouseCaptureEnabled(input_->mouseCaptureEnabled());
     connect(input_, &InputManager::mouseCaptureChanged, view_, &GameView::setMouseCaptureEnabled);
@@ -4375,7 +4376,7 @@ void MainWindow::updateGunAim(unsigned player, QPointF position, bool offscreen)
 void MainWindow::updateGunConfiguration() {
     if (!applyingSessionControllers_) {
         for (unsigned player=0;player<MaxControllerPlayers;++player)
-            session_.setControllerKind(player,input_->controllerType(player));
+            session_.setControllerKind(player,input_->requestedControllerType(player));
     }
     updateGunPresentation();
 }

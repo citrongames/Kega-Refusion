@@ -875,6 +875,11 @@ DebuggerSnapshot LibretroHost::debuggerSnapshot() const {
     out.frame = runClock_.frames;
     out.linkSupported = loaded_ && supportsLinkCable();
     out.linkEnabled = bool(linkPair_);
+    if (hasHeartBeat()) {
+        const auto data = api_->heartbeat();
+        out.heartBeatBpm = (data >> 8) & 255;
+        out.heartBeatRpm = data & 255;
+    }
     if (loaded_) out.gameKey = gamePath_ + QLatin1Char('\n') + contentName_;
     if (!debugger_) return out;
 

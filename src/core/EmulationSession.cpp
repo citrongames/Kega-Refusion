@@ -389,7 +389,7 @@ void EmulationSession::setControllerSixButton(unsigned port, bool sixButton) {
 }
 void EmulationSession::setControllerKind(unsigned player, ControllerType type) {
     if (networkMode_.load() == 2) return; // Host snapshots own hardware; local bindings do not send it back.
-    if (player < MaxControllerPlayers && int(type) >= 0 && int(type) <= int(ControllerType::SportsPad))
+    if (player < MaxControllerPlayers && int(type) >= 0 && int(type) <= int(ControllerType::HeartBeat))
         enqueue({Type::ControllerKind,{},int(player) | (int(type) << 3)});
 }
 void EmulationSession::setGunAim(unsigned player, int x, int y, bool offscreen) {
@@ -1832,6 +1832,7 @@ void EmulationSession::run() {
         if (sms != masterSystem) { masterSystem = sms; emit masterSystemChanged(sms); }
         const bool gg = host.isGameGear();
         if (gg != gameGear) { gameGear = gg; emit gameGearChanged(gg); }
+        if (heartBeat_.exchange(host.hasHeartBeat()) != host.hasHeartBeat()) emit heartBeatChanged(host.hasHeartBeat());
         const bool jcart = host.hasJCart();
         if (jcart_.exchange(jcart) != jcart) emit jcartChanged(jcart);
         const auto adapter = int(host.controllerAdapter());
@@ -3376,6 +3377,7 @@ void EmulationSession::run() {
         if (!pending.empty()) {
             refreshMegaLdSide();
             publishClock();
+            if (heartBeat_.exchange(host.hasHeartBeat()) != host.hasHeartBeat()) emit heartBeatChanged(host.hasHeartBeat());
             const bool jcart=host.hasJCart();
             if(jcart_.exchange(jcart)!=jcart)emit jcartChanged(jcart);
             const auto effectiveAdapter = int(host.controllerAdapter());

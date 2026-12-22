@@ -65,6 +65,8 @@ QString roleName(const QString& role,const QJsonArray& kinds,int jcartBase,bool 
                 return t("Игрок %1 · Justifier %2 (порт 2)").arg(player).arg(player-1);
             if(kind==int(ControllerType::Mouse) && player<=2)
                 return t("Игрок %1 · MD Mouse (порт %2)").arg(player).arg(player);
+            if(kind==int(ControllerType::HeartBeat) && player==1)
+                return t("Игрок %1 · HeartBeat Catalyst (порт 1)").arg(player);
             if(kind==int(ControllerType::SportsPad) && player<=2)
                 return t("Игрок %1 · Sports Pad (порт %2)").arg(player).arg(player);
             if(kind==int(ControllerType::Paddle) && player<=2)

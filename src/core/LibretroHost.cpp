@@ -276,6 +276,8 @@ bool LibretroHost::initialize(QString& error) {
     api_->debug_backdrop = reinterpret_cast<decltype(api_->debug_backdrop)>(library_.resolve("retro_kegarefusion_debug_backdrop"));
     api_->multitap = reinterpret_cast<decltype(api_->multitap)>(library_.resolve("retro_kegarefusion_multitap"));
     api_->configure_controllers = reinterpret_cast<decltype(api_->configure_controllers)>(library_.resolve("retro_kegarefusion_controllers"));
+    api_->heartbeat = reinterpret_cast<decltype(api_->heartbeat)>(library_.resolve("retro_kegarefusion_heartbeat"));
+    api_->heartbeat_manual = reinterpret_cast<decltype(api_->heartbeat_manual)>(library_.resolve("retro_kegarefusion_heartbeat_manual"));
     api_->input_map = reinterpret_cast<decltype(api_->input_map)>(library_.resolve("retro_kegarefusion_input_map"));
     api_->jcart = reinterpret_cast<decltype(api_->jcart)>(library_.resolve("retro_kegarefusion_jcart"));
     api_->debug_gain = reinterpret_cast<decltype(api_->debug_gain)>(library_.resolve("retro_kegarefusion_debug_gain"));
@@ -1564,6 +1566,13 @@ InputDisplayState LibretroHost::inputDisplay(bool withButtons) const {
         case ControllerType::Justifier: slot.device = InputDisplayDevice::Justifier; break;
         case ControllerType::Mouse: slot.device = InputDisplayDevice::Mouse; break;
         case ControllerType::Paddle: slot.device = InputDisplayDevice::Paddle; break;
+        case ControllerType::HeartBeat: {
+            slot.device = InputDisplayDevice::HeartBeat;
+            const auto data = api_->heartbeat ? api_->heartbeat() : 0u;
+            slot.x = (data >> 8) & 255;
+            slot.y = data & 255;
+            break;
+        }
         case ControllerType::SportsPad: slot.device = InputDisplayDevice::SportsPad; break;
         case ControllerType::Pad:
             if (profile == ConsoleProfile::MasterSystem) slot.device = InputDisplayDevice::MasterSystem;
@@ -1620,7 +1629,8 @@ bool LibretroHost::setControllerSixButton(unsigned port, bool sixButton) {
     return true;
 }
 bool LibretroHost::setControllerKind(unsigned player, ControllerType type) {
-    if (player >= controllerKinds_.size() || int(type) < 0 || int(type) > int(ControllerType::SportsPad) ||
+    if (player >= controllerKinds_.size() || int(type) < 0 || int(type) > int(ControllerType::HeartBeat) ||
+        (player != 0 && type == ControllerType::HeartBeat) ||
         (player == 0 && (type == ControllerType::Menacer || type == ControllerType::Justifier)) ||
         (player == 2 && type != ControllerType::Justifier && type != ControllerType::Pad) ||
         (player >= 3 && type != ControllerType::Pad) ||
@@ -1660,6 +1670,7 @@ ControllerType LibretroHost::controllerKind(unsigned player) const {
         ? ControllerType::Justifier : ControllerType::Pad;
     if (player >= 3) return ControllerType::Pad;
     const auto kind=controllerKinds_[player];
+    if (md && !player && heartBeat_) return ControllerType::HeartBeat;
     if (md) return kind==ControllerType::Mouse ||
         (player==1 && (kind==ControllerType::Menacer || kind==ControllerType::Justifier))
         ? kind : ControllerType::Pad;
@@ -1667,7 +1678,9 @@ ControllerType LibretroHost::controllerKind(unsigned player) const {
         ? kind : ControllerType::Pad;
     return ControllerType::Pad;
 }
+bool LibretroHost::hasHeartBeat() const { return loaded_ && heartBeat_; }
 ControllerAdapter LibretroHost::controllerAdapter() const {
+    if (hasHeartBeat()) return ControllerAdapter::None;
     if (linkRequested_ || linkParent_) return ControllerAdapter::None;
     if (!loaded_) return adapter_;
     if (hasJCart() && adapterPlayerCount(adapter_) + 2 > MaxControllerPlayers) return ControllerAdapter::None;
@@ -1700,8 +1713,12 @@ void LibretroHost::applyControllerPorts(bool force) {
     const unsigned hardware=api_->system_hw?api_->system_hw():0;
     const bool sms=smsControllerHardware(hardware);
     const bool md=mdControllerHardware(hardware);
+    if (api_->heartbeat_manual)
+        api_->heartbeat_manual(md && !linkRequested_ && !linkParent_ && adapter_ == ControllerAdapter::None &&
+                               !hasJCart() && controllerKinds_[0] == ControllerType::HeartBeat);
+    heartBeat_ = md && api_->heartbeat && api_->heartbeat();
     auto pad = [&](unsigned owner) -> unsigned {
-        return md ? (controllerSixButton_[owner] ? RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 1)
+        return md ? ((controllerSixButton_[owner] || (!owner && heartBeat_)) ? RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 1)
             : RETRO_DEVICE_SUBCLASS(RETRO_DEVICE_JOYPAD, 0)) : RETRO_DEVICE_JOYPAD;
     };
     if (isPico()) {
@@ -1722,8 +1739,9 @@ void LibretroHost::applyControllerPorts(bool force) {
         unsigned connected=0, six=0, kinds=0;
         for(unsigned player=0;player<MaxControllerPlayers;++player) {
             if(controllerConnected_[player])connected|=1u<<player;
-            if(controllerSixButton_[player])six|=1u<<player;
+            if(controllerSixButton_[player] || (!player && heartBeat_))six|=1u<<player;
             auto kind=controllerKind(player);
+            if (kind==ControllerType::HeartBeat) kind=ControllerType::Pad;
             if ((sms && (kind==ControllerType::Mouse || kind==ControllerType::Menacer || kind==ControllerType::Justifier)) ||
                 (md && (kind==ControllerType::Paddle || kind==ControllerType::SportsPad || kind==ControllerType::LightPhaser))) kind=ControllerType::Pad;
             kinds|=unsigned(kind)<<(player*3);
@@ -2118,6 +2136,7 @@ QByteArray LibretroHost::networkCompatibility() const {
     return digest(QByteArrayLiteral("KegaRefusion-network-state:") + QByteArray(contract) +
         (linkPeer_ ? (isGameGear() ? QByteArrayLiteral(":gg-link-v2") : QByteArrayLiteral(":md-link-v1")) : QByteArray()) +
         (api_->get_bram_raw ? QByteArrayLiteral(":rewind-native-v1") : QByteArray()) +
+        (hasHeartBeat() ? QByteArrayLiteral(":heartbeat-v1") : QByteArray()) +
         (isSC3000() ? QByteArrayLiteral(":sc3000-v1") : QByteArray()) +
         (isPico() ? ((picoProfile_ & (1u<<12)) ? QByteArrayLiteral(":pico-copera-v2") : QByteArrayLiteral(":pico-devices-v2-pcm-reset-v1")) : QByteArray()) +
         (contentFirecore_ ? (api_->set_firecore_dmc_pcm ? QByteArrayLiteral(":firecore-v4") : QByteArrayLiteral(":firecore-v3")) : QByteArray()));
@@ -2800,7 +2819,7 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
         const auto kindValue = object.value(QStringLiteral("kind"));
         if (!value.isObject() || !object.value(QStringLiteral("connected")).isBool() ||
             !object.value(QStringLiteral("sixButton")).isBool() || !kindValue.isDouble() ||
-            kindValue.toInt(-1) < 0 || kindValue.toInt(-1) > int(ControllerType::SportsPad) ||
+            kindValue.toInt(-1) < 0 || kindValue.toInt(-1) > int(ControllerType::HeartBeat) ||
             (i == 0 && (kindValue.toInt() == int(ControllerType::Menacer) || kindValue.toInt() == int(ControllerType::Justifier))) ||
             (i == 2 && kindValue.toInt() != int(ControllerType::Pad) &&
              kindValue.toInt() != int(ControllerType::Justifier)) ||
@@ -2855,6 +2874,7 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
             else if(player==2 && chain) valid=kind==ControllerType::Justifier;
             else if(player>=2) valid=kind==ControllerType::Pad;
             else if(md) valid=kind==ControllerType::Pad || kind==ControllerType::Mouse ||
+                (!player && kind==ControllerType::HeartBeat) ||
                 (player==1 && (kind==ControllerType::Menacer || kind==ControllerType::Justifier));
             else if(sms) valid=kind==ControllerType::Pad || kind==ControllerType::LightPhaser ||
                 kind==ControllerType::Paddle || kind==ControllerType::SportsPad;

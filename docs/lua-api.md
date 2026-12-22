@@ -260,6 +260,7 @@ or netplay. Local pause and stepping can also control playback while frames rema
 | `mouse` | `left`, `right`, `middle`, `wheelDown` | `x`, `y` (relative motion) |
 | `paddle` | `button` | `x` (absolute position) |
 | `sportspad` | `button1`, `button2`, `pause` | `x`, `y` (relative motion) |
+| `heartbeat` | `up`, `down`, `left`, `right`, `a`, `b`, `start`, `x`, `y`, `c`, `z` | Read-only `bpm` and `rpm`. X/Y lower/raise pulse and C/Z lower/raise cadence. |
 
 On `md6`, `x` and `y` are button booleans; on analog devices they are numbers. Check the device kind or `type(value) == "number"` before treating them as coordinates.
 

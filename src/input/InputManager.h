@@ -77,6 +77,7 @@ public:
                               ControllerType type = ControllerType::Pad);
     bool jcart() const;
     unsigned jcartPlayerBase() const;
+    void setHeartBeat(bool enabled);
     void setJCart(bool enabled); // transient cartridge hardware, never persisted
     ControllerAdapter adapter() const;
     ControllerAdapter adapter(ConsoleProfile profile) const;
@@ -88,6 +89,7 @@ public:
     bool isConnected(unsigned player) const;
     bool sixButton(unsigned player) const;
     ControllerType controllerType(unsigned player) const;
+    ControllerType requestedControllerType(unsigned player) const;
     bool aimWithMouse(unsigned player) const;
     int mouseSensitivity(unsigned player) const;
     unsigned mouseButtonMask(unsigned player, unsigned qtButtons) const;

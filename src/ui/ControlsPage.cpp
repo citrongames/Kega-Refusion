@@ -591,7 +591,12 @@ PlayerMapping ControlsPage::displayMapping() const {
     const int key = int(selectedProfile()) * int(MaxControllerPlayers) + selectedPlayer();
     PlayerMapping mapping = drafts_.contains(key) ? drafts_.value(key)
         : input_.mapping(selectedProfile(), selectedPlayer());
-    if (selectedAdapter() != ControllerAdapter::None ||
+    // Show the detected trainer without saving it as the default Mega Drive controller.
+    if (selectedProfile() == ConsoleProfile::MegaDrive && input_.profile() == selectedProfile() &&
+        selectedPlayer() == 0 && input_.controllerType(0) == ControllerType::HeartBeat &&
+        input_.requestedControllerType(0) != ControllerType::HeartBeat)
+        mapping.controllerType = ControllerType::HeartBeat;
+    else if (selectedAdapter() != ControllerAdapter::None ||
         selectedJCartPlayer(selectedPlayer())) {
         mapping.controllerType = ControllerType::Pad;
         if (!dirty_.contains(key) && input_.adapter(selectedProfile()) == ControllerAdapter::None &&
@@ -770,8 +775,8 @@ void ControlsPage::refreshContents() {
     const bool analog = isAnalogController(mapping.controllerType);
     const bool chained = md && adapter == ControllerAdapter::None && selectedPlayer() == 2 &&
         !selectedJCartPlayer(selectedPlayer());
-    controllerTypeLabel_->setVisible(mapping.connected && md && !gun && !analog && !chained);
-    controllerTypeBox_->setVisible(mapping.connected && md && !gun && !analog && !chained);
+    controllerTypeLabel_->setVisible(mapping.connected && md && !gun && !analog && !chained && mapping.controllerType != ControllerType::HeartBeat);
+    controllerTypeBox_->setVisible(mapping.connected && md && !gun && !analog && !chained && mapping.controllerType != ControllerType::HeartBeat);
     controllerTypeBox_->setCurrentIndex(mapping.sixButton ? 1 : 0);
     deviceTypeLabel_->setVisible(!chained);
     deviceTypeBox_->setVisible(!chained);
@@ -808,7 +813,8 @@ void ControlsPage::refreshContents() {
     deadzoneSlider_->setValue(qBound(5, mapping.deadzonePercent, 60));
     deadzoneValue_->setText(QStringLiteral("%1 %").arg(deadzoneSlider_->value()));
     diagram_->setProfile(profile);
-    diagram_->setSixButton(mapping.sixButton);
+    const bool trainer = mapping.controllerType == ControllerType::HeartBeat;
+    diagram_->setSixButton(mapping.sixButton || trainer);
     diagram_->setControllerType(mapping.controllerType);
     // The table scrolls independently; keep the illustration compact enough
     // that the whole settings page fits the standard dialog height.
@@ -1368,6 +1374,7 @@ bool ControlsPage::validateDrafts() {
         if (adapter == ControllerAdapter::None) {
             if (profile == int(ConsoleProfile::MegaDrive) &&
                 players[0].controllerType != ControllerType::Pad &&
+                players[0].controllerType != ControllerType::HeartBeat &&
                 players[0].controllerType != ControllerType::Mouse) {
                 selectFailure(profile, 0);
                 setFeedback(Localization::text(QStringLiteral("Для Mega Drive пистолет выбирается на порту 2.")), true);
@@ -1454,7 +1461,7 @@ bool ControlsPage::validateDrafts() {
                 pad.append(assigned);
             }
         }
-        if (type != ControllerType::Pad) {
+        if (isLightgun(type) || isAnalogController(type)) {
             QSet<int> mouseButtons;
             for (int target : targets) {
                 for (int slot = 0; slot < 2; ++slot) {

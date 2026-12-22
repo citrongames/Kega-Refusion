@@ -114,9 +114,10 @@ void ControllerDiagram::updateIllustration() {
     case ControllerType::Mouse: path = QStringLiteral(":/controllers/mouse.png"); break;
     case ControllerType::SportsPad: path = QStringLiteral(":/controllers/sportspad.png"); break;
     case ControllerType::Paddle: path = QStringLiteral(":/controllers/paddle.png"); break;
+    case ControllerType::HeartBeat:
     case ControllerType::Pad: break;
     }
-    if (controllerType_ == ControllerType::Pad) switch (profile_) {
+    if (controllerType_ == ControllerType::Pad || controllerType_ == ControllerType::HeartBeat) switch (profile_) {
     case ConsoleProfile::MegaDrive:
         path = sixButton_ ? QStringLiteral(":/controllers/md6.png")
                           : QStringLiteral(":/controllers/md3.png");
@@ -246,9 +247,10 @@ void ControllerDiagram::rebuildTargets() {
         addEllipse(0, QPointF(1237, 674), 92, 94);
         addEllipse(0, QPointF(1261, 245), 90, 46);
         break;
+    case ControllerType::HeartBeat:
     case ControllerType::Pad: break;
     }
-    if (controllerType_ == ControllerType::Pad) switch (profile_) {
+    if (controllerType_ == ControllerType::Pad || controllerType_ == ControllerType::HeartBeat) switch (profile_) {
     case ConsoleProfile::MegaDrive:
         if (sixButton_) {
             addDpad(QPointF(355, 512), 150);
@@ -411,6 +413,7 @@ void ControllerDiagram::paintEvent(QPaintEvent*) {
         if (profile_ == ConsoleProfile::MegaDrive)
             name += sixButton_ ? Localization::text(QStringLiteral(" · 6 кнопок")) : Localization::text(QStringLiteral(" · 3 кнопки"));
         break;
+    case ControllerType::HeartBeat: name += QStringLiteral(" · HeartBeat Catalyst"); break;
     case ControllerType::LightPhaser: name += QStringLiteral(" · Light Phaser"); break;
     case ControllerType::Menacer: name += QStringLiteral(" · Menacer"); break;
     case ControllerType::Justifier: name += QStringLiteral(" · Justifier"); break;
