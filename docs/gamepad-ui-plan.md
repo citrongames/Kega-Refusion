@@ -1914,3 +1914,14 @@ paintEvent; вкладки сохраняют своё рисование. Не�
   menus and a 50,000-entry catalog. EN/RU and dark/light rendering checked.
   The full --gamepad-ui regression suite passes, including no-game entry,
   pause, fullscreen, focus and shared actions. Linux and Windows builds pass.
+
+## TODO — библиотека
+
+- [ ] **Флаги регионов изданий** ([issue #8](https://github.com/citrongames/Kega-Refusion/issues/8), низкий приоритет).
+  Показывать небольшой значок справа в строке списка и слева вверху на
+  обложке, оставив правый угол звезде избранного. Для World использовать
+  глобус. Если регион неизвестен или неоднозначен, значок пропускать.
+  Брать регион из локальной базы при обычной идентификации ROM по хешу
+  и сохранять результат в кеше библиотеки. Не определять его по имени
+  файла, пути или выбранному региону консоли. При запуске и прокрутке
+  не читать и не хешировать ROM дополнительно ради флагов.
