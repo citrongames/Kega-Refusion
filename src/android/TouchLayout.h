@@ -1,5 +1,6 @@
 #pragma once
 #include "input/ControllerTargets.h"
+#include <QMargins>
 #include <QRectF>
 #include <algorithm>
 #include <array>
@@ -17,7 +18,7 @@ struct TouchLayout {
     std::array<QPointF,3> applied{};
     QPointF offset(int group) const { return applied[group]; }
     TouchLayout(int w, int h, int scale, ConsoleProfile system, const std::array<QPointF,3>& offsets,
-                ControllerType controller = ControllerType::Pad) :
+                ControllerType controller = ControllerType::Pad, QMargins safe = {}) :
         unit(std::min({w/(system==ConsoleProfile::Pico?5.8:9.), h/3.5, std::clamp(std::min(w / 12., h / 6.), 40., 82.)*scale/100.})),
         pad(unit * 1.65, h - unit * 1.65),
         buttons{{
@@ -35,8 +36,14 @@ struct TouchLayout {
             if(i==0) group=QRectF(pad-QPointF(1.45*unit,1.45*unit),QSizeF(2.9*unit,2.9*unit));
             else for(const auto& key:buttons)
                 if ((key.id==2||key.id==3)==(i==2)) group=group.united(bounds(key));
-            const QPointF shift(qBound(-group.left(),offsets[i].x()*w,w-group.right()),
-                                qBound(-group.top(),offsets[i].y()*h,h-group.bottom()));
+            // Clamp the controls in window coordinates without remapping the
+            // game surface or adding the inset to saved positions on rotation.
+            const auto clampAxis=[](qreal pos,qreal low,qreal high,int before,int after) {
+                if (low+before<=high-after) { low+=before; high-=after; }
+                return qBound(low,pos,high);
+            };
+            const QPointF shift(clampAxis(offsets[i].x()*w,-group.left(),w-group.right(),safe.left(),safe.right()),
+                                clampAxis(offsets[i].y()*h,-group.top(),h-group.bottom(),safe.top(),safe.bottom()));
             applied[i]={shift.x()/qMax(w,1),shift.y()/qMax(h,1)};
             if(i==0) pad+=shift;
             else for(auto& key:buttons)

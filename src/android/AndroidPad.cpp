@@ -64,6 +64,7 @@ AndroidPad::AndroidPad(GameView* view, InputManager* input, GamepadMenu* menu,QS
     : QWidget(view),view_(view),input_(input),menu_(menu),settings_(settings) {
     menu_->setTouchInterface();
     setAttribute(Qt::WA_AcceptTouchEvents);
+    setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea);
     setFocusPolicy(Qt::NoFocus);
     qApp->installEventFilter(this);
     setGeometry(view->rect());
@@ -374,7 +375,7 @@ bool AndroidPad::event(QEvent* e) {
     }
     if (e->type() != QEvent::TouchBegin && e->type() != QEvent::TouchUpdate &&
         e->type() != QEvent::TouchEnd) return QWidget::event(e);
-    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice());
+    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice(),contentsMargins());
     if (editing_) {
         for (const auto& point : static_cast<QTouchEvent*>(e)->points()) {
             const auto pos=point.position();
@@ -415,7 +416,7 @@ void AndroidPad::gameTouch(int generation,const TouchFrame& frame) {
     if (generation!=generation_ || nativeArea_.isEmpty() || !isVisible() || editing_) return;
     if (!frame.count || frame.action==TouchFrame::Cancel) { release(); return; }
     if (frame.action==TouchFrame::Down) loadLayout();
-    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice());
+    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice(),contentsMargins());
     const auto ratio=devicePixelRatioF();
     const bool six=input_->sixButton(buttonPlayer());
     bool open=false;
@@ -451,7 +452,7 @@ void AndroidPad::gameTouch(int generation,const TouchFrame& frame) {
 }
 
 void AndroidPad::paintEvent(QPaintEvent*) {
-    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice());
+    const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice(),contentsMargins());
     const auto u = layout.unit;
     QPainter p(this);
     p.setRenderHint(QPainter::Antialiasing);

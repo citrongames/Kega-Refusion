@@ -239,6 +239,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     setObjectName(QStringLiteral("mainWindow"));
     setWindowTitle(QStringLiteral("Kega Refusion"));
 #ifdef Q_OS_ANDROID
+    // Let video and menus fill the window. Only the touch controls need to
+    // avoid the cutout, not the entire central widget.
+    setWindowFlag(Qt::ExpandedClientAreaHint);
+    setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea,false);
     AndroidStorage::initialize(settings_);
     androidSmall_=QJniObject(QNativeInterface::QAndroidApplication::context()).callMethod<jboolean>("smallMemoryDevice");
     AndroidStorage::trimCache(androidSmall_);

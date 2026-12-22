@@ -26,6 +26,19 @@ int main() {
         check(policy.rewindMiB(96)==96,"preference lost after memory recovery");
     }
     {
+        const TouchLayout normal(800,400,100,ConsoleProfile::MegaDrive,{});
+        for (auto safe:{QMargins(44,0,0,0),QMargins(0,0,44,0)}) {
+            const TouchLayout layout(800,400,100,ConsoleProfile::MegaDrive,{},ControllerType::Pad,safe);
+            check(layout.pad.x()-1.45*layout.unit>=safe.left()-.01,"D-pad under camera");
+            check(layout.bounds(layout.buttons[2]).right()<=800-safe.right()+.01,"C under camera");
+            check(layout.hit(layout.buttons[2].center,true)==(1u<<8),"shifted C touch");
+            check(layout.hit(layout.pad+QPointF(layout.unit,0),true)==128,"shifted D-pad touch");
+            check(layout.buttons[6].center==normal.buttons[6].center,"center controls moved with camera");
+            check(safe.left()?layout.buttons[2].center==normal.buttons[2].center:layout.pad==normal.pad,
+                  "opposite controls moved with camera");
+        }
+    }
+    {
         const TouchLayout layout(800,400,100,ConsoleProfile::MegaDrive,{});
         const auto right=layout.pad+QPointF(layout.unit,0);
         const auto fire=layout.buttons[0].center;

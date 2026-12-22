@@ -155,6 +155,12 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
     }
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        // Qt 6.10 sets the fullscreen cutout mode itself from Android 11 on.
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            WindowManager.LayoutParams params = getWindow().getAttributes();
+            params.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
+            getWindow().setAttributes(params);
+        }
         prepareSounds();
         if (Build.VERSION.SDK_INT >= 33)
             getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, () -> onBackPressed());
