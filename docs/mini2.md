@@ -117,3 +117,33 @@ all 20 positions at two-frame spacing. No VDP transfer rate was changed.
 
 The MDP recording compatibility suffix changed from `mdp-v1` to `mdp-v2`.
 Old MDP input recordings can diverge. The state layout is unchanged.
+
+### Late stages and bosses
+
+Both Japanese MDP dumps reached their endings and credits with sprite
+limits enabled. An external test driver steered and fired, replenishing
+reserve lives in RAM to keep the run going. It did not skip levels or
+change either cartridge. The Windows and Linux cores produced identical
+RGB images at 609 shared checkpoints in Space Harrier and 665 in Space
+Harrier II, including the final battles.
+
+The reference runs below were recorded on a Japanese Mega Drive Mini 2.
+Counts use the 60 fps videos and individual emulated frames. Each event
+was aligned independently because the inputs, hits and camera motion differ.
+
+| Event | Mini 2 recording | Kega Refusion |
+|---|---:|---:|
+| [Space Harrier, Haya-Oh name visible](https://www.youtube.com/watch?v=58osmgbMysE&t=1161s) | 211 frames | 212 frames |
+| [Victory message after Haya-Oh](https://www.youtube.com/watch?v=58osmgbMysE&t=1220s) | 164 frames | 164 frames |
+| [Space Harrier II, three close passes by Dark Harrier](https://www.youtube.com/watch?v=_6R4IQnH7dQ&t=1606s), relative to his name appearing | +96, +192, +288 | +94, +190, +286 |
+| [Victory sky change to hangar](https://www.youtube.com/watch?v=_6R4IQnH7dQ&t=1631s) | 509 frames | 509 frames |
+
+The close passes use the first matching large pose on alternate sides
+of the screen. The spacing stayed at 96 frames. The small offset from the
+name alone does not establish a timing fault.
+
+The [stage 16 ship](https://www.youtube.com/watch?v=58osmgbMysE&t=1011s)
+has intermittent horizontal gaps in its wings in both runs. Parts of the
+[stage 7 masks](https://www.youtube.com/watch?v=_6R4IQnH7dQ&t=805s) in
+Space Harrier II also alternate every two frames in both runs. Check these
+effects in motion. A single screenshot can show incomplete sprites.
