@@ -1,0 +1,32 @@
+--- a/core/memz80.c
++++ b/core/memz80.c
+@@ -108,11 +108,13 @@
+     }
+   }
+ 
+-  /* Estimate two 68000 bus cycles for arbitration and transfer, as in BlastEm.
+-   * A stopped or halted 68000 has no instruction stream to delay. */
+-  if (!m68k.stopped)
+-  {
+-    m68k.cycles += 8 * 7;
++  /* A DMA wait already held the bus. Otherwise account for the bus
++   * handoff as well as the transfer. Measured 68000 stalls average
++   * about 9.7 68000 clocks per access. Round to the nearest clock
++   * without introducing a second phase counter into save states. */
++  else if (!m68k.stopped)
++  {
++    m68k.cycles += 10 * 7;
+   }
+ 
+   /* average Z80 wait-states when accessing 68k bus (cf https://docs.google.com/document/d/1ST9GbFfPnIjLT5loytFCm3pB0kWQ1Oe34DCBBV8saY8) */
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3926,7 +3926,7 @@
+ /* CD IRQ ordering changes execution, not the serialized state layout. */
+ #define X32_IRQ_ABI(id) (kegarefusion_32x_attached ? id "-32x-irq-v2" : id)
+ #define SCD_IRQ_ABI(id) ((system_hw == SYSTEM_MCD) ? X32_IRQ_ABI(id "-scd-irq-v1-scd-idle-v1") : X32_IRQ_ABI(id))
+-#define MD_FIFO_ABI(id) (((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? (kr_firecore_active ? id "-bus-refresh-v2" : SCD_IRQ_ABI(id "-md-vdp-v6-bus-refresh-v2")) : SMS_VDP_ABI(id))
++#define MD_FIFO_ABI(id) (((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? (kr_firecore_active ? id "-bus-refresh-v2-zbus-v2" : SCD_IRQ_ABI(id "-md-vdp-v6-bus-refresh-v2-zbus-v2")) : SMS_VDP_ABI(id))
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
+ {
