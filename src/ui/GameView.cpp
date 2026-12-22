@@ -1596,17 +1596,12 @@ bool GameView::drawsGamepadOverlay() const {
 }
 #endif
 void GameView::repaintView() {
-#ifdef Q_OS_ANDROID
-    // The GL child already draws both video and OSD. Invalidating its parent
-    // also repaints and uploads the entire raster backing store, including
-    // unchanged touch controls. Let Qt reuse it between input changes.
-    if (shaderView_ && shaderView_->isVisible()) {
+    // The GL child draws video and OSD. Updating its parent as well forces
+    // Qt to repaint and upload the raster backing store on every frame.
+    if (shaderView_ && shaderView_->isVisible())
         shaderView_->update();
-        return;
-    }
-#endif
-    QWidget::update();
-    if (shaderView_) shaderView_->update();
+    else
+        QWidget::update();
 }
 
 void GameView::ensureGpu() {

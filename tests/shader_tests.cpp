@@ -485,6 +485,39 @@ QImage capture(GameView& view) {
     require(!image.isNull(), "GameView GPU framebuffer is empty");
     return image;
 }
+void frameRepaintTest() {
+    GameView view;
+    view.resize(640, 480);
+    QImage frame(320, 224, QImage::Format_RGB32);
+    frame.fill(Qt::black);
+    view.setFrame(frame, 4.0 / 3.0);
+    view.show();
+    settle();
+    auto* gpu = view.findChild<QOpenGLWidget*>(QStringLiteral("gpuVideo"));
+    require(gpu && gpu->isValid(), "frame repaint test requires native OpenGL");
+
+    struct PaintCount : QObject {
+        int count = 0;
+        bool eventFilter(QObject*, QEvent* event) override {
+            if (event->type() == QEvent::Paint) ++count;
+            return false;
+        }
+    } parentPaints, videoPaints;
+    view.installEventFilter(&parentPaints);
+    gpu->installEventFilter(&videoPaints);
+    for (int i = 0; i < 4; ++i) {
+        frame.fill(i % 2 ? Qt::red : Qt::blue);
+        view.setFrame(frame, 4.0 / 3.0);
+        settle();
+    }
+    require(videoPaints.count >= 4, "frame arrival did not repaint OpenGL video");
+    // Tolerate an incidental window expose while rejecting per-frame invalidation.
+    require(parentPaints.count <= 1, "frame arrival repainted the raster parent");
+    const auto image = gpu->grabFramebuffer();
+    require(!image.isNull() && image.pixelColor(image.width()/2, image.height()/2).red() > 240,
+            "latest frame did not reach the OpenGL framebuffer");
+}
+
 void screenshotWidgetTests() {
     GameView view;
     view.resize(920, 620);
@@ -712,6 +745,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         context.doneCurrent();
+        frameRepaintTest();
         widgetTests(directory.path());
         scriptOverlayWidgetTests();
         std::puts("Native GameView, unfiltered OSD, integer scaling and GLSL parser, GPU multipass, alpha, orientation, borders and native dither blending tests passed");
