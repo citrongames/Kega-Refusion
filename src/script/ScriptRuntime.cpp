@@ -916,6 +916,34 @@ struct ScriptRuntime::Script {
         {"mouseButtons",16,1,0,0,7},{"key",17,1,0,0,255},{"shift",18,1,0,0,255},
         {"word",19,1,0,0,10},{"keyboard",20,0,1,0,1}
     };
+    static int getScInput(lua_State* L) {
+        auto& script=self(L);script.charge(L);
+        if(!script.host->isSC3000())return unavailable(L,"SC-3000 is not loaded");
+        if(!script.input)return unavailable(L,"No input snapshot at this boundary");
+        lua_createtable(L,0,int(std::size(ScKeyboard::keys)));
+        for(const auto& k : ScKeyboard::keys)
+            booleanField(L,k.name,ScKeyboard::held(script.input->pico.data(),k.id));
+        return 1;
+    }
+    static int setScInput(lua_State* L) {
+        auto& script=self(L);script.charge(L);luaL_checktype(L,1,LUA_TTABLE);
+        if(!script.host->isSC3000())return unavailable(L,"SC-3000 is not loaded");
+        if(!script.maySetInput())return unavailable(L,"Input override unavailable here");
+        auto data=script.picoOverride,mask=script.picoMask;
+        lua_pushnil(L);
+        while(lua_next(L,1)) {
+            script.charge(L);
+            if(lua_type(L,-2)!=LUA_TSTRING)return luaL_argerror(L,1,"expected named keys");
+            auto name=checkedString(L,-2,16);
+            auto it=std::find_if(std::begin(ScKeyboard::keys),std::end(ScKeyboard::keys),
+                [name](const auto& k){return name==k.name;});
+            if(it==std::end(ScKeyboard::keys))return luaL_argerror(L,1,"unknown SC-3000 key");
+            ScKeyboard::set(mask.data(),it->id,true);
+            ScKeyboard::set(data.data(),it->id,flag(L,-1));
+            lua_pop(L,1);
+        }
+        script.picoOverride=data;script.picoMask=mask;return accepted(L);
+    }
     static int getPicoInput(lua_State* L) {
         auto& script=self(L);script.charge(L);
         if(!script.host->isPico())return unavailable(L,"Pico is not loaded");
@@ -2164,6 +2192,7 @@ struct ScriptRuntime::Script {
         lua_setglobal(L, "movie");
         const luaL_Reg input[] = {
             {"devices", devices}, {"get", getInput}, {"set", setInput}, {"clear", clearInput},
+            {"getSC3000",getScInput},{"setSC3000",setScInput},
             {"getPico",getPicoInput},{"setPico",setPicoInput},
             {nullptr, nullptr}
         };
@@ -2608,11 +2637,11 @@ void ScriptRuntime::beforeFrame(const LibretroHost& host, quint64, quint64 frame
                 }
             }
         }
-        if(host.isPico()) {
+        if(host.isPico() || host.isSC3000()) {
             for(unsigned i=1;i<KR_PICO_INPUT_BYTES;++i)
                 input.pico[i]=(input.pico[i]&~script->picoMask[i])|(script->picoOverride[i]&script->picoMask[i]);
             // Page turns, relative motion and recognized words are events, never held inputs.
-            for(unsigned i:{1u,12u,13u,14u,15u,19u})script->picoMask[i]=0;
+            if(host.isPico())for(unsigned i:{1u,12u,13u,14u,15u,19u})script->picoMask[i]=0;
         }
     }
 }

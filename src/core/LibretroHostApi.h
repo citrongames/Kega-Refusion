@@ -30,6 +30,7 @@ struct LibretroHost::Api {
     void (*set_firecore_dmc_pcm)(bool) = nullptr;
     int (*ym2612_backend)() = nullptr;
     unsigned (*pico_page)() = nullptr;
+    bool (*sc_input)(const void*,size_t) = nullptr;
     void (*pico_profile)(unsigned) = nullptr;
     bool (*pico_input)(const void*,size_t) = nullptr;
     unsigned (*system_hw)() = nullptr;

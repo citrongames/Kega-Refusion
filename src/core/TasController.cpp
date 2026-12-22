@@ -108,7 +108,7 @@ bool TasController::command(const TasCommand& c,QString& error) {
     case TasCommand::Buttons:
         changed=input_.setButtons(c.first,c.count,c.player,c.mask,c.value!=0,error);break;
     case TasCommand::Value: {
-        const bool repeatable=c.field==0 || c.field==1 || c.field==2 || c.field==3 || c.field==16 || c.field==36 || (c.field>=40 && c.field<=47);
+        const bool repeatable=c.field==0 || c.field==1 || c.field==2 || c.field==3 || c.field==16 || c.field==36 || c.field==48 || (c.field>=40 && c.field<=47);
         if(c.count>1 && !repeatable)return fail(error,"Событие TAS редактируется только в одном кадре.");
         auto update=[&](MovieInput& row)->bool {
         auto invalid=[&]{return fail(error,"Некорректное значение ввода TAS.");};
@@ -126,6 +126,11 @@ bool TasController::command(const TasCommand& c,QString& error) {
             if(c.value<0 || c.value>1)return invalid();
             row.commands=c.value?MovieTape::SoftReset:0;
         } else {
+            if (c.field==48 && host_.isSC3000()) {
+                if(!ScKeyboard::known(c.player) || c.value<0 || c.value>1)return invalid();
+                ScKeyboard::set(row.pico.data(),c.player,c.value!=0);
+                return true;
+            }
             if(!host_.isPico())return invalid();
             if(!row.pico[0]){row.pico[0]=1;row.pico[1]=255;}
             if(c.field==16) {

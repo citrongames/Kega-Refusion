@@ -49,6 +49,7 @@ class LuaScriptsDialog;
 class GamepadScripts;
 class ScriptPanelManager;
 class PicoWindows;
+class ScKeyboardWidget;
 struct DebugProjectOperation;
 class CheatSearchDialog;
 class DebugAudioDialog;
@@ -89,6 +90,9 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
+    ScKeyboardWidget *scWindow_ = nullptr, *scPanel_ = nullptr;
+    QAction* scKeyboardAction_ = nullptr;
+    void updateScKeyboard();
     PicoWindows* picoWindows_ = nullptr;
     QMenu* picoMenu_ = nullptr;
     QAction* gamepadPicoAction_ = nullptr;

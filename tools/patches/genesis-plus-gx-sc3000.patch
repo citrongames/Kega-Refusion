@@ -1,0 +1,303 @@
+--- a/core/loadrom.c
++++ b/core/loadrom.c
+@@ -41,6 +41,7 @@
+ 
+ #include <ctype.h>
+ #include "shared.h"
++#include "kegasc/device.h"
+ #include "firecore.h"
+ #include "megald/integration.h"
+ 
+@@ -637,6 +638,19 @@
+     /* convert lower case file extension to upper case */
+     *(uint32 *)(extension) &= 0xdfdfdfdf;
+ 
++    /* Resolve computer cartridges before MD interleaving and byte swapping. */
++    if (!memcmp("SC", extension + 1, 2)) kr_sc_profile = KR_SC_LINEAR;
++    if (kr_sc_profile || !memcmp("SG", extension + 1, 2) || !memcmp("BIN", extension, 3))
++    {
++      unsigned skip = (size > 512 && (size % 8192) == 512) ? 512 : 0;
++      if (size - skip <= 0xc000)
++      {
++        const uint8 *rom = cart.rom + skip;
++        unsigned profile = kr_sc_identify(rom, size - skip, crc32(0, rom, size - skip));
++        if (profile) kr_sc_profile = profile;
++      }
++    }
++
+     /* auto-detect system hardware from ROM file extension */
+     if (kr_firecore_active)
+     {
+@@ -657,7 +671,7 @@
+       /* Game Gear hardware (GG mode) */
+       system_hw = SYSTEM_GG;
+     }
+-    else if (!memcmp("SG", &extension[1], 2))
++    else if (kr_sc_profile || !memcmp("SG", &extension[1], 2))
+     {
+       /* SG-1000 hardware */
+       system_hw = SYSTEM_SG;
+--- a/core/genesis.c
++++ b/core/genesis.c
+@@ -41,6 +41,7 @@
+  ****************************************************************************************/
+ 
+ #include "shared.h"
++#include "kegasc/device.h"
+ 
+ #ifdef USE_DYNAMIC_ALLOC
+ external_t *ext;
+@@ -236,8 +237,8 @@
+       case SYSTEM_SGII:
+       case SYSTEM_SGII_RAM_EXT:
+       {
+-        z80_writeport = z80_sg_port_w;
+-        z80_readport  = z80_sg_port_r;
++        z80_writeport = kr_sc_profile ? kr_sc_write : z80_sg_port_w;
++        z80_readport  = kr_sc_profile ? kr_sc_read : z80_sg_port_r;
+         break;
+       }
+     }
+@@ -372,6 +373,7 @@
+     }
+ 
+     /* reset cartridge hardware */
++    if (kr_sc_profile) kr_sc_reset();
+     sms_cart_reset();
+ 
+     /* halt 68k (/VRES is forced low) */
+--- a/core/memz80.c
++++ b/core/memz80.c
+@@ -40,6 +40,7 @@
+  ****************************************************************************************/
+ 
+ #include "shared.h"
++#include "kegasc/device.h"
+ 
+ 
+ /*--------------------------------------------------------------------------*/
+@@ -743,6 +744,8 @@
+ /* SG-1000 port handlers                                                     */
+ /*--------------------------------------------------------------------------*/
+ 
++#include "kegasc/ppi.inc"
++
+ void z80_sg_port_w(unsigned int port, unsigned char data)
+ {
+   switch(port & 0xC1)
+--- a/core/system.c
++++ b/core/system.c
+@@ -41,6 +41,7 @@
+  ****************************************************************************************/
+ 
+ #include "shared.h"
++#include "kegasc/device.h"
+ #include "yx5200.h"
+ #include "eq.h"
+ #include "link_state.h"
+@@ -1807,7 +1808,7 @@
+   /* Detect pause button input (in Game Gear Mode, NMI is not generated) */
+   if (system_hw != SYSTEM_GG && !(sms_noza_flags & NOZA_GG))
+   {
+-    if (input.pad[0] & INPUT_START)
++    if ((input.pad[0] & INPUT_START) || (kr_sc_profile && (kr_sc_ppi.keys[10] & 16)))
+     {
+       /* NMI is edge-triggered */
+       if (!pause_b)
+--- a/core/cart_hw/sms_cart.c
++++ b/core/cart_hw/sms_cart.c
+@@ -40,6 +40,7 @@
+  ****************************************************************************************/
+ 
+ #include "shared.h"
++#include "kegasc/device.h"
+ #include "eeprom_93c.h"
+ #include "terebi_oekaki.h"
+ 
+@@ -1058,6 +1059,12 @@
+     }
+   }
+   while (i--);
++
++  if (kr_sc_profile)
++  {
++    if (KR_SC_BOARD == KR_SC_BASIC2) cart_rom.mapper = MAPPER_RAM_2K;
++    if (KR_SC_BOARD == KR_SC_MUSIC) cart_rom.mapper = MAPPER_RAM_8K;
++  }
+ 
+   /* Select only an exact system, size and CRC profile. The original
+    * cartridge bytes remain intact for identity, saves and future reloads. */
+@@ -1662,6 +1669,8 @@
+                     ((system_hw == SYSTEM_SMS) || (system_hw == SYSTEM_SMS2)) &&
+                     sms_cart_pal_release(crc);
+ 
++  if (kr_sc_profile) return (kr_sc_profile & KR_SC_EXPORT) ? REGION_EUROPE : REGION_JAPAN_NTSC;
++
+   /* game database */
+   do
+   {
+@@ -1727,6 +1736,12 @@
+   {
+     /* save cartridge mapper settings */
+     save_param(cart_rom.fcr, 4);
++  }
++
++  if (kr_sc_profile)
++  {
++    save_param(&kr_sc_ppi, sizeof(kr_sc_ppi));
++    if (KR_SC_BOARD == KR_SC_BASIC3) { save_param(work_ram + 0x2000, 0x6000); }
+   }
+ 
+   /* support for SG-1000 games with extra RAM */
+@@ -1833,6 +1848,12 @@
+     bios_rom.fcr[3] = 2;
+   }
+ 
++  if (kr_sc_profile)
++  {
++    load_param(&kr_sc_ppi, sizeof(kr_sc_ppi));
++    if (KR_SC_BOARD == KR_SC_BASIC3) { load_param(work_ram + 0x2000, 0x6000); }
++  }
++
+   /* support for SG-1000 games with extra RAM */
+   if ((cart_rom.mapper == MAPPER_RAM_8K) || (cart_rom.mapper == MAPPER_RAM_8K_EXT1))
+   {
+@@ -1852,8 +1873,23 @@
+ {
+   int i;
+ 
++  /* Level III cartridge RAM replaces the complete upper half, including
++   * internal RAM. Keep the 32 KiB contiguous for the debugger and Lua. */
++  if (KR_SC_BOARD == KR_SC_BASIC3)
++  {
++    for (i = 0; i < 32; ++i)
++    {
++      z80_readmap[i] = &cart.rom[(i << 10) % cart.romsize];
++      z80_writemap[i] = cart.rom + 0x510000;
++      z80_readmap[i+32] = z80_writemap[i+32] = &work_ram[i << 10];
++    }
++    z80_readmem = read_mapper_default;
++    z80_writemem = write_mapper_none;
++    return;
++  }
++
+   /* reset $C000-$FFFF mapping */
+-  if (system_hw == SYSTEM_SG)
++  if (system_hw == SYSTEM_SG && !kr_sc_profile)
+   {
+     /* original SG-1000 hardware has only 1KB internal RAM */
+     for (i = 0x30; i < 0x40; i++)
+@@ -1862,7 +1898,7 @@
+       z80_readmap[i] = z80_writemap[i] = &work_ram[0];
+     }
+   }
+-  else if (system_hw == SYSTEM_SGII)
++  else if (system_hw == SYSTEM_SGII || kr_sc_profile)
+   {
+     /* SG-1000 II clone hardware with 2KB internal RAM */
+     for (i = 0x30; i < 0x40; i++)
+@@ -1925,7 +1961,10 @@
+       for (i = 0x20; i < 0x30; i++)
+       {
+         /* $8000-$BFFF mapped to 8KB external RAM (mirrored) */
+-        z80_readmap[i] = z80_writemap[i] = &work_ram[0x2000 + ((i & 0x07) << 10)];
++        if (KR_SC_BOARD == KR_SC_MUSIC && i >= 0x28) {
++          z80_readmap[i] = &slot.rom[(i - 0x20) << 10];
++          z80_writemap[i] = cart.rom + 0x510000;
++        } else z80_readmap[i] = z80_writemap[i] = &work_ram[0x2000 + ((i & 0x07) << 10)];
+       }
+     }
+     else if (slot.mapper == MAPPER_RAM_2K)
+@@ -1934,7 +1973,10 @@
+       for (i = 0x20; i < 0x30; i++)
+       {
+         /* $8000-$BFFF mapped to 2KB external RAM (mirrored) */
+-        z80_readmap[i] = z80_writemap[i] = &work_ram[0x2000 + ((i & 0x01) << 10)];
++        if (KR_SC_BOARD == KR_SC_BASIC2 && i >= 0x28) {
++          z80_readmap[i] = &slot.rom[(i - 0x20) << 10];
++          z80_writemap[i] = cart.rom + 0x510000;
++        } else z80_readmap[i] = z80_writemap[i] = &work_ram[0x2000 + ((i & 0x01) << 10)];
+       }
+     }
+     else if (slot.pages <= 0x20)
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -1,5 +1,6 @@
+ static int kr_pico_native_input;
+ #include "kegapico/device.h"
++#include "kegasc/device.h"
+ /****************************************************************************
+  *  libretro.c
+  *
+@@ -2950,11 +2951,12 @@
+       if (system_hw == SYSTEM_SG || system_hw == SYSTEM_SGII ||
+           system_hw == SYSTEM_SGII_RAM_EXT)
+       {
+-         const size_t size = system_hw == SYSTEM_SG ? 0x400 :
++         const size_t size = KR_SC_BOARD == KR_SC_BASIC3 ? 0x8000 :
++                             kr_sc_profile ? 0x800 : system_hw == SYSTEM_SG ? 0x400 :
+                              system_hw == SYSTEM_SGII ? 0x800 : 0x2000;
+          const int mapper = sms_cart_achievement_mapper();
+          descs[count++] = (struct retro_memory_descriptor)
+-            { mem, work_ram, 0, 0xC000, 0, 0, size, "SG_RAM" };
++            { mem, work_ram, 0, KR_SC_BOARD == KR_SC_BASIC3 ? 0x8000 : 0xC000, 0, 0, size, "SG_RAM" };
+          if (mapper == 4)
+             descs[count++] = (struct retro_memory_descriptor)
+                { mem, work_ram + 0x2000, 0, 0x2000, 0, 0, 0x2000, "SG_EXT_A" };
+@@ -3297,7 +3299,7 @@
+ 
+    static const struct retro_system_content_info_override content_overrides[] = {
+       {
+-         "mdx|md|bin|smd|gen|bms|sms|gg|sg|68k|sgd", /* extensions */
++         "mdx|md|bin|smd|gen|bms|sms|gg|sg|sc|68k|sgd", /* extensions */
+ #if defined(LOW_MEMORY)
+          true,                                   /* need_fullpath */
+ #else
+@@ -3363,7 +3365,7 @@
+ #define GIT_VERSION ""
+ #endif
+    info->library_version = "v1.7.4" GIT_VERSION;
+-   info->valid_extensions = "mmi|m3u|mdx|md|smd|gen|bin|atf|cue|iso|chd|bms|sms|gg|sg|68k|sgd|32x";
++   info->valid_extensions = "mmi|m3u|mdx|md|smd|gen|bin|atf|cue|iso|chd|bms|sms|gg|sg|sc|68k|sgd|32x";
+    info->block_extract = false;
+    info->need_fullpath = true;
+ }
+@@ -3930,6 +3932,7 @@
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
+ {
++  if(kr_sc_profile) return "sc3000-ppi-v1";
+   if(system_hw==SYSTEM_PICO) return (kr_pico_profile&KR_PICO_COPERA)?"pico-copera-v2-reset-phase-v1-bus-refresh-v2":"pico-devices-v2-reset-phase-v1-bus-refresh-v2-pcm-reset-v1";
+    if (system_hw == SYSTEM_MCD && cdd_legacy_pinball())
+       return MD_FIFO_ABI("kegarefusion-recording-v3-peripherals-v1-pinball-bup-v1-reset-phase-v1");
+@@ -4350,6 +4353,7 @@
+       }
+    }
+ 
++   kr_sc_profile = !strcasecmp(content_ext, "sc") ? KR_SC_LINEAR : KR_SC_OFF;
+    if (!strcasecmp(content_ext, "atf"))
+    {
+       kr_firecore_active = 1;
+@@ -4703,6 +4707,8 @@
+          if ((system_hw & SYSTEM_PBC) == SYSTEM_MD)
+             return 0x10000; /* 64KB internal RAM */
+ 
++         if (KR_SC_BOARD == KR_SC_BASIC3) return 0x8000;
++         if (KR_SC_BOARD == KR_SC_LINEAR) return 0x800;
+          /* get 8-bit cartrige on-board RAM size */
+          i = sms_cart_ram_size();
+ 
+@@ -5085,6 +5091,13 @@
+    return paprium_cd_active();
+ }
+ 
++RETRO_API bool retro_kegarefusion_sc_input(const void *in, size_t size)
++{
++   if (!kr_sc_profile || system_hw != SYSTEM_SG || !in || size != sizeof(kr_sc_ppi.keys)) return false;
++   memcpy(kr_sc_ppi.keys, in, size);
++   return true;
++}
++
+ RETRO_API void retro_kegarefusion_pico_profile(unsigned profile) {
+     kr_pico_configure(profile);kr_pico_native_input=0;
+ }

@@ -9,6 +9,13 @@
 #include <functional>
 #include "input/ControllerTopology.h"
 #include "pico/PicoInput.h"
+#include "sc3000/Keys.h"
+
+// KRM v3 and rollback already reserve one tagged 32-byte accessory packet.
+// Retain the original field name for existing clients. Tag 2 carries SK-1100.
+inline bool validAccessory(const uint8_t* in) {
+    return in[0]==ScKeyboard::Tag ? ScKeyboard::valid(in) : kr_pico_input_valid(in);
+}
 
 // One canonical poll of all logical controller players. Aim uses signed 16-bit X
 // in bits 0..15, signed 16-bit Y in bits 16..31, and offscreen in bit 32.

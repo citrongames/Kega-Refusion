@@ -69,6 +69,9 @@ static kr_memory_view kr_inspect_domain_view(unsigned id)
             ((romtype & SYSTEM_MD) && romtype != SYSTEM_PBC) ? KR_WORDS_BE : KR_BYTES };
       break;
     case KR_MEM_RAM:
+      if (KR_SC_BOARD == KR_SC_MUSIC || KR_SC_BOARD == KR_SC_BASIC2)
+        return (kr_memory_view){ work_ram + 0x2000, KR_SC_BOARD == KR_SC_MUSIC ? 0x2000u : 0x800u,
+          0x8000, "SC-3000 cartridge RAM", KR_BYTES };
       if (md)
         return (kr_memory_view){ work_ram, sizeof(work_ram), 0xff0000, "Main RAM", KR_WORDS_BE };
       break;
@@ -76,7 +79,9 @@ static kr_memory_view kr_inspect_domain_view(unsigned id)
       if (system_hw == SYSTEM_PICO) break;
       if (md)
         return (kr_memory_view){ zram, sizeof(zram), 0, "Z80 RAM", KR_BYTES };
-      return (kr_memory_view){ work_ram, system_hw == SYSTEM_SG ? 0x400u :
+      if (KR_SC_BOARD == KR_SC_BASIC3)
+        return (kr_memory_view){ work_ram, 0x8000, 0x8000, "Z80 RAM", KR_BYTES };
+      return (kr_memory_view){ work_ram, kr_sc_profile ? 0x800u : system_hw == SYSTEM_SG ? 0x400u :
           system_hw == SYSTEM_SGII ? 0x800u : 0x2000u, 0xc000, "Z80 RAM", KR_BYTES };
     case KR_MEM_VRAM:
       if (kr_inspect_mode5())
@@ -371,6 +376,12 @@ static void kr_inspect_peripherals(kr_inspect_info *info)
   }
   if (info->hardware & KR_HW_SVP)
     kr_inspect_put(info, part, "CPU", "SVP SSP1601", 0, 1);
+  if (kr_sc_profile) {
+    kr_inspect_put(info, part, "8255", "Mode", 2, kr_sc_ppi.control);
+    kr_inspect_put(info, part, "8255", "Port A latch", 2, kr_sc_ppi.latch[0]);
+    kr_inspect_put(info, part, "8255", "Port B latch", 2, kr_sc_ppi.latch[1]);
+    kr_inspect_put(info, part, "8255", "Port C latch", 2, kr_sc_ppi.latch[2]);
+  }
   if (system_hw == SYSTEM_PICO)
     {
       kr_inspect_put(info, part, "Pico", "Page register", 2, kr_pico_peek(12));

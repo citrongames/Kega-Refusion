@@ -1,4 +1,6 @@
 #include "pico/Cartridge.h"
+#include "sc3000/Profile.h"
+#include "sc3000/Keys.h"
 #include "i18n/Localization.h"
 #include "LibretroHost.h"
 #include "LibretroHostApi.h"
@@ -248,6 +250,7 @@ bool LibretroHost::initialize(QString& error) {
     api_->ym2612_backend = reinterpret_cast<decltype(api_->ym2612_backend)>(library_.resolve("retro_kegarefusion_ym2612_backend"));
     api_->pico_page = reinterpret_cast<decltype(api_->pico_page)>(library_.resolve("retro_kegarefusion_pico_page"));
     api_->pico_profile = reinterpret_cast<decltype(api_->pico_profile)>(library_.resolve("retro_kegarefusion_pico_profile"));
+    api_->sc_input = reinterpret_cast<decltype(api_->sc_input)>(library_.resolve("retro_kegarefusion_sc_input"));
     api_->pico_input = reinterpret_cast<decltype(api_->pico_input)>(library_.resolve("retro_kegarefusion_pico_input"));
     api_->system_hw = reinterpret_cast<decltype(api_->system_hw)>(library_.resolve("retro_kegarefusion_system_hw"));
     api_->debug_locations = reinterpret_cast<decltype(api_->debug_locations)>(library_.resolve("retro_kegarefusion_debug_locations_v1"));
@@ -726,7 +729,7 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
         if (content.size() != fileSize || file.size() != fileSize) { error = Localization::text(QStringLiteral("ROM прочитан не полностью.")); return false; }
     }
     const auto ext = QFileInfo(name).suffix().toLower();
-    const QStringList supported{"md", "gen", "bin", "atf", "smd", "sms", "gg", "sg", "68k", "32x", "pco"};
+    const QStringList supported{"md", "gen", "bin", "atf", "smd", "sms", "gg", "sg", "sc", "68k", "32x", "pco"};
     if (!supported.contains(ext) || content.size() < 512 || content.size() > CartridgeLimits::MaxRomSize) {
         error = Localization::text(QStringLiteral("Неподдерживаемый картридж или неверный размер ROM.")); return false;
     }
@@ -738,11 +741,16 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
     }
     // Resolve hardware from final patched bytes, before checksum/attachment options.
     const auto sourceRomHash = digest(content);
+    const unsigned sc = scCartridgeProfile(ext,content);
     const auto* picoIdentity = PicoCartridge::identify(content);
-    const bool pico = ext == "pco" || PicoCartridge::header(content) || picoIdentity;
-    const bool firecore = !pico && CartridgeProfile::firecore(ext, content, sourceRomHash);
+    const bool pico = !sc && (ext == "pco" || PicoCartridge::header(content) || picoIdentity);
+    const bool firecore = !sc && !pico && CartridgeProfile::firecore(ext, content, sourceRomHash);
     const auto encodedPath = QDir::toNativeSeparators(info.absoluteFilePath()).toUtf8();
     if (!initialize(error)) return false;
+    if (sc && !api_->sc_input) {
+        error=Localization::text(QStringLiteral("Для SC-3000 требуется обновлённое ядро."));
+        return false;
+    }
     if (firecore && (!api_->features || !(api_->features() & 0x80u))) {
         error = Localization::text(QStringLiteral("Для Firecore требуется обновлённое ядро."));
         return false;
@@ -765,8 +773,8 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
     };
     const bool smdLayout = content.size() >= 512 + 0x4000 &&
         ((content.size() / 512) & 1) && !(content.size() % 512) && !((content.size() - 512) % 0x4000);
-    const bool needs32x = !pico && !firecore && (ext == "32x" || header32x(0) || header32x(1) || (smdLayout && header32x(2)));
-    const bool mdCartridge = !pico && !firecore && ext != "sms" && ext != "gg" && ext != "sg";
+    const bool needs32x = !sc && !pico && !firecore && (ext == "32x" || header32x(0) || header32x(1) || (smdLayout && header32x(2)));
+    const bool mdCartridge = !sc && !pico && !firecore && ext != "sms" && ext != "gg" && ext != "sg";
     if (needs32x || (x32Mode_ == ExpansionMode::Connected && mdCartridge)) {
         if (!api_->features || !(api_->features() & 1u)) {
             error = Localization::text(QStringLiteral("Это ядро ещё не поддерживает 32X."));
@@ -787,6 +795,7 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
     appliedPatches_ = std::move(appliedPatches);
     contentNeeds32x_ = needs32x;
     contentFirecore_ = firecore;
+    scProfile_ = sc;
     picoProfile_ = pico ? PicoCartridge::configuration(picoIdentity) : 0;
     picoRomHash_ = pico ? sourceRomHash : QByteArray{};
     if(pico && (!api_->pico_profile || !api_->pico_input)) {
@@ -797,7 +806,7 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
     contentDirectory_ = QDir::toNativeSeparators(info.absolutePath()).toUtf8();
     contentBaseName_ = QFileInfo(name).completeBaseName().toUtf8();
     // Source path/member names stay intact; GET_GAME_INFO_EXT carries the profile.
-    contentExtension_ = firecore ? QByteArrayLiteral("atf") : ext.toUtf8();
+    contentExtension_ = sc ? QByteArrayLiteral("sg") : firecore ? QByteArrayLiteral("atf") : ext.toUtf8();
     archiveMember_ = name.toUtf8();
     const bool archived = RomArchive::isArchive(path);
     prepareCoreContent();
@@ -807,7 +816,7 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
     contentInfo_.archive_file = archived ? archiveMember_.constData() : nullptr;
     contentInfo_.dir = contentDirectory_.constData();
     contentInfo_.name = contentBaseName_.constData();
-    contentInfo_.ext = needs32x ? "32x" : contentExtension_.constData();
+    contentInfo_.ext = sc ? "sc" : needs32x ? "32x" : contentExtension_.constData();
     contentInfo_.data = coreContent_.constData();
     contentInfo_.size = size_t(coreContent_.size());
     contentInfo_.file_in_archive = archived;
@@ -883,6 +892,7 @@ void LibretroHost::unload() {
     appliedPatches_.clear();
     contentNeeds32x_ = false;
     contentFirecore_ = false;
+    scProfile_=0;
     picoProfile_=0;picoRomHash_.clear();
     if(api_ && api_->pico_profile)api_->pico_profile(0);
     megaLd_ = false; megaLdRegion_ = 0; megaLdMediaIdentity_.clear();
@@ -981,7 +991,7 @@ bool LibretroHost::applyPowerOnOptions(QString& error, bool applyPending) {
     if (variableValues_.count(screenBordersKey) &&
         !setCoreOption(screenBordersKey, "disabled", error)) return false;
     // Firecore is a standalone console profile, including during movie resets.
-    if (contentFirecore_ || picoProfile_) {
+    if (contentFirecore_ || picoProfile_ || scProfile_) {
         if (!setCoreOption("genesis_plus_gx_add_on", "none", error)) return false;
         if (variableValues_.count("genesis_plus_gx_32x_add_on") &&
             !setCoreOption("genesis_plus_gx_32x_add_on", "disconnected", error)) return false;
@@ -1002,7 +1012,7 @@ bool LibretroHost::applyPowerOnOptions(QString& error, bool applyPending) {
     }
     if (!setCoreOption(ym2612Key, ym2612Model(nukedYm2612_), error)) return false;
     if (!setCoreOption("genesis_plus_gx_ym2413", smsFmEnabled_ ? "enabled" : "disabled", error)) return false;
-    if (megaLd_ || contentFirecore_ || picoProfile_) return true; // Both profiles own their hardware selection.
+    if (megaLd_ || contentFirecore_ || picoProfile_ || scProfile_) return true; // Both profiles own their hardware selection.
     if (!setCoreOption("genesis_plus_gx_add_on", attachmentOption(cdMode_, "sega/mega cd", "none"), error)) return false;
     if (variableValues_.count("genesis_plus_gx_32x_add_on"))
         return setCoreOption("genesis_plus_gx_32x_add_on", attachmentOption(x32Mode_, "connected", "disconnected"), error);
@@ -2101,6 +2111,7 @@ QByteArray LibretroHost::networkCompatibility() const {
     return digest(QByteArrayLiteral("KegaRefusion-network-state:") + QByteArray(contract) +
         (linkPeer_ ? (isGameGear() ? QByteArrayLiteral(":gg-link-v2") : QByteArrayLiteral(":md-link-v1")) : QByteArray()) +
         (api_->get_bram_raw ? QByteArrayLiteral(":rewind-native-v1") : QByteArray()) +
+        (isSC3000() ? QByteArrayLiteral(":sc3000-v1") : QByteArray()) +
         (isPico() ? ((picoProfile_ & (1u<<12)) ? QByteArrayLiteral(":pico-copera-v2") : QByteArrayLiteral(":pico-devices-v2-pcm-reset-v1")) : QByteArray()) +
         (contentFirecore_ ? (api_->set_firecore_dmc_pcm ? QByteArrayLiteral(":firecore-v4") : QByteArrayLiteral(":firecore-v3")) : QByteArray()));
 }
@@ -2587,6 +2598,7 @@ QJsonObject LibretroHost::movieConfiguration(bool forPowerReset) const {
         {QStringLiteral("playerCount"),int(controllerPlayerCount())},
         {QStringLiteral("cheats"),cheatsJson},
         {QStringLiteral("bios"),bios}};
+    if (isSC3000()) configuration.insert(QStringLiteral("scProfile"),int(scProfile_));
     if (isPico()) configuration.insert(QStringLiteral("picoProfile"),double(picoProfile_));
     if (contentFirecore_) configuration.insert(QStringLiteral("cartridgeProfile"),QStringLiteral("firecore"));
     return configuration;
@@ -2654,6 +2666,9 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
     if ((!profileValue.isUndefined() && !profileValue.isString()) || profile != (contentFirecore_ ? QLatin1String("firecore") : QLatin1String("md")) ||
         game.isEmpty() || configuration.value(QStringLiteral("gameIdentity")).toString() != QString::fromLatin1(game.toHex())) {
         error = Localization::text(QStringLiteral("Запись относится к другой игре или изменённому образу диска.")); return false;
+    }
+    if(configuration.value(QStringLiteral("scProfile")).toInt(0)!=int(scProfile_)) {
+        error=Localization::text(QStringLiteral("В записи используется другая конфигурация SC-3000."));return false;
     }
     if(configuration.contains(QStringLiteral("picoProfile"))) {
         const auto value=configuration.value(QStringLiteral("picoProfile"));
@@ -3411,6 +3426,14 @@ int16_t LibretroHost::inputState(unsigned port, unsigned device, unsigned, unsig
     if (baseDevice != RETRO_DEVICE_JOYPAD) return 0;
     if (id == RETRO_DEVICE_ID_JOYPAD_MASK) return int16_t(mask);
     return id < 16 && (mask & (1u << id)) ? 1 : 0;
+}
+
+void LibretroHost::setAccessoryInput(const std::array<uint8_t,KR_PICO_INPUT_BYTES>& input) {
+    if (isSC3000()) {
+        static constexpr uint8_t empty[ScKeyboard::Bytes]{};
+        Activation scope(this);
+        api_->sc_input(input[0]==ScKeyboard::Tag ? input.data()+1 : empty, sizeof(empty));
+    } else if (isPico() && input[0]!=ScKeyboard::Tag) setPicoInput(input);
 }
 
 void LibretroHost::setPicoInput(const std::array<uint8_t,KR_PICO_INPUT_BYTES>& input) {

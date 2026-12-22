@@ -79,6 +79,7 @@ public:
         if(col.field==1)return qint16(input.aim[col.player]);
         if(col.field==2)return qint16(input.aim[col.player]>>16);
         if(col.field==3)return (input.aim[col.player]>>32)&1;
+        if(col.field==48)return ScKeyboard::held(input.pico.data(),col.player);
         if(col.field==4)return bool(input.commands&MovieTape::SoftReset);
         if(col.field>=16 && col.field<=36)return input.pico[col.field-16];
         if(col.field>=40 && col.field<=43) {
@@ -165,6 +166,9 @@ public:
                 }
             }
         }
+        if(state.metadata.contains("scProfile") && (playerMask&1u))
+            for(const auto& key : ScKeyboard::keys)
+                columns.append({QString::fromLatin1(key.name),key.id,48,0,true});
         if(pico && (playerMask&1u)) {
             auto field=[&](const char* title,unsigned f,bool check=false,unsigned bit=0){columns.append({trt(title),bit,f,0,check});};
             field("Pico: активен",16,true);field("Страница",17);field("Перо X",40);field("Перо Y",41);

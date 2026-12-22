@@ -45,6 +45,9 @@ public:
 
     bool isCd() const { return loaded_ && !discs_.isEmpty(); }
     bool isMegaLd() const { return loaded_ && megaLd_; }
+    bool isSC3000() const { return loaded_ && scProfile_; }
+    unsigned scProfile() const { return scProfile_; }
+    void setAccessoryInput(const std::array<uint8_t,KR_PICO_INPUT_BYTES>& input);
     bool isPico() const { return loaded_ && picoProfile_; }
     unsigned picoPage() const;
     unsigned picoProfile() const { return picoProfile_; }
@@ -255,6 +258,7 @@ public:
     QString contentName() const { return contentName_; }
     std::function<void(const QString&)> message;
 private:
+    unsigned scProfile_ = 0;
     unsigned picoProfile_ = 0;
     std::array<uint8_t,KR_PICO_INPUT_BYTES> picoDisplayInput_{};
     QByteArray picoRomHash_;

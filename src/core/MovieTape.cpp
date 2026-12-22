@@ -103,7 +103,7 @@ MovieInput readInput(const char* bytes, quint32 version) {
 }
 bool inputValid(const MovieInput& input) {
     if (input.commands & ~MovieTape::SoftReset) return false;
-    if(!kr_pico_input_valid(input.pico.data()))return false;
+    if(!validAccessory(input.pico.data()))return false;
     return std::all_of(input.aim.begin(), input.aim.end(), [](quint64 aim) {
         return (aim >> 33) == 0;
     });

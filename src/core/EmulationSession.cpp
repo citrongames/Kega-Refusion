@@ -1046,7 +1046,11 @@ void EmulationSession::run() {
     std::array<quint64,3> mouseSnapshots{};
     auto liveInput = [&] {
         MovieInput input;
-        if(host.isPico()) {
+        if(host.isSC3000()) {
+            std::lock_guard<std::mutex> lock(picoMutex_);
+            input.pico[0]=ScKeyboard::Tag;
+            std::copy(scKeys_.begin(),scKeys_.end(),input.pico.begin()+1);
+        } else if(host.isPico()) {
             std::lock_guard<std::mutex> lock(picoMutex_);
             input.pico=picoInput_;input.pico[0]=1;
             const unsigned b=buttons_[0].load();
@@ -2939,9 +2943,11 @@ void EmulationSession::run() {
                     resetMetrics();
                     {
                         std::lock_guard<std::mutex> lock(picoMutex_);
+                        scKeys_={};
                         picoInput_={};picoInput_[0]=host.isPico()?1:0;picoInput_[1]=255;
                     }
                     picoPage_.store(host.picoPage());
+                    emit scChanged(host.scProfile());
                     emit picoChanged(host.picoRomHash(),host.picoProfile());
                     emit gameLoaded(host.gamePath(),host.fps(),host.contentName(),host.controllerProfile());
                     if (!host.appliedPatches().isEmpty())
@@ -3758,6 +3764,12 @@ void EmulationSession::run() {
     scripts.stopAll({});
     host.unload();
     loaded_.store(false);
+}
+
+void EmulationSession::setScKeys(const QByteArray& keys) {
+    if(keys.size()!=ScKeyboard::Bytes)return;
+    std::lock_guard<std::mutex> lock(picoMutex_);
+    std::memcpy(scKeys_.data(),keys.constData(),scKeys_.size());
 }
 
 void EmulationSession::setPicoInput(const QByteArray& input) {

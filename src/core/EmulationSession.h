@@ -94,6 +94,7 @@ public:
     void setControllerConnected(unsigned port, bool connected);
     void setControllerSixButton(unsigned port, bool sixButton);
     void setControllerKind(unsigned player, ControllerType type);
+    void setScKeys(const QByteArray& keys);
     void setPicoInput(const QByteArray& input);
     unsigned picoPage() const { return picoPage_.load(); }
     void setGunAim(unsigned player, int x, int y, bool offscreen);
@@ -215,6 +216,7 @@ signals:
     void gameClosed();
     void masterSystemChanged(bool masterSystem);
     void gameGearChanged(bool gameGear);
+    void scChanged(unsigned profile);
     void picoChanged(const QByteArray& romHash, unsigned profile);
     void coverageReady();
     void traceReady();
@@ -270,6 +272,7 @@ private:
     bool tasSnapshotPending_=false;
     std::atomic_bool tasActive_{false},tasDirty_{false};
     std::mutex picoMutex_;
+    std::array<uint8_t,11> scKeys_{};
     std::array<uint8_t,32> picoInput_{};
     std::atomic_uint picoPage_{0};
     std::mutex scriptMutex_;

@@ -39,7 +39,7 @@ MovieInput decodeInput(const char* data,int size) {
     input.aim[0] = qFromBigEndian<quint32>(data + 2) | (quint64(quint8(data[6]) & 1) << 32);
     if(size==MaxInputSize) {
         std::memcpy(input.pico.data(),data+InputSize,KR_PICO_INPUT_BYTES);
-        if(!kr_pico_input_valid(input.pico.data()))throw std::runtime_error("Invalid Pico network input");
+        if(!validAccessory(input.pico.data()))throw std::runtime_error("Invalid accessory input");
     }
     return input;
 }
@@ -272,7 +272,7 @@ bool NetRollbackSession::takeConfirmedHistory(RewindFrame& output) {
 bool NetRollbackSession::active() const {return d->session!=nullptr;}
 quint64 NetRollbackSession::position() const {return d->frame;}
 bool NetRollbackSession::start(LibretroHost& host,quint64 epoch,const QJsonArray& roster,quint64 localId,Send send,QString& error) {
-    stop();error.clear();d->qualityClock.start();d->host=&host;d->inputSize=host.isPico()?MaxInputSize:InputSize;d->epoch=epoch;d->localId=localId;d->send=std::move(send);
+    stop();error.clear();d->qualityClock.start();d->host=&host;d->inputSize=(host.isPico() || host.isSC3000())?MaxInputSize:InputSize;d->epoch=epoch;d->localId=localId;d->send=std::move(send);
     if(!epoch || roster.isEmpty() || roster.size()>32) {error=QStringLiteral("Invalid GGPO roster");return false;}
     const auto configuration=host.movieConfiguration();
     const int playerCount=configuration.value("linkCable").toBool()?2:configuration.value("playerCount").toInt(2);
@@ -287,7 +287,7 @@ bool NetRollbackSession::start(LibretroHost& host,quint64 epoch,const QJsonArray
         if(role || id==0) d->players.append(peer);
         localPresent|=id==localId;hostPresent|=id==0;
     }
-    if(host.isPico() && d->players.size()*d->inputSize>224) {
+    if((host.isPico() || host.isSC3000()) && d->players.size()*d->inputSize>224) {
         error=Localization::text(QStringLiteral("Для Pico доступно до пяти активных участников; остальные могут быть зрителями."));return false;
     }
     if(!localPresent || !hostPresent || d->players.isEmpty() || d->players.size()>GGPO_MAX_PLAYERS || d->players.size()*d->inputSize>224) {

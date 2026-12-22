@@ -3,6 +3,7 @@
 #include "i18n/Localization.h"
 #include "core/RomArchive.h"
 #include "pico/Header.h"
+#include "sc3000/Profile.h"
 #include <QDir>
 #include <QDirIterator>
 #include <QStorageInfo>
@@ -53,13 +54,14 @@ QString GameLibrary::identity(QString path) {
     return path;
 }
 bool GameLibrary::supported(const QString& path) {
-    static const QStringList extensions={"md","gen","bin","atf","pco","smd","sms","gg","sg","68k","32x","cue","iso","chd","m3u","mmi","zip","7z"};
+    static const QStringList extensions={"md","gen","bin","atf","pco","smd","sms","gg","sg","sc","68k","32x","cue","iso","chd","m3u","mmi","zip","7z"};
     return extensions.contains(QFileInfo(path).suffix().toLower());
 }
 QString GameLibrary::systemFor(const QString& path) {
     const auto ext=QFileInfo(path).suffix().toLower();
     if(ext=="sms")return "Master System";
     if(ext=="gg")return "Game Gear";
+    if(ext=="sc")return "SC-3000";
     if(ext=="sg")return "SG-1000";
     if(ext=="32x")return "32X";
     if(ext=="pco")return "Sega Pico";
@@ -77,6 +79,11 @@ static GameLibrary::Entry makeEntry(const QFileInfo& file, bool inspectRom = tru
     GameLibrary::Entry e; e.path=file.absoluteFilePath();e.directory=file.isDir();e.size=file.size();e.system=inspectRom?GameLibrary::systemFor(e.path):file.suffix().toUpper();
     // Catalog hints only; the existing loader remains authoritative (including
     // patches, archives, headerless dumps and CD+32X boot-loader detection).
+    if(inspectRom && !e.directory && e.size<=49152+512 && (e.system=="SG-1000" || file.suffix().compare("bin",Qt::CaseInsensitive)==0)) {
+        QFile f(e.path);
+        if(f.open(QIODevice::ReadOnly) && scCartridgeProfile(file.suffix().toLower(),f.read(49152+512)))
+            e.system="SC-3000";
+    }
     if(inspectRom && !e.directory && e.system=="Mega Drive") {
         QFile f(e.path);
         if(f.open(QIODevice::ReadOnly)) {

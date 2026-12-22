@@ -64,7 +64,7 @@ inline void draw(QPainter& p, QRectF rect, const QString& system, QColor color,
         line(7, 30, 15, 30); line(11, 26, 11, 34);
         dot(51, 33, 2.1); dot(56, 27, 2.1); line(51, 20, 54, 20);
         line(49, 43, 53, 39); line(53, 45, 57, 41);
-    } else if (system == QLatin1String("SG-1000")) {
+    } else if (system == QLatin1String("SG-1000") || system == QLatin1String("SC-3000")) {
         // Broad white case with the inset dark cartridge/ventilation panel.
         box(5, 12, 54, 40, 3); box(15, 16, 35, 29, 1);
         box(20, 20, 25, 5, 0.6);

@@ -33,7 +33,7 @@ bool NetplayTimeline::parseInput(const QByteArray& b,MovieInput& in) {
     }
     if(b.size()==72) {
         std::memcpy(parsed.pico.data(),b.constData()+40,32);
-        if(parsed.pico[0]!=1 || !kr_pico_input_valid(parsed.pico.data()))return false;
+        if(!parsed.pico[0] || !validAccessory(parsed.pico.data()))return false;
     }
     in=parsed; return true;
 }
@@ -65,7 +65,11 @@ MovieInput NetplayTimeline::merge(const QList<QPair<int,MovieInput>>& inputs,uns
         const int port=p.first-1;
         // Role 1 owns the Pico pen, page and accessories. Stable peer order wins
         // if a host intentionally assigns this role to multiple participants.
-        if(port==0 && p.second.pico[0]) {
+        if(port==0 && p.second.pico[0]==ScKeyboard::Tag) {
+            if(result.pico[0]!=ScKeyboard::Tag)result.pico={};
+            result.pico[0]=ScKeyboard::Tag;
+            for(unsigned i=1;i<=ScKeyboard::Bytes;++i)result.pico[i]|=p.second.pico[i];
+        } else if(port==0 && p.second.pico[0]==1) {
             result.pico=p.second.pico;
             picoDirections|=p.second.pico[3];picoRed|=p.second.pico[2]&8;
         }
@@ -86,14 +90,14 @@ MovieInput NetplayTimeline::merge(const QList<QPair<int,MovieInput>>& inputs,uns
         result.aim[port]=x | (quint64(y)<<16);
     }
     for (auto& b:result.buttons) b=neutral(b);
-    if(result.pico[0]) {
+    if(result.pico[0]==1) {
         result.pico[3]=uint8_t(neutral(quint16(picoDirections<<4))>>4);
         result.pico[2]=uint8_t((result.pico[2]&~8)|picoRed);
     }
     return result;
 }
 void NetplayTimeline::apply(LibretroHost& h,const MovieInput& in) {
-    h.setPicoInput(in.pico);
+    h.setAccessoryInput(in.pico);
     for (unsigned p=0;p<MaxControllerPlayers;++p) h.setButtons(p,in.buttons[p]);
     for (unsigned p=0;p<MaxGunPlayers;++p) {
         const int x=qint16(in.aim[p]),y=qint16(in.aim[p]>>16);

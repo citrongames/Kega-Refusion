@@ -79,7 +79,7 @@ bool cartridge(const QString& name) {
     static const QStringList extensions = {
         QStringLiteral("md"), QStringLiteral("gen"), QStringLiteral("bin"), QStringLiteral("atf"), QStringLiteral("pco"),
         QStringLiteral("smd"), QStringLiteral("sms"), QStringLiteral("gg"),
-        QStringLiteral("sg"), QStringLiteral("68k"), QStringLiteral("32x")};
+        QStringLiteral("sg"), QStringLiteral("sc"), QStringLiteral("68k"), QStringLiteral("32x")};
     return extensions.contains(QFileInfo(name).suffix().toLower());
 }
 

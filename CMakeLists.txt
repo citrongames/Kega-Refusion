@@ -29,7 +29,7 @@ if(NOT ANDROID)
     include(cmake/VideoDependencies.cmake)
 endif()
 include(cmake/LuaDependencies.cmake)
-add_library(rom_archive STATIC src/core/RomArchive.cpp src/core/RomArchive.h
+add_library(rom_archive STATIC src/sc3000/Profile.cpp src/sc3000/Profile.h src/core/RomArchive.cpp src/core/RomArchive.h
     src/core/RomPatch.cpp src/core/RomPatch.h src/core/RomPatchSet.cpp src/core/RomPatchSet.h)
 target_include_directories(rom_archive PUBLIC src)
 target_link_libraries(rom_archive PUBLIC Qt6::Core localization PRIVATE kega_archive)
@@ -174,6 +174,7 @@ set(KEGA_APP_SOURCES
     src/ui/NetplaySettingsPage.cpp src/ui/NetplaySettingsPage.h
     src/main.cpp src/core/EmulationSession.cpp src/core/EmulationSession.h
     src/ui/MainWindow.cpp src/ui/MainWindow.h
+    src/ui/ScKeyboardWidget.cpp src/ui/ScKeyboardWidget.h
     src/ui/PicoWindows.cpp src/ui/PicoWindows.h src/pico/Book.cpp src/pico/Book.h
     src/ui/LuaScriptsDialog.cpp src/ui/LuaScriptsDialog.h
     src/ui/GamepadScripts.cpp src/ui/GamepadScripts.h
@@ -481,6 +482,8 @@ if(BUILD_TESTING)
     add_test(NAME copera_chips COMMAND copera_chip_tests)
     add_executable(copera_host_tests tests/copera_host_tests.cpp)
     target_link_libraries(copera_host_tests PRIVATE core_host)
+    add_executable(sc3000_tests tests/sc3000_tests.cpp src/ui/ScKeyboardWidget.cpp)
+    target_link_libraries(sc3000_tests PRIVATE core_host Qt6::Widgets)
     add_executable(pico_host_tests tests/pico_host_tests.cpp)
     target_link_libraries(pico_host_tests PRIVATE core_host)
     add_executable(firecore_host_tests tests/firecore_host_tests.cpp)
