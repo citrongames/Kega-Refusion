@@ -9,6 +9,7 @@ Start with the overview for current features and basic use, or the build guide f
 - [Building, packaging and focused checks](building.md)
 - [Release versions, assets and update notes](releasing.md)
 - [Architecture and resource-management rules](architecture.md)
+- [TODO — deferred ideas](todo.md)
 - [Lua scripting implementation plan and progress](lua-scripting-plan.md)
 - [Gamepad interface plan and implementation progress](gamepad-ui-plan.md)
 - [Android ARM64 port plan — implementation not started](android-port-plan.md)
