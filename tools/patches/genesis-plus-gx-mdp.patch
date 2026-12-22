@@ -1,0 +1,325 @@
+--- a/core/vdp_ctrl.h
++++ b/core/vdp_ctrl.h
+@@ -43,6 +43,7 @@
+ #define _VDP_H_
+ 
+ #include "firecore.h"
++#include "kegamini2/mdp.h"
+ #define KR_FIRECORE_VDP_ENABLED (kr_firecore_active && (reg[0x18] & 0x80))
+ 
+ /* VDP context */
+--- a/core/loadrom.c
++++ b/core/loadrom.c
+@@ -45,6 +45,7 @@
+ #include "firecore.h"
+ #include "megald/integration.h"
+ #include "kegamini2/cartridge.h"
++#include "kegamini2/mdp_rom.inc"
+ 
+ /*** ROM Information ***/
+ #define ROMCONSOLE    256
+@@ -725,8 +726,12 @@
+     }
+   }
+     
+-  if (system_hw == SYSTEM_MD && !kr_firecore_active)
+-    mini2_prepare(cart.rom, size);
++  if (system_hw == SYSTEM_MD && !kr_firecore_active &&
++      (mdp_source = mini2_prepare(cart.rom, size)) != NULL && !memcmp(cart.rom + 0x100, "SEGA PROTO MEGA ", 16))
++  {
++    kr_mdp = calloc(1, sizeof(*kr_mdp));
++    if (!kr_mdp) return 0;
++  }
+ 
+   /* initialize ROM size */
+   sms_cart_new_content();
+@@ -780,7 +785,7 @@
+   }
+ 
+   /* 16-bit ROM cartridge (max. 8MB) with optional CD hardware add-on support enabled */
+-  else if (!kr_firecore_active && (system_hw == SYSTEM_MD) && (cart.romsize <= 0x800000) && (config.add_on != HW_ADDON_NONE))
++  else if (!kr_mdp && !kr_firecore_active && (system_hw == SYSTEM_MD) && (cart.romsize <= 0x800000) && (config.add_on != HW_ADDON_NONE))
+   {
+     int len;
+     char fname[256];
+@@ -881,7 +886,7 @@
+   }
+ 
+   /* Force system hardware if requested */
+-  if (kr_firecore_active)
++  if (kr_mdp || kr_firecore_active)
+     system_hw = SYSTEM_MD;
+   else if (config.system == SYSTEM_MD)
+   {
+--- a/core/state.h
++++ b/core/state.h
+@@ -43,7 +43,7 @@
+ #include "firecore.h"
+ /* Mode 1 appends md_cart_context_save after the CD state. The original
+  * allocation covers either CD or SVP alone. Keep both standalone layouts. */
+-#define STATE_SIZE    (0xfd000u + paprium_extra_state_size() + (kr_firecore_active ? 0x11000u : 0u) + \
++#define STATE_SIZE    (0xfd000u + (kr_mdp ? 0x21000u : 0u) + paprium_extra_state_size() + (kr_firecore_active ? 0x11000u : 0u) + \
+                        ((system_hw == SYSTEM_MCD && scd.cartridge.boot && svp) ? SVP_STATE_BYTES : 0u))
+ #define STATE_VERSION "GENPLUS-GX 1.7.6"
+ 
+--- a/core/state.c
++++ b/core/state.c
+@@ -225,6 +225,8 @@
+   if (kr_firecore_active)
+     md_cart_firecore_state_load(state + STATE_SIZE - MD_CART_COMPAT_STATE_SIZE);
+ 
++  /* Restoring the standard VDP and cartridge overwrites the MDP mappings. */
++  if (kr_mdp) mdp_map();
+   input_kr_load(state + STATE_SIZE - MD_CART_COMPAT_STATE_SIZE - KR_INPUT_STATE_SIZE);
+ #ifdef KEGAREFUSION_32X
+   if (!kegarefusion_32x_attached)
+--- a/core/genesis.c
++++ b/core/genesis.c
+@@ -358,6 +358,7 @@
+     if (system_hw == SYSTEM_PICO) kr_pico_map();
+ 
+     /* reset MAIN-CPU */
++    if (kr_mdp) mdp_map();
+     m68k_pulse_reset();
+   }
+   else
+--- a/core/vdp_ctrl.c
++++ b/core/vdp_ctrl.c
+@@ -305,11 +305,18 @@
+   }
+ }
+ 
++#include "kegamini2/mdp_bus.inc"
++
+ void vdp_reset(void)
+ {
+   int i;
+   if (!reset_do_not_clear_buffers)
+   {
++    if (kr_mdp)
++    {
++      memset(kr_mdp, 0, sizeof(*kr_mdp));
++      mdp_refresh_palette();
++    }
+     memset((char *)sat, 0, sizeof(sat));
+     memset((char *)vram, 0, kr_firecore_vram ? 0x20000 : 0x10000);
+     if (kr_firecore_cram)
+@@ -575,6 +582,10 @@
+   save_param(&dma_type, sizeof(dma_type));
+   save_param(&dma_src, sizeof(dma_src));
+   save_param(&cached_write, sizeof(cached_write));
++  if (kr_mdp)
++  {
++    save_param(kr_mdp, sizeof(*kr_mdp));
++  }
+   if (kr_firecore_active)
+   {
+     save_param(vram + 0x10000, 0x10000);
+@@ -770,6 +781,11 @@
+     }
+   }
+ 
++  if (kr_mdp)
++  {
++    load_param(kr_mdp, sizeof(*kr_mdp));
++    mdp_refresh_palette();
++  }
+   if (kr_firecore_active)
+   {
+     load_param(vram + 0x10000, 0x10000);
+@@ -2041,7 +2057,7 @@
+ #endif
+ 
+   /* VDP registers #11 to #23 cannot be updated in Mode 4 (Captain Planet & Avengers, Bass Master Classic Pro Edition) */
+-  if (!KR_FIRECORE_VDP_ENABLED && !(reg[1] & 4) && (r > 10) && !(kr_firecore_active && (r == 0x18)))
++  if (!kr_mdp && !KR_FIRECORE_VDP_ENABLED && !(reg[1] & 4) && (r > 10) && !(kr_firecore_active && (r == 0x18)))
+   {
+     return;
+   }
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3299,7 +3299,7 @@
+ 
+    static const struct retro_system_content_info_override content_overrides[] = {
+       {
+-         "mdx|md|bin|smd|gen|bms|sms|gg|sg|sc|68k|sgd", /* extensions */
++         "mdx|md|bin|smd|smp|gen|bms|sms|gg|sg|sc|68k|sgd", /* extensions */
+ #if defined(LOW_MEMORY)
+          true,                                   /* need_fullpath */
+ #else
+@@ -3365,7 +3365,7 @@
+ #define GIT_VERSION ""
+ #endif
+    info->library_version = "v1.7.4" GIT_VERSION;
+-   info->valid_extensions = "mmi|m3u|mdx|md|smd|gen|bin|atf|cue|iso|chd|bms|sms|gg|sg|sc|68k|sgd|32x";
++   info->valid_extensions = "mmi|m3u|mdx|md|smd|smp|gen|bin|atf|cue|iso|chd|bms|sms|gg|sg|sc|68k|sgd|32x";
+    info->block_extract = false;
+    info->need_fullpath = true;
+ }
+@@ -3928,7 +3928,8 @@
+ /* CD IRQ ordering changes execution, not the serialized state layout. */
+ #define X32_IRQ_ABI(id) (kegarefusion_32x_attached ? id "-32x-irq-v2" : id)
+ #define SCD_IRQ_ABI(id) ((system_hw == SYSTEM_MCD) ? X32_IRQ_ABI(id "-scd-irq-v1-scd-idle-v1") : X32_IRQ_ABI(id))
+-#define MD_FIFO_ABI(id) (((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? (kr_firecore_active ? id "-bus-refresh-v2-zbus-v2" : SCD_IRQ_ABI(id "-md-vdp-v6-bus-refresh-v2-zbus-v2")) : SMS_VDP_ABI(id))
++#define MD_FIFO_ABI(id) (kr_mdp ? id "-mdp-v1" : NORMAL_FIFO_ABI(id))
++#define NORMAL_FIFO_ABI(id) (((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? (kr_firecore_active ? id "-bus-refresh-v2-zbus-v2" : SCD_IRQ_ABI(id "-md-vdp-v6-bus-refresh-v2-zbus-v2")) : SMS_VDP_ABI(id))
+ 
+ RETRO_API const char *retro_kegarefusion_recording_abi(void)
+ {
+@@ -4015,6 +4016,7 @@
+ #endif
+ }
+ 
++#undef NORMAL_FIFO_ABI
+ #undef MD_FIFO_ABI
+ #undef SCD_IRQ_ABI
+ #undef X32_IRQ_ABI
+@@ -4259,8 +4261,10 @@
+ 
+ int kr_firecore_active;
+ 
+-static void firecore_close(void)
+-{
++static void extended_md_close(void)
++{
++   free(kr_mdp);
++   kr_mdp = NULL;
+    if (kr_firecore_active)
+    {
+       render_firecore_shutdown();
+@@ -4275,7 +4279,7 @@
+    kr_trace_detach();
+    kr_debug_detach();
+    kr_inspect_content = 0;
+-   firecore_close();
++   extended_md_close();
+    kega_sprite_hint_release();
+    int i;
+    char *dir       = NULL;
+@@ -4529,7 +4533,7 @@
+    /* TMSS is selected per cartridge. Never reuse a previous title's
+     * mapping or expose the Mega Drive firmware to automatic CD add-ons. */
+    system_bios &= ~SYSTEM_MD;
+-   if (system_hw == SYSTEM_MCD) config.bios = 0;
++   if (system_hw == SYSTEM_MCD || kr_mdp) config.bios = 0;
+    if ((config.bios & 1) && system_hw == SYSTEM_MD && !kr_firecore_active)
+    {
+       if (load_archive(MD_BIOS, boot_rom, 0x800, NULL) != 0x800 ||
+@@ -4558,7 +4562,7 @@
+       kr_yx5200_set_directory(info_ext, info ? info->path : NULL);
+    system_reset();
+ #ifdef KEGAREFUSION_32X
+-   if (!kr_megald_active && !kr_firecore_active && !kegarefusion_load_32x(dir, content_ext)) goto error;
++   if (!kr_megald_active && !kr_firecore_active && !kr_mdp && !kegarefusion_load_32x(dir, content_ext)) goto error;
+ #endif
+    is_running = false;
+ 
+@@ -4583,7 +4587,7 @@
+    return true;
+ 
+ error:
+-   firecore_close();
++   extended_md_close();
+    if (kr_megald_active) cdd_unload();
+    kr_yx5200_close();
+ #ifdef KEGAREFUSION_32X
+@@ -4616,7 +4620,7 @@
+    kr_trace_detach();
+    kr_debug_detach();
+    kr_inspect_content = 0;
+-   firecore_close();
++   extended_md_close();
+    if (kr_megald_active) cdd_unload();
+    kega_sprite_hint_release();
+    kega_recording_frame_ready = false;
+@@ -4770,7 +4774,7 @@
+    kr_trace_detach();
+    kr_debug_detach();
+    kr_inspect_content = 0;
+-   firecore_close();
++   extended_md_close();
+    retro_kegarefusion_sprite_hint_enable(false);
+    retro_kegarefusion_recording_video(false);
+    kr_yx5200_close();
+--- a/core/vdp_render.c
++++ b/core/vdp_render.c
+@@ -1852,7 +1852,7 @@
+     if (kega_debug_video_mask & 2u) memset(&linebuf[0][0x20], 0, bitmap.viewport.w);
+   }
+   /* Merge background layers */
+-  merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
++  if (!kr_mdp) merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
+ }
+ 
+ void render_bg_m5_vs(int line)
+@@ -2047,7 +2047,7 @@
+     if (kega_debug_video_mask & 2u) memset(&linebuf[0][0x20], 0, bitmap.viewport.w);
+   }
+   /* Merge background layers */
+-  merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
++  if (!kr_mdp) merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
+ }
+ 
+ /* Enhanced function that allows each cell to be vscrolled individually, instead of being limited to 2-cell */
+@@ -2341,7 +2341,7 @@
+     if (kega_debug_video_mask & 2u) memset(&linebuf[0][0x20], 0, bitmap.viewport.w);
+   }
+   /* Merge background layers */
+-  merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
++  if (!kr_mdp) merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
+ }
+ 
+ void render_bg_m5_im2(int line)
+@@ -2501,7 +2501,7 @@
+     if (kega_debug_video_mask & 2u) memset(&linebuf[0][0x20], 0, bitmap.viewport.w);
+   }
+   /* Merge background layers */
+-  merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
++  if (!kr_mdp) merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
+ }
+ 
+ void render_bg_m5_im2_vs(int line)
+@@ -2699,7 +2699,7 @@
+     if (kega_debug_video_mask & 2u) memset(&linebuf[0][0x20], 0, bitmap.viewport.w);
+   }
+   /* Merge background layers */
+-  merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
++  if (!kr_mdp) merge(&linebuf[1][0x20], &linebuf[0][0x20], &linebuf[0][0x20], lut[(reg[12] & 0x08) >> 2], bitmap.viewport.w);
+ }
+ 
+ #else
+@@ -5405,6 +5405,7 @@
+ }
+ 
+ #include "vdp_render_firecore.inc"
++#include "kegamini2/mdp_render.inc"
+ 
+ /* The horizontal blank fetches sprite patterns from VRAM. A slot with
+  * no new pattern repeats its latched address. Plane B exposes slots 4/5
+@@ -5519,6 +5520,7 @@
+ 
+ void render_line(int line)
+ {
++  if (kr_mdp) { mdp_render_line(line); return; }
+   if (FIRECORE_RENDERING)
+   {
+     firecore_render_line(line);
+@@ -5675,7 +5677,8 @@
+   uint8 *src = &linebuf[0][0x20 - bitmap.viewport.x];
+   PIXEL_OUT_T debug_palette[0x100];
+   const PIXEL_OUT_T *output_palette = pixel;
+-  if (kega_debug_video_mask)
++  if (kr_mdp) output_palette = mdp_palette;
++  else if (kega_debug_video_mask)
+   {
+     unsigned i;
+     const uint32_t rgb = kega_debug_backdrop;
+@@ -5709,7 +5712,7 @@
+ 
+   /* Preserve layer ownership for expansion mixers and sprite hints. */
+   const PIXEL_OUT_T *raster_rgb = NULL;
+-  if (backdrop_video && line >= 0 && raster_rows[line & 1].line == line && !kega_debug_video_mask)
++  if (!kr_mdp && backdrop_video && line >= 0 && raster_rows[line & 1].line == line && !kega_debug_video_mask)
+     raster_rgb = resolve_backdrop(line, src, output_palette, width);
+ 
+   /* Adjust line offset in framebuffer */

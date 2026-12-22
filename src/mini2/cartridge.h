@@ -70,10 +70,11 @@ static int mini2_apply(uint8_t *rom, size_t size, const Mini2Profile *p)
 
 /* Do this once before cartridge identification and host byte swapping.
  * No global state, CPU callbacks, or additional ROM allocation. */
-static void mini2_prepare(uint8_t *rom, size_t size)
+static const Mini2Profile *mini2_prepare(uint8_t *rom, size_t size)
 {
   size_t i;
   for (i = 0; i < sizeof(mini2_profiles) / sizeof(mini2_profiles[0]); ++i)
-    if (mini2_apply(rom, size, &mini2_profiles[i])) return;
+    if (mini2_apply(rom, size, &mini2_profiles[i])) return &mini2_profiles[i];
+  return NULL;
 }
 #endif

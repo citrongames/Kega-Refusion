@@ -288,7 +288,7 @@ NetplayLobby::NetplayLobby(QWidget* parent)
     connect(selectRom_, &QPushButton::clicked, this, [this] {
         const QString path = GamepadDialogs::getOpenFileName(
             this, t("Выбрать ROM для сетевой игры"), {},
-            t("Игры (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.sms *.gg *.sg *.sc *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;Все файлы (*)"));
+            t("Игры (*.md *.gen *.bin *.atf *.pco *.32x *.mmi *.smd *.smp *.sms *.gg *.sg *.sc *.68k *.zip *.7z *.cue *.iso *.chd *.m3u);;Все файлы (*)"));
         if (!path.isEmpty()) emit selectRomRequested(path);
     });
     connect(downloadRom_, &QPushButton::clicked, this, &NetplayLobby::downloadRomRequested);

@@ -54,7 +54,7 @@ QString GameLibrary::identity(QString path) {
     return path;
 }
 bool GameLibrary::supported(const QString& path) {
-    static const QStringList extensions={"md","gen","bin","atf","pco","smd","sms","gg","sg","sc","68k","32x","cue","iso","chd","m3u","mmi","zip","7z"};
+    static const QStringList extensions={"md","gen","bin","atf","pco","smd","smp","sms","gg","sg","sc","68k","32x","cue","iso","chd","m3u","mmi","zip","7z"};
     return extensions.contains(QFileInfo(path).suffix().toLower());
 }
 QString GameLibrary::systemFor(const QString& path) {

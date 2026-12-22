@@ -4,8 +4,8 @@ Open a supported linear dump directly. The file extension does not select a
 profile. The eight images below use ordinary Mega Drive hardware after the
 loader restores the standalone instruction words in its private ROM buffer.
 There is no M2 host runtime, per-instruction interception or new mapper.
-The two Space Harrier games with the PROTO MEGA header require additional
-video hardware and are outside this set.
+The two Space Harrier games use the separate MDP hardware extension
+described below.
 
 | Cartridge | Dump CRC32 | Standalone CRC32 |
 |---|---|---|
@@ -27,7 +27,7 @@ already contain the restored words and bypass this step. The frontend keeps
 the original content identity for saves, recordings and netplay. Use the same
 source revision on both peers.
 
-## Provenance and checks
+## Standard Mega Drive profiles and checks
 
 Word locations and values were compared between local dumps and standalone
 images using [the community Mini 2 differences](https://github.com/mjBrickman/MD_Mini_2_Exclusive_Games_Patch_Files).
@@ -46,3 +46,57 @@ standalone image on the preceding core, replaying the same input. The first
 eight pairs. An additional two-controller run reached a match in both Puyo
 Puyo Sun editions. Loading a state and replaying 120 frames reproduced both
 outputs. These checks cover the sampled scenes, not full playthroughs.
+
+## Space Harrier and Space Harrier II (MDP)
+
+Open the original Japanese Mini 2 cartridge directly, including from ZIP
+or 7z. Both appear under Mega Drive in the library. The extension `.smp`
+means linear cartridge data. Do not interleave it like an SMD copier image.
+The two revisions below use `SEGA PROTO MEGA ` in the header.
+
+| Title | Original dump CRC32 | Bytes |
+|---|---|---|
+| Space Harrier | 9ECA7980 | 0x3E0000 |
+| Space Harrier II | 4A700660 | 0x380000 |
+
+M2's Naoki Horii [discussed the extended VDP design and prototype](https://www.4gamer.net/games/635/G063531/20220812124/).
+These releases need more than the standard Mega Drive VDP. Only the matching
+revisions activate the additional banks and ports. No TMSS BIOS, 32X or
+Sega CD is needed. The core retains the existing CPU, sound, frame scheduler,
+ordinary plane fetchers, tile cache, output filters and state machinery.
+
+- 128 KiB work RAM and 128 KiB VRAM reuse their existing 64 KiB banks.
+  The extension adds direct register windows, 128 palette entries, M2
+  transfer rules, affine backgrounds and scaled sprites.
+- Each cartridge profile restores 119 guest instruction sites using
+  the [Mark V opcode research](https://github.com/Zorglub51/space-harrier-mdp-libretro/tree/main/markv-native)
+  and [SH2 audit](https://github.com/Zorglub51/space-harrier-mdp-libretro/blob/main/docs/MDP_HOOK_AUDIT.md).
+  The core uses the normal instruction fetch path. Mapped data reads on
+  affected ROM pages return the original instruction words.
+- The empty-object average is a **compatibility workaround**. Before the
+  signed division, the private instruction view tests the signed count
+  and branches to the existing restore sequence when it is zero.
+  This affects only the two verified call sites ($17264A and $13D35C).
+  The CPU's divide-by-zero exception remains intact. M2's exact behavior
+  here is [unconfirmed](https://github.com/Zorglub51/space-harrier-mdp-libretro/blob/main/docs/SH2_NATIVE_REFERENCE.md).
+  The separate empty-list paths at $17271E and $13D424 were not reached in
+  the input and attract runs, and are unchanged.
+- The published [M2 bus](https://github.com/Zorglub51/space-harrier-mdp-libretro/blob/main/docs/MDP_BUS.md),
+  [transfer](https://github.com/Zorglub51/space-harrier-mdp-libretro/blob/main/docs/MDP_TRANSFERS.md)
+  and [sprite measurements](https://github.com/Zorglub51/space-harrier-mdp-libretro/blob/main/docs/MDP_SPRITE_LIST.md)
+  document behavior extracted from the original ARM code. The sprite
+  renderer matched the output bytes in all 76 published sprite-list cases,
+  including the final object's residual column budget and tile attribute
+  carries. The measurements were used as external test data only.
+
+For a local check, run `core_integration_tests CORE --mdp ROM` once for
+each original cartridge. It opens a generated standard MD ROM before and
+after MDP and checks video and audio replay for rewind, movie and network
+snapshots. The optional test uses a temporary data directory.
+
+In the initial comparison, both games reached stage 1. On 44 frozen video
+states per game, the two renderers produced identical palette indices at
+320×224 with sprite limits enabled. Independent interactive runs diverge
+in timing and object positions. This does not establish exact scheduling,
+audio parity with M2 or full-game compatibility. The Windows and Linux
+builds of Kega Refusion matched each other for 4,400 frames per cartridge.

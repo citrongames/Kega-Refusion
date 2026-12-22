@@ -2248,6 +2248,52 @@ void testUserPatches(const QString& corePath, const QString& directory) {
     }
 }
 
+// Optional real-cartridge test. Never write into the game's directory or
+// depend on the user's own BIOS, sidecar patches or saved states.
+void testMdp(const QString& corePath, const QString& path) {
+    QTemporaryDir tmp;
+    require(tmp.isValid(), "MDP temporary directory");
+    const auto ordinary = tmp.filePath("normal.md");
+    writeFile(ordinary, makeTestRom());
+    LibretroHost host(corePath, tmp.path());
+    host.setAutoApplyPatches(false);
+    QString error;
+    require(host.load(ordinary, error), "load ordinary MD before MDP");
+    const auto ordinarySize = host.serialize().size();
+    host.unload();
+    host.setExpansionDevices(ExpansionMode::Connected, ExpansionMode::Connected);
+    require(host.load(path, error), "open original Space Harrier Mini 2 cartridge");
+    require(!host.isCd() && !host.has32x() && host.serialize().size() > ordinarySize,
+            "standalone MDP profile with additional banks");
+    for (int i = 0; i < 3200; ++i) {
+        const bool start = i < 2600 && i % 600 >= 100 && i % 600 < 108 && i > 650;
+        host.setButtons(0, start ? 8u : 0u);
+        host.runFrame();
+    }
+    const auto rewind = host.captureRewindState();
+    const auto movie = host.captureMovieState();
+    const auto network = host.captureNetworkState();
+    const auto run = [&] {
+        std::vector<Output> outputs;
+        for (int i = 0; i < 120; ++i) {
+            host.setButtons(0, (i < 60 ? 64u : 128u) | (i & 1));
+            outputs.push_back(runAndCapture(host));
+        }
+        return outputs;
+    };
+    const auto reference = run();
+    require(reference.front().frame != reference.back().frame, "MDP scene did not advance");
+    require(host.restoreRewindState(rewind) && reference == run(), "MDP rewind replay");
+    require(host.restoreMovieState(movie, error) && reference == run(), "MDP movie replay");
+    require(host.restoreNetworkState(network, error) && reference == run(), "MDP network replay");
+    host.unload();
+    host.setExpansionDevices(ExpansionMode::Auto, ExpansionMode::Auto);
+    require(host.load(ordinary, error) && host.serialize().size() == ordinarySize, "MDP teardown");
+    for (int i = 0; i < 15; ++i) host.runFrame();
+    const auto first = runAndCapture(host);
+    require(first.frame != runAndCapture(host).frame, "MD video after MDP teardown");
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -2256,14 +2302,18 @@ int main(int argc, char** argv) {
     if (argc != 2 && !(argc == 3 && (mode == QLatin1String("--patches") || mode == QLatin1String("--video-geometry") ||
                                      mode == QLatin1String("--state-files") || mode == QLatin1String("--archive-only") || mode == QLatin1String("--controller-ports") ||
                                      mode == QLatin1String("--lightguns") || mode == QLatin1String("--sms-fm") || mode == QLatin1String("--checksum-only") || mode == QLatin1String("--vmv-audio") || mode == QLatin1String("--pirate-mappers") || mode == QLatin1String("--aq-microwire") || mode == QLatin1String("--sonic-mapper") || mode == QLatin1String("--large-ssf-mapper") || mode == QLatin1String("--svp-bus") || mode == QLatin1String("--sdk99-hardware") || mode == QLatin1String("--barver-hardware"))) &&
-        !(argc == 4 && (mode == QLatin1String("--user-patches") || mode == QLatin1String("--network-opll-write") || mode == QLatin1String("--network-opll-read")))) {
-        std::fprintf(stderr, "usage: core_integration_tests /path/to/genesis_plus_gx_libretro.so [--barver-hardware|--sdk99-hardware|--svp-bus|--sonic-mapper|--large-ssf-mapper|--aq-microwire|--pirate-mappers|--vmv-audio|--checksum-only|--video-geometry|--archive-only|--controller-ports|--lightguns|--sms-fm|--network-opll-write DIR|--network-opll-read DIR]\n");
+        !(argc == 4 && (mode == QLatin1String("--mdp") || mode == QLatin1String("--user-patches") || mode == QLatin1String("--network-opll-write") || mode == QLatin1String("--network-opll-read")))) {
+        std::fprintf(stderr, "usage: core_integration_tests /path/to/genesis_plus_gx_libretro.so [--barver-hardware|--sdk99-hardware|--svp-bus|--sonic-mapper|--large-ssf-mapper|--aq-microwire|--pirate-mappers|--vmv-audio|--checksum-only|--video-geometry|--archive-only|--controller-ports|--lightguns|--sms-fm|--network-opll-write DIR|--network-opll-read DIR|--mdp ROM]\n");
         return 2;
     }
     try {
         if (mode == QLatin1String("--patches")) {
             testRomPatches(QString::fromLocal8Bit(argv[1]));
             std::puts("Patching, region, isolated saves, rewind, input replay, archive and download bypass passed"); return 0;
+        }
+        if (mode == QLatin1String("--mdp")) {
+            testMdp(QString::fromLocal8Bit(argv[1]), QString::fromLocal8Bit(argv[3]));
+            std::puts("MDP playback, state replay and cartridge switching passed"); return 0;
         }
         if (mode == QLatin1String("--user-patches")) {
             testUserPatches(QString::fromLocal8Bit(argv[1]),QString::fromLocal8Bit(argv[3])); return 0;

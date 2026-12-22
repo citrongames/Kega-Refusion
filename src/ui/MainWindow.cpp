@@ -219,7 +219,7 @@ bool isSupportedDropFile(const QString& path) {
     const QString ext = QFileInfo(path).suffix().toLower();
     return QFileInfo(path).isFile() &&
            (isCdPath(path) || QStringList{QStringLiteral("md"), QStringLiteral("gen"),
-               QStringLiteral("bin"), QStringLiteral("atf"), QStringLiteral("pco"), QStringLiteral("smd"), QStringLiteral("sms"),
+               QStringLiteral("bin"), QStringLiteral("atf"), QStringLiteral("pco"), QStringLiteral("smd"), QStringLiteral("smp"), QStringLiteral("sms"),
                QStringLiteral("gg"), QStringLiteral("sg"), QStringLiteral("sc"), QStringLiteral("68k"),
                QStringLiteral("32x"), QStringLiteral("mmi"), QStringLiteral("zip"), QStringLiteral("7z")}.contains(ext));
 }
@@ -2177,7 +2177,7 @@ void MainWindow::buildMenus() {
     connect(aboutAction, &QAction::triggered, this, [this] {
         QMessageBox about(QMessageBox::Information, Localization::text(QStringLiteral("О Kega Refusion")),
             Localization::text(QStringLiteral("<b>Kega Refusion</b><br>Компактный эмулятор на базе Genesis Plus GX (Libretro)."
-            "<br><br>Игры: MD, GEN, BIN, SMD, 32X, SMS, GG, SG, 68K.<br>Sega CD: CUE, ISO, CHD, M3U.<br>MegaLD: MMI.<br>AtGames Firecore: ATF, BIN.<br>Sega Pico: PCO, BIN, MD.<br>"
+            "<br><br>Игры: MD, GEN, BIN, SMD, SMP, 32X, SMS, GG, SG, 68K.<br>Sega CD: CUE, ISO, CHD, M3U.<br>MegaLD: MMI.<br>AtGames Firecore: ATF, BIN.<br>Sega Pico: PCO, BIN, MD.<br>"
             "Поддерживаются архивы ZIP и 7z.")) +
             QStringLiteral("<br><br>") + Localization::text(QStringLiteral("Версия: %1"))
                 .arg(QApplication::applicationVersion().toHtmlEscaped()) +
@@ -2959,7 +2959,7 @@ void MainWindow::openGameDialog() {
     const QString path = GamepadDialogs::getOpenFileName(
         this, Localization::text(QStringLiteral("Открыть игру")),
         settings_.value(QStringLiteral("files/lastDirectory"), QDir::homePath()).toString(),
-        Localization::text(QStringLiteral("Игры Sega (*.md *.gen *.bin *.atf *.pco *.smd *.sms *.gg *.sg *.sc *.68k *.32x *.cue *.iso *.chd *.m3u *.mmi *.zip *.7z);;Диски Sega CD (*.cue *.iso *.chd *.m3u);;MegaLD (*.mmi);;Sega Pico (*.pco *.bin *.md);;AtGames Firecore (*.atf *.bin);;Архивы (*.zip *.7z);;Все файлы (*)")));
+        Localization::text(QStringLiteral("Игры Sega (*.md *.gen *.bin *.atf *.pco *.smd *.smp *.sms *.gg *.sg *.sc *.68k *.32x *.cue *.iso *.chd *.m3u *.mmi *.zip *.7z);;Диски Sega CD (*.cue *.iso *.chd *.m3u);;MegaLD (*.mmi);;Sega Pico (*.pco *.bin *.md);;AtGames Firecore (*.atf *.bin);;Архивы (*.zip *.7z);;Все файлы (*)")));
     if (!path.isEmpty()) openRom(path);
     else restoreInputFocus();
 }

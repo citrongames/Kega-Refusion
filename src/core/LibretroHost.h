@@ -415,6 +415,7 @@ private:
     Cd32xRamCart cd32xRamCart_ = Cd32xRamCart::Disabled;
     bool contentNeeds32x_ = false;
     bool contentFirecore_ = false;
+    bool contentMdp_ = false;
     std::array<unsigned,MaxControllerPlayers> buttons_{};
     std::array<bool,MaxControllerPlayers> controllerConnected_{{true,false,false}};
     std::array<bool,MaxControllerPlayers> controllerSixButton_{{true,true,true,true,true,true,true,true}};

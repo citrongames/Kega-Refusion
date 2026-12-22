@@ -41,6 +41,8 @@ int main(int argc,char** argv){
     if(layoutsOnly)application=std::make_unique<QCoreApplication>(argc,argv);
     else{auto* gui=new QApplication(argc,argv);gui->setQuitOnLastWindowClosed(false);application.reset(gui);}
     auto& app=*application;try{
+    require(GameLibrary::supported("proto.SMP") && GameLibrary::systemFor("proto.smp")=="Mega Drive",
+            "MDP cartridges should be listed under Mega Drive");
     auto verifyLayouts=[](){
         GamepadKeyboardLayouts layouts;bool ready=false;
         QObject::connect(&layouts,&GamepadKeyboardLayouts::changed,[&]{ready=true;});

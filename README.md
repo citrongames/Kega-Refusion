@@ -22,7 +22,7 @@ Emulation is based on a modified **Genesis Plus GX** core, with integrated 32X s
 
 | System | Support |
 |---|---|
-| Mega Drive / Genesis | Cartridge games, including supported unlicensed mappers and J-Cart |
+| Mega Drive / Genesis | Cartridge games, with support for unlicensed mappers, J-Cart and [Mini 2 titles such as Space Harrier I & II (.smp)](docs/mini2.md) |
 | AtGames Firecore | Open recognized Firecore BINs directly, or use `.atf` to select the hardware explicitly. [Standalone games](docs/firecore-singles.md) · [RedKid multicarts](docs/firecore-plan.md) |
 | Sega Pico / Yamaha Copera | Shared-core hardware, desktop book/tablet windows, live gamepad panels and cartridge-specific peripherals. [Pages, zones and controls](docs/sega-pico.md) |
 | Master System, Game Gear, SG-1000 | Cartridge games; automatic and manual region selection |

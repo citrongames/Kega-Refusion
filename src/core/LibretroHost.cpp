@@ -729,7 +729,7 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
         if (content.size() != fileSize || file.size() != fileSize) { error = Localization::text(QStringLiteral("ROM прочитан не полностью.")); return false; }
     }
     const auto ext = QFileInfo(name).suffix().toLower();
-    const QStringList supported{"md", "gen", "bin", "atf", "smd", "sms", "gg", "sg", "sc", "68k", "32x", "pco"};
+    const QStringList supported{"md", "gen", "bin", "atf", "smd", "smp", "sms", "gg", "sg", "sc", "68k", "32x", "pco"};
     if (!supported.contains(ext) || content.size() < 512 || content.size() > CartridgeLimits::MaxRomSize) {
         error = Localization::text(QStringLiteral("Неподдерживаемый картридж или неверный размер ROM.")); return false;
     }
@@ -774,7 +774,11 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
     const bool smdLayout = content.size() >= 512 + 0x4000 &&
         ((content.size() / 512) & 1) && !(content.size() % 512) && !((content.size() - 512) % 0x4000);
     const bool needs32x = !sc && !pico && !firecore && (ext == "32x" || header32x(0) || header32x(1) || (smdLayout && header32x(2)));
-    const bool mdCartridge = !sc && !pico && !firecore && ext != "sms" && ext != "gg" && ext != "sg";
+    // A Mini 2 PROTO MEGA cartridge owns its hardware configuration.
+    // The core independently validates the exact revision before enabling MDP.
+    const bool mdp = !sc && !pico && !firecore && !needs32x &&
+        QByteArrayView(content).sliced(0x100, 16) == QByteArrayView("SEGA PROTO MEGA ");
+    const bool mdCartridge = !sc && !pico && !firecore && !mdp && ext != "sms" && ext != "gg" && ext != "sg";
     if (needs32x || (x32Mode_ == ExpansionMode::Connected && mdCartridge)) {
         if (!api_->features || !(api_->features() & 1u)) {
             error = Localization::text(QStringLiteral("Это ядро ещё не поддерживает 32X."));
@@ -795,6 +799,7 @@ bool LibretroHost::load(const QString& path, QString& error, int archiveIndex,
     appliedPatches_ = std::move(appliedPatches);
     contentNeeds32x_ = needs32x;
     contentFirecore_ = firecore;
+    contentMdp_ = mdp;
     scProfile_ = sc;
     picoProfile_ = pico ? PicoCartridge::configuration(picoIdentity) : 0;
     picoRomHash_ = pico ? sourceRomHash : QByteArray{};
@@ -892,6 +897,7 @@ void LibretroHost::unload() {
     appliedPatches_.clear();
     contentNeeds32x_ = false;
     contentFirecore_ = false;
+    contentMdp_ = false;
     scProfile_=0;
     picoProfile_=0;picoRomHash_.clear();
     if(api_ && api_->pico_profile)api_->pico_profile(0);
@@ -966,7 +972,7 @@ bool LibretroHost::applyPowerOnOptions(QString& error, bool applyPending) {
         const auto path = QDir(directory).filePath(QLatin1String(MegaDriveBios::fileName));
         const bool automatic = !movieConfigurationActive_ && applyPending;
         const bool standalone = !content_.isEmpty() && discs_.isEmpty() && !megaLd_ &&
-            !contentFirecore_ && !picoProfile_ && !contentNeeds32x_ &&
+            !contentFirecore_ && !contentMdp_ && !picoProfile_ && !contentNeeds32x_ &&
             contentExtension_ != "sms" && contentExtension_ != "gg" && contentExtension_ != "sg" &&
             (automatic ? cdMode_ != ExpansionMode::Connected && x32Mode_ != ExpansionMode::Connected
                        : variables_["genesis_plus_gx_add_on"] != "sega/mega cd" &&
@@ -990,8 +996,8 @@ bool LibretroHost::applyPowerOnOptions(QString& error, bool applyPending) {
     // Apply the border preference only after identifying the next system.
     if (variableValues_.count(screenBordersKey) &&
         !setCoreOption(screenBordersKey, "disabled", error)) return false;
-    // Firecore is a standalone console profile, including during movie resets.
-    if (contentFirecore_ || picoProfile_ || scProfile_) {
+    // Standalone profiles suppress external add-ons, including during movie resets.
+    if (contentFirecore_ || contentMdp_ || picoProfile_ || scProfile_) {
         if (!setCoreOption("genesis_plus_gx_add_on", "none", error)) return false;
         if (variableValues_.count("genesis_plus_gx_32x_add_on") &&
             !setCoreOption("genesis_plus_gx_32x_add_on", "disconnected", error)) return false;
@@ -1012,7 +1018,7 @@ bool LibretroHost::applyPowerOnOptions(QString& error, bool applyPending) {
     }
     if (!setCoreOption(ym2612Key, ym2612Model(nukedYm2612_), error)) return false;
     if (!setCoreOption("genesis_plus_gx_ym2413", smsFmEnabled_ ? "enabled" : "disabled", error)) return false;
-    if (megaLd_ || contentFirecore_ || picoProfile_ || scProfile_) return true; // Both profiles own their hardware selection.
+    if (megaLd_ || contentFirecore_ || contentMdp_ || picoProfile_ || scProfile_) return true;
     if (!setCoreOption("genesis_plus_gx_add_on", attachmentOption(cdMode_, "sega/mega cd", "none"), error)) return false;
     if (variableValues_.count("genesis_plus_gx_32x_add_on"))
         return setCoreOption("genesis_plus_gx_32x_add_on", attachmentOption(x32Mode_, "connected", "disconnected"), error);
@@ -1197,7 +1203,7 @@ bool LibretroHost::hardReset(QString& error, bool applyPending) {
         const auto value = variables_.find(key);
         return value != variables_.end() && (value->second == "connected" || value->second == "sega/mega cd");
     };
-    const bool targetCd = !contentFirecore_ && wantedOption("genesis_plus_gx_add_on", cdMode_ == ExpansionMode::Connected);
+    const bool targetCd = !contentFirecore_ && !contentMdp_ && wantedOption("genesis_plus_gx_add_on", cdMode_ == ExpansionMode::Connected);
     if (targetCd && mdHardware && !isCd() && !megaLd_) {
         if (content_.size() > 8 * 1024 * 1024) {
             error = Localization::text(QStringLiteral("Подключение Sega CD для этого картриджа не поддерживается: размер ROM больше 8 МиБ."));

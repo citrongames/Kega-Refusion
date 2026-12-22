@@ -122,6 +122,10 @@ int main(int argc, char** argv) {
         auto damaged = bytes;
         damaged[sevenZip ? 8 : 0] = char(damaged[sevenZip ? 8 : 0] ^ 0x7f);
         rejected(save(temp.path() + "/damaged" + suffix, damaged));
+        const auto mdpPath = save(temp.path() + "/mini2" + suffix, pack(sevenZip, {{"nested/mini.SMP", payload}}));
+        RomArchive::Entry mdp;
+        check(RomArchive::singleCartridge(mdpPath, mdp, std::atomic_bool{false}, &error) == payload &&
+              mdp.name == QStringLiteral("nested/mini.SMP"), "linear MDP cartridge in archive");
         rejected(save(temp.path() + "/no-rom" + suffix, pack(sevenZip, {{"manual.txt", "notes"}})));
         rejected(save(temp.path() + "/empty-rom" + suffix, pack(sevenZip, {{"empty.md", {}}})));
         rejected(save(temp.path() + "/oversized" + suffix,
