@@ -12,8 +12,6 @@ constexpr int Up = 4;
 constexpr int Down = 5;
 constexpr int Left = 6;
 constexpr int Right = 7;
-constexpr qreal ImageWidth = 1536;
-constexpr qreal ImageHeight = 1024;
 const QColor accent(64, 180, 198);
 const QColor selectionGreen(55, 183, 98);
 const QColor captureRed(215, 62, 56);
@@ -114,10 +112,10 @@ void ControllerDiagram::updateIllustration() {
     case ControllerType::Mouse: path = QStringLiteral(":/controllers/mouse.png"); break;
     case ControllerType::SportsPad: path = QStringLiteral(":/controllers/sportspad.png"); break;
     case ControllerType::Paddle: path = QStringLiteral(":/controllers/paddle.png"); break;
-    case ControllerType::HeartBeat:
+    case ControllerType::HeartBeat: path = QStringLiteral(":/controllers/heartbeat.png"); break;
     case ControllerType::Pad: break;
     }
-    if (controllerType_ == ControllerType::Pad || controllerType_ == ControllerType::HeartBeat) switch (profile_) {
+    if (controllerType_ == ControllerType::Pad) switch (profile_) {
     case ConsoleProfile::MegaDrive:
         path = sixButton_ ? QStringLiteral(":/controllers/md6.png")
                           : QStringLiteral(":/controllers/md3.png");
@@ -204,7 +202,7 @@ void ControllerDiagram::addDpad(QPointF center, qreal reach) {
 
 void ControllerDiagram::rebuildTargets() {
     areas_.clear();
-    // These regions follow the button faces in the supplied 1536x1024 rasters.
+    // Coordinates follow the native pixels of each controller illustration.
     // Other Menacer controls are shown separately below the side-view artwork.
     switch (controllerType_) {
     case ControllerType::LightPhaser: {
@@ -247,10 +245,22 @@ void ControllerDiagram::rebuildTargets() {
         addEllipse(0, QPointF(1237, 674), 92, 94);
         addEllipse(0, QPointF(1261, 245), 90, 46);
         break;
-    case ControllerType::HeartBeat:
+    case ControllerType::HeartBeat: {
+        addDpad(QPointF(351, 483), 150);
+        QPainterPath start;
+        start.addRoundedRect(QRectF(244, 670, 209, 69), 34, 34);
+        addArea(3, start);
+        addCircle(10, QPointF(714, 464), 64);  // Heart rate − / +
+        addCircle(9, QPointF(1060, 464), 64);
+        addCircle(8, QPointF(714, 643), 65);   // Cadence − / +
+        addCircle(11, QPointF(1060, 643), 65);
+        addCircle(1, QPointF(1326, 589), 96);
+        addCircle(0, QPointF(1503, 457), 96);
+        break;
+    }
     case ControllerType::Pad: break;
     }
-    if (controllerType_ == ControllerType::Pad || controllerType_ == ControllerType::HeartBeat) switch (profile_) {
+    if (controllerType_ == ControllerType::Pad) switch (profile_) {
     case ConsoleProfile::MegaDrive:
         if (sixButton_) {
             addDpad(QPointF(355, 512), 150);
@@ -331,8 +341,9 @@ void ControllerDiagram::rebuildTargets() {
 }
 
 QRectF ControllerDiagram::illustrationArea() const {
-    const qreal footer = controllerType_ == ControllerType::Menacer ? 138 :
-        (controllerType_ != ControllerType::Pad || profile_ == ConsoleProfile::MasterSystem ? 72 : 28);
+    const bool compact = controllerType_ == ControllerType::HeartBeat ||
+        (controllerType_ == ControllerType::Pad && profile_ != ConsoleProfile::MasterSystem);
+    const qreal footer = controllerType_ == ControllerType::Menacer ? 138 : (compact ? 28 : 72);
     return QRectF(8, 34, qMax(1, width() - 16), qMax(qreal(1), height() - 34 - footer));
 }
 
@@ -362,8 +373,8 @@ QRectF ControllerDiagram::reloadArea() const {
 
 QTransform ControllerDiagram::drawingTransform() const {
     const QRectF area = illustrationArea();
-    const QSizeF size = controllerType_ == ControllerType::SportsPad && !illustration_.isNull()
-        ? QSizeF(illustration_.size()) : QSizeF(ImageWidth, ImageHeight);
+    if (illustration_.isNull()) return {};
+    const QSizeF size = illustration_.size();
     const qreal scale = qMin(area.width() / size.width(), area.height() / size.height());
     QTransform transform;
     transform.translate(area.center().x() - size.width() * scale / 2,
@@ -429,10 +440,7 @@ void ControllerDiagram::paintEvent(QPaintEvent*) {
     } else {
         painter.save();
         painter.setTransform(drawingTransform());
-        const QSizeF size = controllerType_ == ControllerType::SportsPad
-            ? QSizeF(illustration_.size()) : QSizeF(ImageWidth, ImageHeight);
-        painter.drawPixmap(QRectF(QPointF(), size), illustration_,
-                           QRectF(illustration_.rect()));
+        painter.drawPixmap(QPointF(), illustration_);
         for (const auto& area : areas_)
             drawHighlight(painter, area.target, area.shape);
         // SJ-150's image has no printed numbers. These are mapping hints below

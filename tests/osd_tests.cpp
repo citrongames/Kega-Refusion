@@ -1045,6 +1045,26 @@ void testInputDisplayOverlay() {
     require(activeSports!=stillSports,"Sports Pad direction/button indicator did not respond");
     require(render(view)==activeSports,"Sports Pad indicator changed without input");
 
+    auto& trainer = state.players[0];
+    trainer.device = InputDisplayDevice::HeartBeat;
+    trainer.buttons = 0;
+    trainer.x = 60;
+    view.setInputDisplay(state);
+    const auto idleTrainer = render(view);
+    trainer.x = 128;
+    view.setInputDisplay(state);
+    const auto fasterPulse = render(view);
+    require(idleTrainer != fasterPulse, "HeartBeat pulse was cached across readings");
+    trainer.y = 107;
+    view.setInputDisplay(state);
+    const auto pedalling = render(view);
+    require(fasterPulse != pedalling, "HeartBeat cadence did not change");
+    trainer.buttons = (1u << 7) | (1u << 9) | (1u << 8) | (1u << 1);
+    view.setInputDisplay(state);
+    const auto activeTrainer = render(view);
+    require(activeTrainer != pedalling && activeTrainer == render(view), "HeartBeat controls or cache");
+    require(view.captureGameImage() == clean, "HeartBeat overlay leaked into clean capture");
+
     view.setInputDisplayEnabled(false);
     require(render(view) == baseline, "disabled input display left overlay pixels");
 }

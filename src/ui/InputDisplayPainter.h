@@ -81,42 +81,75 @@ inline void pico(QPainter& p, const InputDisplaySlot& s) {
 }
 
 inline void heartBeat(QPainter& p, const InputDisplaySlot& s) {
-    QPainterPath housing;
-    housing.addRoundedRect(QRectF(1,1,56,28),6,6);
-    body(p,housing);
+    // Match the twin grips and the two rows of sensor keys in controller settings.
+    QPainterPath shape;
+    shape.moveTo(12, 2);
+    shape.cubicTo(16, 2, 17, 3.4, 21, 3.4);
+    shape.lineTo(37, 3.4);
+    shape.cubicTo(41, 3.4, 42, 2, 46, 2);
+    shape.cubicTo(53, 2, 57, 8, 57, 15);
+    shape.cubicTo(57, 23, 52.5, 28, 46, 28);
+    shape.cubicTo(42, 28, 41, 26, 37, 26);
+    shape.lineTo(21, 26);
+    shape.cubicTo(17, 26, 16, 28, 12, 28);
+    shape.cubicTo(5.5, 28, 1, 23, 1, 15);
+    shape.cubicTo(1, 8, 5, 2, 12, 2);
+    shape.closeSubpath();
+    body(p, shape);
+
     p.save();
-    p.translate(10,15);
-    p.scale(.77,.77);
-    dpad(p,s,0,0);
+    p.translate(9.7, 13);
+    p.setPen(QPen(idle(), .7));
+    p.setBrush(Qt::NoBrush);
+    p.drawEllipse(QPointF(), 6.9, 6.9);
+    p.scale(.72, .72);
+    dpad(p, s, 0, 0);
     p.restore();
-    miniButton(p,{7,24,6,2},down(s,3));
-    button(p,46,22,2.7,down(s,1));
-    button(p,53,19,2.7,down(s,0));
-    // Vector digits stay aligned at small scales and with any system font.
+    miniButton(p, {5.9, 21, 7.6, 2.8}, down(s, 3));
+    const QColor teal(24, 110, 117);
+    button(p, 45.4, 17.9, 2.95, down(s, 1), teal);
+    button(p, 51.4, 12.2, 2.95, down(s, 0), teal);
+
+    p.setPen(QPen(idle(), .6));
+    p.setBrush(QColor(7, 15, 23));
+    p.drawRoundedRect(QRectF(20.8, 5.7, 16.4, 18.3), 1.7, 1.7);
+    // Seven-segment readout stays legible at the normal 116 x 60 OSD size.
     static constexpr unsigned segments[] = {63,6,91,79,102,109,125,7,127,111};
-    const QLineF lines[] = {{0,0,3,0},{3,0,3,3},{3,3,3,6},{0,6,3,6},{0,3,0,6},{0,0,0,3},{0,3,3,3}};
-    auto digits = [&](unsigned value, int y) {
-        p.setPen(QPen(pressed(),.85));
-        for (int x=36; x>=26; x-=5,value/=10) {
-            for (int j=0;j<7;++j)
-                if (segments[value%10] & (1u<<j)) p.drawLine(lines[j].translated(x,y));
-            if (value<10) break;
+    const QLineF lines[] = {{0,0,2.4,0},{2.4,0,2.4,2.7},{2.4,2.7,2.4,5.4},
+                            {0,5.4,2.4,5.4},{0,2.7,0,5.4},{0,0,0,2.7},{0,2.7,2.4,2.7}};
+    const auto row = [&](qreal y, unsigned value, unsigned decrease, unsigned increase) {
+        for (int i = 0; i < 2; ++i) {
+            const qreal x = i ? 39.9 : 18.1;
+            const bool held = down(s, i ? increase : decrease);
+            button(p, x, y, 2, held);
+            p.setPen(QPen(held ? shell() : rim(), .7, Qt::SolidLine, Qt::RoundCap));
+            p.drawLine(QPointF(x-1,y), QPointF(x+1,y));
+            if (i) p.drawLine(QPointF(x,y-1), QPointF(x,y+1));
+        }
+        p.setPen(QPen(pressed(), .75, Qt::SolidLine, Qt::RoundCap));
+        for (int n = 0; n < 3; ++n, value /= 10) {
+            const auto mask = segments[value % 10];
+            for (int j = 0; j < 7; ++j)
+                if (mask & (1u << j)) p.drawLine(lines[j].translated(33.9 - 3.7*n, y-2.7));
+            if (value < 10) break;
         }
     };
-    digits(s.x,5);
-    digits(s.y,17);
+    row(10.5, s.x, 10, 9);
+    row(19.2, s.y, 8, 11);
     QPainterPath heart;
-    heart.moveTo(21,11);
-    heart.cubicTo(12,5,19,2,21,6);
-    heart.cubicTo(23,2,30,5,21,11);
-    p.fillPath(heart,QColor(255,103,116));
+    heart.moveTo(23.5,12.6);
+    heart.cubicTo(18.9,8.7,22.7,7.5,23.5,9.3);
+    heart.cubicTo(24.3,7.5,28.1,8.7,23.5,12.6);
+    p.fillPath(heart, QColor(255,103,116));
     p.setBrush(Qt::NoBrush);
-    p.drawEllipse(QPointF(21,20),3,3);
-    p.drawLine(QPointF(19,22),QPointF(23,18));
-    button(p,45,7,1.9,down(s,10));
-    button(p,52,7,1.9,down(s,9));
-    button(p,45,13,1.9,down(s,8));
-    button(p,52,13,1.9,down(s,11));
+    p.setPen(QPen(pressed(), .53, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+    p.drawEllipse(QPointF(22.05,20), .96, .96);
+    p.drawEllipse(QPointF(25.02,20), .96, .96);
+    const QPointF bike[] = {{22.05,20},{22.9,18.3},{24.4,18.3},{23.55,20},
+                            {22.05,20},{23.55,20},{22.65,17.65},{22.1,17.65}};
+    p.drawPolyline(bike, 8);
+    const QPointF fork[] = {{23.9,17.35},{24.2,17.35},{25.02,20}};
+    p.drawPolyline(fork, 3);
 }
 
 inline void md6(QPainter& p, const InputDisplaySlot& s) {

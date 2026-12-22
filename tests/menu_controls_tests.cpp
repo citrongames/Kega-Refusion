@@ -1,6 +1,8 @@
 #include "ui/MenuControlsPage.h"
 #include "ui/BindingTable.h"
 #include "ui/ControlsPage.h"
+#include "ui/ControllerDiagram.h"
+#include "ui/InputDisplayPainter.h"
 #include <QTabBar>
 #include <QLabel>
 #include <QComboBox>
@@ -31,12 +33,73 @@ static void click(QTableWidget* table,int row,int column,QEvent::Type type,Qt::M
     const QPoint p=table->visualItemRect(table->item(row,column)).center();
     QMouseEvent event(type,p,table->viewport()->mapToGlobal(p),button,button,Qt::NoModifier);QApplication::sendEvent(table->viewport(),&event);
 }
+static void checkTrainerDiagram(const QString& preview) {
+    ControllerDiagram diagram;
+    diagram.setControllerType(ControllerType::HeartBeat);
+    diagram.setTargets(InputManager::gameTargets(ConsoleProfile::MegaDrive, false, ControllerType::HeartBeat));
+    int hit = -1;
+    QObject::connect(&diagram, &ControllerDiagram::targetDoubleClicked, [&](int id) { hit = id; });
+    const struct { int bit; QPointF center; } buttons[] = {
+        {4,{350,377}}, {5,{350,589}}, {6,{247,483}}, {7,{454,483}}, {3,{349,704}},
+        {10,{714,464}}, {9,{1060,464}}, {8,{714,643}}, {11,{1060,643}},
+        {1,{1326,589}}, {0,{1503,457}}, {-1,{887,460}}, {-1,{887,644}}
+    };
+    for (auto size : {QSize(320,270), QSize(730,362)}) {
+        diagram.resize(size);
+        const QRectF area = QRectF(diagram.rect()).adjusted(8,34,-8,-28);
+        const auto scale = qMin(area.width()/1774,area.height()/887);
+        for (const auto& button : buttons) {
+            hit = -1;
+            const auto pt = area.center() + (button.center - QPointF(887,443.5))*scale;
+            QMouseEvent click(QEvent::MouseButtonDblClick,pt,diagram.mapToGlobal(pt),
+                              Qt::LeftButton,Qt::LeftButton,Qt::NoModifier);
+            QApplication::sendEvent(&diagram, &click);
+            check(hit == button.bit, "wrong HeartBeat control on double-click");
+        }
+    }
+    if (!preview.isEmpty()) {
+        diagram.setPressedMask(0xfff);
+        diagram.grab().save(preview+"/heartbeat-settings.png");
+        QImage osd(730,220,QImage::Format_ARGB32_Premultiplied);
+        osd.fill(QColor(48,48,48));
+        QPainter painter(&osd);
+        InputDisplayState state;
+        auto& trainer = state.players[0];
+        trainer.device = InputDisplayDevice::HeartBeat;
+        trainer.x = 60;
+        painter.translate(10,10);
+        InputDisplayPainter::paintRow(painter,state,2);
+        trainer.x = 128;
+        trainer.y = 107;
+        trainer.buttons = (1u<<9)|(1u<<8)|(1u<<1)|(1u<<7);
+        painter.translate(0,83);
+        InputDisplayPainter::paintRow(painter,state,2);
+        painter.translate(152,-83);
+        InputDisplayPainter::paintRow(painter,state,6.6);
+        painter.end();
+        osd.save(preview+"/heartbeat-osd.png");
+    }
+}
 int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);
 try{
+    checkTrainerDiagram(argc==2 ? QString::fromLocal8Bit(argv[1]) : QString());
     QTemporaryDir tmp;InputManager input(tmp.filePath("input.ini"));
     const int device=SDL_JoystickAttachVirtual(SDL_JOYSTICK_TYPE_UNKNOWN,2,12,1);check(device>=0,"virtual controller");
     auto* pad=SDL_JoystickOpen(device);input.poll();QString id;for(const auto& d:input.devices())if(d.instanceId==SDL_JoystickInstanceID(pad))id=d.key;
     check(!id.isEmpty(),"virtual device not listed");
+    input.setHeartBeat(true);
+    {
+        ControlsPage page(input);
+        page.resize(880,620);
+        page.show();
+        QApplication::processEvents();
+        const auto* type = page.findChild<QComboBox*>("deviceTypeBox");
+        const auto* table = page.findChild<QTableWidget*>("gameMappingTable");
+        check(type && type->currentData().toInt()==int(ControllerType::HeartBeat) &&
+              table && table->rowCount()==11, "auto trainer missing in controller settings");
+        if (argc==2) page.grab().save(QString::fromLocal8Bit(argv[1])+"/heartbeat-controls.png");
+    }
+    input.setHeartBeat(false);
     auto player=input.mapping(ConsoleProfile::MegaDrive,0);player.deviceKey=id;input.setMapping(ConsoleProfile::MegaDrive,0,player);
     {
         MenuControlsPage dialog(input);dialog.resize(700,470);dialog.show();QApplication::processEvents();
