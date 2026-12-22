@@ -1,6 +1,8 @@
 #include "ScKeyboardWidget.h"
 #include "sc3000/Keys.h"
 #include "sc3000/Cartridge.h"
+#include <QAction>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QKeyEvent>
 #include <QMouseEvent>
@@ -46,19 +48,37 @@ bool modifier(unsigned id) {
 }
 }
 
-ScKeyboardWidget::ScKeyboardWidget(QWidget* owner, bool panel)
+ScKeyboardWidget::ScKeyboardWidget(QWidget* owner, bool panel, QAction& capture)
     : QWidget(owner, panel ? Qt::WindowFlags{} :
             Qt::Tool | Qt::CustomizeWindowHint | Qt::WindowTitleHint | Qt::WindowCloseButtonHint),
-      panel_(panel) {
+      capture_(capture), panel_(panel) {
     setWindowTitle(QStringLiteral("SC-3000 / SK-1100"));
     setFocusPolicy(Qt::NoFocus);
     setAttribute(Qt::WA_AcceptTouchEvents);
-    if (panel) setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
-    else resize(sizeHint());
+    if (panel) {
+        setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Ignored);
+    } else {
+        captureBox_=new QCheckBox(capture_.text(),this);
+        captureBox_->setFocusPolicy(Qt::NoFocus);
+        captureBox_->move(8,4);
+        captureBox_->adjustSize();
+        captureBox_->setChecked(capture_.isChecked());
+        connect(captureBox_,&QCheckBox::toggled,&capture_,&QAction::setChecked);
+        connect(&capture_,&QAction::toggled,captureBox_,&QCheckBox::setChecked);
+        resize(sizeHint());
+    }
+    connect(&capture_,&QAction::toggled,this,[this](bool on) {
+        if (!on) {
+            physical_.reset();
+            send();
+        }
+    });
     hide();
 }
 
-QSize ScKeyboardWidget::sizeHint() const { return {850, 255}; }
+QSize ScKeyboardWidget::sizeHint() const {
+    return {850, 255 + (captureBox_ ? captureBox_->height()+8 : 0)};
+}
 
 void ScKeyboardWidget::configure(unsigned profile) {
     releaseKeys();
@@ -86,13 +106,18 @@ void ScKeyboardWidget::send() {
 }
 
 bool ScKeyboardWidget::physical(QKeyEvent* e, int position) {
-    if (e->modifiers() & (Qt::AltModifier | Qt::MetaModifier) && e->type()!=QEvent::KeyRelease) return false;
+    if (!capture_.isChecked()) return false;
+    e->accept();
+    if (e->type()==QEvent::ShortcutOverride || e->isAutoRepeat()) return true;
+    if (e->key()==Qt::Key_Escape) {
+        if (e->type()==QEvent::KeyPress) capture_.setChecked(false);
+        return true;
+    }
     int id = physicalKey(position);
     if (id < 0) id = physicalKey(e->key());
     if (id < 0 && !e->text().isEmpty()) id = physicalKey(e->text().at(0).toUpper().unicode());
-    if (id < 0) return false;
-    e->accept();
-    if (e->type()!=QEvent::ShortcutOverride && !e->isAutoRepeat()) {
+    // As with Pico, unmapped keys must not trigger emulator shortcuts.
+    if (id >= 0) {
         physical_.set(id, e->type()==QEvent::KeyPress);
         send();
     }
@@ -106,8 +131,10 @@ QRect ScKeyboardWidget::keyRect(int index) const {
     int total=x;
     for (int i=index; i<count && keys[i].row==k.row; ++i) total+=int(keys[i].width);
     int left=(width() - width()*total/17)/2;
-    return QRect(left+x*width()/17, int(k.row)*height()/5,
-                 (x+int(k.width))*width()/17-x*width()/17,height()/5).adjusted(2,2,-2,-2);
+    const int top=captureBox_ ? captureBox_->height()+8 : 0;
+    const int rowHeight=(height()-top)/5;
+    return QRect(left+x*width()/17, top+int(k.row)*rowHeight,
+                 (x+int(k.width))*width()/17-x*width()/17,rowHeight).adjusted(2,2,-2,-2);
 }
 
 int ScKeyboardWidget::hit(QPoint point) const {

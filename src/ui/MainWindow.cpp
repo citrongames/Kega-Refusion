@@ -854,8 +854,8 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     }, Qt::DirectConnection);
     connect(&session_, &EmulationSession::audioReset, audio_, &AudioOutput::clear, Qt::DirectConnection);
     connect(audio_, &AudioOutput::clockFeedback, &session_, &EmulationSession::updateAudioClock, Qt::DirectConnection);
-    scWindow_=new ScKeyboardWidget(this,false);
-    scPanel_=new ScKeyboardWidget(surface,true);
+    scWindow_=new ScKeyboardWidget(this,false,*scCaptureAction_);
+    scPanel_=new ScKeyboardWidget(surface,true,*scCaptureAction_);
     surfaceLayout->addWidget(scPanel_,1,0);
     surfaceLayout->setRowStretch(0,3);
     for(auto* keyboard : {scWindow_,scPanel_}) {
@@ -867,9 +867,10 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         if(gamepadMode_ && on)showGamepadMenu(false);
     });
     connect(&session_, &EmulationSession::scChanged,this,[this](unsigned profile){
+        scCaptureAction_->setChecked(false);
+        scMenu_->menuAction()->setVisible(profile!=0);
         scWindow_->configure(profile);
         scPanel_->configure(profile);
-        scKeyboardAction_->setVisible(profile!=0);
         scKeyboardAction_->setChecked(profile!=0);
         updateScKeyboard();
     });
@@ -891,13 +892,15 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
         if(!gamepadMenuVisible_)restoreInputFocus();
         updateInputEnabled();
     });
-    connect(picoWindows_, &PicoWindows::keyboardCaptureChanged, this, [this] {
-        // Switching the keyboard between pad bindings and the Pico accessory
-        // must release the old keyboard source without releasing the gamepad.
+    // Switching either accessory must release held keys and commands,
+    // without disturbing a connected gamepad.
+    const auto releasePcKeyboard = [this] {
         const auto held = std::exchange(heldCommandChords_, {});
         for (int command : held) handleInputCommand(command, false, true);
         input_->releaseKeyboard();
-    });
+    };
+    connect(picoWindows_, &PicoWindows::keyboardCaptureChanged, this, releasePcKeyboard);
+    connect(scCaptureAction_, &QAction::toggled, this, releasePcKeyboard);
     connect(&session_, &EmulationSession::picoChanged,this,[this](const QByteArray& hash,unsigned profile){
         picoWindows_->setGame(hash,profile);picoMenu_->menuAction()->setVisible(profile!=0);picoSeparator_->setVisible(profile!=0);
         if(picoWindows_->hasMouse())view_->setAnalogMousePlayer(0,ControllerType::Mouse);
@@ -929,8 +932,9 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::gameClosed, this, [this] {
         setLoadingUi(false);
         currentRom_.clear(); currentGameName_.clear();
+        scCaptureAction_->setChecked(false);
+        scMenu_->menuAction()->setVisible(false);
         scKeyboardAction_->setChecked(false);
-        scKeyboardAction_->setVisible(false);
         picoWindows_->setGame({},0);picoMenu_->menuAction()->setVisible(false);picoSeparator_->setVisible(false);
         ++debugProjectContext_;
         debugProjectPending_.reset();
@@ -1175,7 +1179,7 @@ void MainWindow::createGamepadMenu() {
     gamepadSlotsMenu_->addAction(saveFileAction_);gamepadSlotsMenu_->addAction(loadFileAction_);
     auto* console=new QMenu(Localization::text(QStringLiteral("Консоль")),this);
     console->addMenu(discDriveMenu_);
-    console->addAction(scKeyboardAction_);
+    console->addMenu(scMenu_);
     gamepadPicoAction_=console->addAction(QStringLiteral("Sega Pico"));
     gamepadPicoAction_->setObjectName(QStringLiteral("gamepadPicoAction"));gamepadPicoAction_->setCheckable(true);
     gamepadPicoAction_->setVisible(false);
@@ -1443,7 +1447,7 @@ void MainWindow::refreshGamepadMenu() {
                                Localization::text(QStringLiteral("Громкость")),QString::number(volume_)+"%");
 }
 void MainWindow::updateScKeyboard() {
-    const bool show=scKeyboardAction_->isVisible() && scKeyboardAction_->isChecked();
+    const bool show=scMenu_->menuAction()->isVisible() && scKeyboardAction_->isChecked();
     scWindow_->setVisible(show && !gamepadMode_);
     const bool panel=show && gamepadMode_ && !gamepadMenuVisible_;
     static_cast<QGridLayout*>(centralWidget()->layout())->setRowStretch(1,panel ? 2 : 0);
@@ -2003,10 +2007,15 @@ void MainWindow::buildMenus() {
     }
     view_->setRunTimerMode(static_cast<GameView::RunTimerMode>(runTimerMode_));
     session_.setRunTimerEnabled(osdAction_->isChecked() && runTimerMode_ != 0);
-    scKeyboardAction_=viewMenu->addAction(Localization::text(QStringLiteral("Клавиатура SK-1100")));
+    scMenu_=viewMenu->addMenu(QStringLiteral("SC-3000"));
+    scMenu_->setObjectName(QStringLiteral("scMenu"));
+    scMenu_->menuAction()->setVisible(false);
+    scKeyboardAction_=scMenu_->addAction(Localization::text(QStringLiteral("Показывать клавиатуру")));
     scKeyboardAction_->setObjectName(QStringLiteral("scKeyboardAction"));
     scKeyboardAction_->setCheckable(true);
-    scKeyboardAction_->setVisible(false);
+    scCaptureAction_=scMenu_->addAction(Localization::text(QStringLiteral("Ввод с клавиатуры ПК")));
+    scCaptureAction_->setObjectName(QStringLiteral("scCaptureAction"));
+    scCaptureAction_->setCheckable(true);
     picoSeparator_=viewMenu->addSeparator();picoSeparator_->setVisible(false);
     picoMenu_=viewMenu->addMenu(QStringLiteral("Sega Pico"));picoMenu_->menuAction()->setVisible(false);
     picoMenu_->addAction(Localization::text(QStringLiteral("Книга")),this,[this]{if(gamepadMode_)showGamepadMenu(false);picoWindows_->toggleWindow(0);})->setObjectName("picoBookAction");
@@ -5161,6 +5170,8 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
             dropEvent(static_cast<QDropEvent*>(event));
         return event->isAccepted();
     }
+    if (event->type()==QEvent::ApplicationDeactivate && scCaptureAction_)
+        scCaptureAction_->setChecked(false);
     if (event->type() == QEvent::ApplicationDeactivate ||
         (event->type() == QEvent::WindowDeactivate && picoWindows_ &&
          picoWindows_->ownsWindow(qobject_cast<QWidget*>(watched))) ||
@@ -5179,12 +5190,14 @@ bool MainWindow::eventFilter(QObject* watched, QEvent* event) {
     if (watched==QApplication::focusWidget() && watched->property("kegaTouchEditor").toBool())
         return QMainWindow::eventFilter(watched,event);
 #endif
-    if (scKeyboardAction_ && scKeyboardAction_->isChecked() && !gamepadMenuVisible_ &&
+    // Physical input remains available when the SK-1100 window is hidden.
+    if (scCaptureAction_ && scCaptureAction_->isChecked() && !gamepadMenuVisible_ &&
         !loading_ && !videoExporting_ && !menuPauseActive_ && !QApplication::activeModalWidget() &&
         !QApplication::activePopupWidget() && ((isActiveWindow() && view_->hasFocus()) ||
         (scWindow_ && scWindow_->isActiveWindow()))) {
         auto* keyboard=gamepadMode_ ? scPanel_ : scWindow_;
-        if(keyboard && keyboard->isVisible() && keyboard->physical(static_cast<QKeyEvent*>(event),InputManager::keyboardKey(*static_cast<QKeyEvent*>(event))))return true;
+        auto* key=static_cast<QKeyEvent*>(event);
+        if(keyboard && keyboard->physical(key,InputManager::keyboardKey(*key)))return true;
     }
     // Let the Pico keyboard accessory consume keys before pad bindings and
     // emulator shortcuts, regardless of application event-filter order.

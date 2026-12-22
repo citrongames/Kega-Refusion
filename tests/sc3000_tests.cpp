@@ -1,7 +1,9 @@
 #include "core/LibretroHost.h"
 #include "net/NetplayTimeline.h"
 #include "ui/ScKeyboardWidget.h"
+#include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QFile>
 #include <QKeyEvent>
 #include <QTemporaryDir>
@@ -31,11 +33,40 @@ int main(int argc,char** argv) {
     auto sg=tmp.filePath("game.sg");
     CHECK(write(sc) && write(sg));
     CHECK(host.load(sc,error) && host.isSC3000());
-    ScKeyboardWidget panel(nullptr,true);
+    QAction capture;
+    capture.setCheckable(true);
+    ScKeyboardWidget desktop(nullptr,false,capture);
+    ScKeyboardWidget panel(nullptr,true,capture);
     MovieInput input;
     input.pico[0]=ScKeyboard::Tag;
     panel.changed=[&](QByteArray data){std::memcpy(input.pico.data()+1,data.data(),data.size());};
     QKeyEvent key(QEvent::KeyPress,Qt::Key_Q,Qt::NoModifier);
+    QKeyEvent esc(QEvent::KeyPress,Qt::Key_Escape,Qt::NoModifier);
+    QKeyEvent shortcut(QEvent::ShortcutOverride,Qt::Key_F5,Qt::NoModifier);
+    auto* box=desktop.findChild<QCheckBox*>();
+    desktop.show();
+    CHECK(box && !box->isChecked() && !desktop.physical(&key));
+    desktop.changed=panel.changed;
+    box->click();
+    CHECK(capture.isChecked() && desktop.physical(&key) && ScKeyboard::held(input.pico.data(),1));
+    desktop.close();
+    CHECK(capture.isChecked() && !desktop.isVisible());
+    CHECK(desktop.physical(&key) && ScKeyboard::held(input.pico.data(),1));
+    CHECK(desktop.physical(&shortcut) && shortcut.isAccepted());
+    CHECK(desktop.physical(&esc) && !capture.isChecked() && !box->isChecked());
+    CHECK(!ScKeyboard::held(input.pico.data(),1) && !desktop.physical(&key));
+    desktop.show();
+    capture.setChecked(true);
+    CHECK(box->isChecked() && desktop.physical(&esc) && desktop.isVisible());
+    desktop.close();
+    panel.confirm(true);
+    CHECK(ScKeyboard::held(input.pico.data(),0) && !panel.physical(&key));
+    capture.setChecked(true);
+    CHECK(panel.physical(&key) && ScKeyboard::held(input.pico.data(),1));
+    CHECK(panel.physical(&esc) && ScKeyboard::held(input.pico.data(),0));
+    CHECK(!ScKeyboard::held(input.pico.data(),1));
+    panel.confirm(false);
+    capture.setChecked(true);
     CHECK(panel.physical(&key) && ScKeyboard::held(input.pico.data(),1));
     panel.navigate(MenuNavigation::Right);
     panel.confirm(true);

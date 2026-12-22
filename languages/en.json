@@ -2,7 +2,8 @@
   "code": "en",
   "name": "English",
   "translations": {
-    "Клавиатура SK-1100": "SK-1100 keyboard",
+    "Показывать клавиатуру": "Show keyboard",
+    "Ввод с клавиатуры ПК": "PC keyboard input",
     "Для SC-3000 требуется обновлённое ядро.": "SC-3000 requires an updated core.",
     "В записи используется другая конфигурация SC-3000.": "This movie uses a different SC-3000 configuration.",
     "Видимость кнопок": "Button visibility",

@@ -91,7 +91,9 @@ protected:
 
 private:
     ScKeyboardWidget *scWindow_ = nullptr, *scPanel_ = nullptr;
+    QMenu* scMenu_ = nullptr;
     QAction* scKeyboardAction_ = nullptr;
+    QAction* scCaptureAction_ = nullptr;
     void updateScKeyboard();
     PicoWindows* picoWindows_ = nullptr;
     QMenu* picoMenu_ = nullptr;
