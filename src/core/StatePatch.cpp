@@ -16,6 +16,9 @@ void trimPatch(QByteArray& bytes) {
 // Read only complete words; memcpy avoids unaligned access and aliasing UB.
 qsizetype sameBytes(const char* a, const char* b, qsizetype count) {
     qsizetype i = 0;
+    // Most memory is identical between consecutive frames. Skip long
+    // spans in bulk before locating the first differing word.
+    while (count - i >= 256 && !std::memcmp(a+i, b+i, 256)) i += 256;
     while (i + 8 <= count) {
         quint64 x, y; std::memcpy(&x, a+i, 8); std::memcpy(&y, b+i, 8);
         if (x != y) break;
@@ -38,8 +41,8 @@ StatePatch StatePatch::encode(const QByteArray& older, const QByteArray& newer) 
             const qsizetype start = pos++;
             // Merge short equal gaps: an extra run header costs eight bytes.
             while (pos < older.size()) {
-                if (older[pos] == newer[pos] &&
-                    sameBytes(older.constData()+pos,newer.constData()+pos,older.size()-pos) >= 8) break;
+                if (older.size()-pos >= 8 &&
+                    !std::memcmp(older.constData()+pos, newer.constData()+pos, 8)) break;
                 ++pos;
             }
             if (changes.size() + 8 + pos-start >= older.size()) {

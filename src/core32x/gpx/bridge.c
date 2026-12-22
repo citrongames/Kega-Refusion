@@ -890,9 +890,8 @@ size_t kegarefusion_32x_state_size(void)
 int kegarefusion_32x_state_save(void *data,size_t size)
 {
     uint8_t *p=data;uint32_t hint;
-    if(!p || size!=kegarefusion_32x_state_size() || !snapshot_storage() || ctx->main_running)return 0;
-    if(!kega32x_machine_get_state(ctx->machine,ctx->snapshot) ||
-       !kega32x_state_encode(ctx->snapshot,p+GPX32X_STATE_HEADER,kega32x_state_encoded_size()))return 0;
+    if(!p || size!=kegarefusion_32x_state_size() || ctx->main_running)return 0;
+    if(!kega32x_machine_encode_state(ctx->machine,p+GPX32X_STATE_HEADER,kega32x_state_encoded_size()))return 0;
     memcpy(p,"KR32X001",8);put32(p+8,ctx->ram_cart?2:1);put32(p+12,(uint32_t)size);
     put64(p+16,ctx->frame_base);put64(p+24,ctx->hint_due);
     put32(p+32,ctx->now);put32(p+36,ctx->hint_count);put32(p+40,(uint32_t)(ctx->line+1));

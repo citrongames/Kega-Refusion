@@ -1111,14 +1111,14 @@ void EmulationSession::run() {
     };
     Cheats::Search cheatSearch;
     NetRollbackSession networkTimeline;
-    RewindBuffer history;
+    RewindRecorder history;
     bool historyEnabled = rewindEnabled_.load();
     int historyMemoryMiB = rewindMemoryMiB_.load();
     bool historyHealthy = true;
     bool manualHistory = false;
     auto clearHistory = [&] {
-        history.setByteLimit(qsizetype(historyMemoryMiB) * 1024 * 1024);
-        history.configure(true);
+        history.buffer().setByteLimit(qsizetype(historyMemoryMiB) * 1024 * 1024);
+        history.buffer().configure(true);
         history.clear();
         networkTimeline.setHistoryEnabled(false);
         historyHealthy = true;
@@ -1143,7 +1143,7 @@ void EmulationSession::run() {
     double rewindStepMs = 0;
     qint64 rewindStartedNs = 0;
     auto rewindAvailableMs = [&] {
-        const size_t checkpoints = history.size();
+        const size_t checkpoints = history.buffer().size();
         return qint64(std::llround(double(checkpoints ? checkpoints-1 : 0) * rewindStepMs));
     };
     PerformanceMetrics metrics;
@@ -1454,8 +1454,8 @@ void EmulationSession::run() {
                 QByteArray packed(geometry.isEmpty()?"KRGGORW1":"KRGGORW2",8);
                 packed.reserve(8+geometry.size()+frame.state.size());packed+=geometry;packed+=frame.state;
                 if(frame.replay) {
-                    if(!history.captureForReplay(packed,frame.aspect,frame.controls,&frame.input,frame.twoFields))return false;
-                } else if(!history.capture(packed,image,frame.aspect,&frame.input))return false;
+                    if(!history.buffer().captureForReplay(packed,frame.aspect,frame.controls,&frame.input,frame.twoFields))return false;
+                } else if(!history.buffer().capture(packed,image,frame.aspect,&frame.input))return false;
             }
             return true;
         }
@@ -1463,15 +1463,22 @@ void EmulationSession::run() {
         const auto* display = inputDisplayEnabled ? &frameInput : nullptr;
         if (needsFirstPicture) {
             needsFirstPicture = false;
-            return history.capture(state,host.frame(),host.aspectRatio(),display,scripts.captureTimeline());
+            return history.buffer().capture(state,host.frame(),host.aspectRatio(),display,scripts.captureTimeline());
         }
-        return history.captureForReplay(state,host.aspectRatio(),frameControls,display,host.rewindPreviewNeedsPair(),
+#ifdef Q_OS_ANDROID
+        // The core and all script callbacks stay on this thread. Only compress
+        // the completed 32X checkpoint in parallel with the next frame.
+        if (host.has32x())
+            return history.queueReplay(state,host.aspectRatio(),frameControls,display,host.rewindPreviewNeedsPair(),
+                                       scripts.captureTimeline());
+#endif
+        return history.buffer().captureForReplay(state,host.aspectRatio(),frameControls,display,host.rewindPreviewNeedsPair(),
                                         scripts.captureTimeline());
     };
     // Capture the pre-input state once when a new local timeline starts.
     // At power-on the core has not delivered its first picture yet.
     auto seedHistory = [&] {
-        if (history.size() || !historyHealthy) return;
+        if (history.hasHistory() || !historyHealthy) return;
         // The first produced picture may use startup raster/viewport data that
         // native states do not retain. Keep that single boundary picture exact.
         QImage frame = host.frame();
@@ -1480,7 +1487,7 @@ void EmulationSession::run() {
             frame = QImage(1,1,QImage::Format_RGB32);
             frame.fill(Qt::black);
         }
-        historyHealthy = history.capture(captureHistory(),frame,host.aspectRatio(),
+        historyHealthy = history.buffer().capture(captureHistory(),frame,host.aspectRatio(),
                                         inputDisplayEnabled ? &frameInput : nullptr,scripts.captureTimeline());
     };
     auto restorePreviousFrame = [&](bool exactStep, int steps = 1) {
@@ -1491,7 +1498,7 @@ void EmulationSession::run() {
         InputDisplayState previousInput;
         const bool needInput = inputDisplayEnabled || networkMode == 1;
         RewindBuffer::ReplayFrame replay;
-        if (!history.stepBack(state,frame,aspect,steps,needInput ? &previousInput : nullptr,&replay,&restoredScriptData)) return false;
+        if (!history.buffer().stepBack(state,frame,aspect,steps,needInput ? &previousInput : nullptr,&replay,&restoredScriptData)) return false;
         if (!ScriptRuntime::validateTimeline(restoredScriptData)) {
             clearHistory(); historyHealthy=false;
             return false;
@@ -3538,10 +3545,10 @@ void EmulationSession::run() {
         }
         if (historyMemoryMiB != requestedHistoryMemoryMiB) {
             historyMemoryMiB = requestedHistoryMemoryMiB;
-            const auto checkpoints = history.size();
-            history.setByteLimit(qsizetype(historyMemoryMiB) * 1024 * 1024);
-            if (rewindLatched && history.size() < checkpoints) {
-                const auto removedMs = qint64(std::llround(double(checkpoints-history.size()) * rewindStepMs));
+            const auto checkpoints = history.buffer().size();
+            history.buffer().setByteLimit(qsizetype(historyMemoryMiB) * 1024 * 1024);
+            if (rewindLatched && history.buffer().size() < checkpoints) {
+                const auto removedMs = qint64(std::llround(double(checkpoints-history.buffer().size()) * rewindStepMs));
                 rewindLastProgressMs = rewindAvailableMs();
                 rewindTotalMs = std::max(rewindLastProgressMs,rewindTotalMs-removedMs);
                 emit rewindProgress(rewindLastProgressMs,rewindTotalMs);
@@ -3561,7 +3568,7 @@ void EmulationSession::run() {
         }
         // Keep holding the oldest checkpoint even after pausing and resuming.
         // A single remaining checkpoint must never restart forward execution.
-        const bool canReverse = history.size() > 0;
+        const bool canReverse = history.hasHistory();
         // Explicit pause stops automatic rewind, but the manual frame commands below
         // still execute while rewind/fast-forward remain requested.
         const bool reverse = rewind_.load() && historyEnabled && canReverse && host.loaded() && !nowPaused && !achievementHardcore && !optionsPending;
@@ -3728,7 +3735,7 @@ void EmulationSession::run() {
         networkTimeline.setHistoryEnabled(historyEnabled&&networkMode==1&&!fast);
         // Only an executed fast frame creates a gap. Toggles while paused or
         // waiting for network input must preserve the existing timeline.
-        if (fast && history.size()) clearHistory();
+        if (fast && history.hasHistory()) clearHistory();
         // Fast-forward omits unseen rendering, PCM copies and rewind recording.
         // Emulated CPU/audio state still advances normally.
         const bool capture = videoPending && videoRecorder.accepting();

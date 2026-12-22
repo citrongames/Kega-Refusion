@@ -480,11 +480,11 @@ void kega32x_machine_run_until(Kega32xMachine *m,uint64_t target)
 }
 
 /* State transfer deliberately remains separate from CPU/device hot paths. */
-int kega32x_machine_get_state(const Kega32xMachine *m,Kega32xMachineState *state)
+static int capture_control(const Kega32xMachine *m,Kega32xControlState *out)
 {
     Kega32xControlState control={0};
     unsigned i;
-    if(!m || !state || m->running || m->soc_running || m->pwm.advancing)return 0;
+    if(!m || m->running || m->soc_running || m->pwm.advancing)return 0;
     control.version=KEGA32X_MACHINE_STATE_VERSION;control.bus=m->bus.s;
     kega32x_pwm_get_state(&m->pwm,&control.pwm);
     for(i=0;i<2;i++) {
@@ -493,8 +493,18 @@ int kega32x_machine_get_state(const Kega32xMachine *m,Kega32xMachineState *state
         control.epoch_sh2[i]=m->epoch_sh2[i];
     }
     control.now=m->now;
-    if(!kega32x_control_state_validate(&control))return 0;
+    *out=control;return 1;
+}
+int kega32x_machine_get_state(const Kega32xMachine *m,Kega32xMachineState *state)
+{
+    Kega32xControlState control;
+    if(!state || !capture_control(m,&control) || !kega32x_control_state_validate(&control))return 0;
     state->control=control;state->memory=m->memory;return 1;
+}
+int kega32x_machine_encode_state(const Kega32xMachine *m,void *output,size_t capacity)
+{
+    Kega32xControlState control;
+    return capture_control(m,&control) && kega32x_state_encode_parts(&control,&m->memory,output,capacity);
 }
 int kega32x_machine_set_state(Kega32xMachine *m,const Kega32xMachineState *state)
 {

@@ -71,6 +71,9 @@ int main(void)
     kega32x_bus_write16(bus,KEGA32X_M68K,0x34,4,1000);
     kega32x_bus_write16(bus,KEGA32X_M68K,0x36,8,1000);
     CHECK(kega32x_machine_get_state(m,saved));CHECK(kega32x_state_validate(saved));
+    CHECK(kega32x_state_encode(saved,wire,bytes));
+    CHECK(!kega32x_machine_encode_state(m,other,bytes-1));
+    CHECK(kega32x_machine_encode_state(m,other,bytes) && !memcmp(wire,other,bytes));
     saved->control.cpu[0].cache_tags[99]=0x1234;
     saved->control.cpu[0].cache_lru[35]=0x2a;
     CHECK(kega32x_state_encode(saved,wire,bytes));

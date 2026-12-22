@@ -288,9 +288,20 @@ static void notify(KegaSh2Soc *c) {
     uint64_t deadline = calculate_deadline(c, c->s.now);
     /* Refresh on every register/DREQ/state change, even if the deadline
        stayed the same. An enabled serial port can change from its peer. */
-    bool timers_only = !(get32(c, 0x1b0) & DMA_DME) && !(get8(c, 2) & 0x30) &&
-        !c->s.dma_active[0] && !c->s.dma_active[1] &&
-        c->s.dma_due[0] == UINT64_MAX && c->s.dma_due[1] == UINT64_MAX;
+    /* A scheduled transfer or a channel waiting for a PWM token needs no
+       polling before the next deadline. DREQ1, DMA register changes and
+       completions republish it. FIFO availability can change under us (the
+       other CPU can drain it), so never skip that check. Also keep the slow
+       path for inconsistent channel state until dma_refresh reconciles it. */
+    bool timers_only = !(get8(c, 2) & 0x30);
+    for (unsigned ch = 0; timers_only && ch < 2; ++ch) {
+        bool enabled = dma_enabled(c, ch);
+        bool scheduled = c->s.dma_due[ch] != UINT64_MAX;
+        if (enabled != !!c->s.dma_active[ch] ||
+            (enabled && fifo_dma(c, ch)) ||
+            scheduled != (enabled && dma_request(c, ch)))
+            timers_only = false;
+    }
     c->timers_only_until = timers_only ? deadline : 0;
     if (deadline != c->notified) {
         c->notified = deadline;

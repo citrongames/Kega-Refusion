@@ -184,6 +184,23 @@ int main(void) {
     assert(!f.writes); kega_sh2_soc_dreq(s,1); kega_sh2_soc_advance(s,2);
     assert(f.writes==1 && f.pwm==0x0102 && (kega_sh2_soc_read32(s,0x19c)&2));
 
+    /* A peer can drain the shared FIFO before our scheduled burst. */
+    reset(s,&f); f.available=4; dma(s,0,0x20004012,0x600,4,0x4401);
+    assert(f.deadline==8);
+    f.available=0; kega_sh2_soc_advance(s,3);
+    f.available=4; kega_sh2_soc_advance(s,5);
+    assert(f.deadline==13);
+    kega_sh2_soc_advance(s,12); assert(!f.writes && !f.popped);
+    kega_sh2_soc_advance(s,13); assert(f.writes==4 && f.popped==4);
+
+    /* A sleeping PWM channel must wake at DREQ and transfer exactly once. */
+    reset(s,&f); dma(s,1,0x100,0x20004034,1,0x1401);
+    kega_sh2_soc_advance(s,95); assert(!f.writes);
+    kega_sh2_soc_dreq_at(s,1,100); assert(f.deadline==102);
+    kega_sh2_soc_advance(s,101); assert(!f.writes);
+    kega_sh2_soc_advance(s,102); assert(f.writes==1 && f.pwm==0x0102);
+    kega_sh2_soc_advance(s,200); assert(f.writes==1);
+
     /* Explicit DREQ event time must not inherit a different CPU's lead. */
     reset(s,&f); dma(s,1,0x100,0x20004034,1,0x1401);
     assert(kega_sh2_get_state(cpu,&native)); native.cycles=1000;

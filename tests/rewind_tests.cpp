@@ -232,6 +232,33 @@ int main(int argc,char** argv) {
  require(!buffer.size() && !buffer.bytesUsed(),"zero budget retained the anchor");
  require(!buffer.capture({},shots[0].frame,1.0),"empty state accepted");
  require(!buffer.capture(shots[0].state,{},1.0),"empty image accepted");
+ // The one-slot worker must finish the newest frame before a direction
+ // change. Reuse the caller's inputs immediately after every submission.
+ {
+   RewindRecorder recorder;
+   recorder.buffer().configure(true);
+   require(recorder.buffer().capture(shots[0].state,shots[0].frame,1.0),"queued rewind seed");
+   MovieInput keys;
+   InputDisplayState input;
+   QByteArray aux;
+   for (int i=1;i<=12;++i) {
+     keys.buttons[1]=quint16(i);
+     input.players[0].buttons=quint16(i+10);
+     aux=QByteArray::number(i);
+     require(recorder.queueReplay(shots[i].state,1.0,keys,&input,false,aux),"queue rewind");
+     require(recorder.hasHistory(),"pending checkpoint lost history");
+   }
+   RewindBuffer::ReplayFrame landing;
+   require(recorder.buffer().stepBack(actual,image,aspect,3,&input,&landing,&aux) &&
+           actual==shots[9].state && landing.previousState==shots[8].state &&
+           landing.controls.buttons[1]==9 && input.players[0].buttons==19 && aux=="9",
+           "immediate rewind lost pending checkpoint or input");
+   require(recorder.queueReplay(shots[10].state,1.0,keys,nullptr,false,{}),"queue branch");
+   recorder.clear();
+   require(!recorder.hasHistory() && !recorder.buffer().bytesUsed(),"old job survived clear");
+   require(recorder.buffer().capture(shots[0].state,shots[0].frame,1.0) &&
+           recorder.queueReplay(shots[1].state,1.0,keys,nullptr,false,{}),"shutdown with pending rewind");
+ }
  // Mix a seed picture with replay-only checkpoints, then evict the seed.
  RewindBuffer replayBuffer;
  replayBuffer.configure(true);

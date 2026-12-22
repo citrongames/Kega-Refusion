@@ -287,7 +287,7 @@ int kega_drc_execute(SH2 *s, int budget) {
     }
     /* A translated BRA-self/NOP does not change architectural registers.
        The normal JIT handles IRQ entry, delay slots and cold/stale tags. */
-    unsigned slot=(s->pc >> 3) & (ARRAY_SIZE(s->branch_cache)-1);
+    unsigned slot=(s->pc >> 1) & (ARRAY_SIZE(s->branch_cache)-1);
     if(s->branch_cache[slot].pc==s->pc && s->branch_cache[slot].idle_loop==1 &&
        !s->test_irq && s->pending_level<=(int)((s->sr >> 4) & 15)) {
         /* A hot idle loop still fetches through the architectural cache. */

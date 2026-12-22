@@ -1207,7 +1207,7 @@ static void REGPARM(3) *dr_lookup_block(u32 pc, SH2 *sh2, int *tcache_id)
 #if BRANCH_CACHE
     /* Publish the classification with the same PC and code pointer. Cache
        flushes (including self-modifying code) already invalidate this tag. */
-    unsigned slot = (pc >> 3) & (ARRAY_SIZE(sh2->branch_cache) - 1);
+    unsigned slot = (pc >> 1) & (ARRAY_SIZE(sh2->branch_cache) - 1);
     sh2->branch_cache[slot].pc = pc;
     sh2->branch_cache[slot].code = block;
     sh2->branch_cache[slot].idle_loop = be->idle_loop;
@@ -5538,9 +5538,10 @@ static void sh2_generate_utils(void)
   sh2_drc_dispatcher = (void *)tcache_ptr;
   emith_ctx_write(arg0, SHR_PC * 4);
 #if BRANCH_CACHE
-  // check if PC is in branch target cache
-  emith_and_r_r_imm(arg1, arg0, (ARRAY_SIZE(kega_drc_cpus[0]->branch_cache)-1)*8);
-  emith_add_r_r_r_lsl_ptr(arg1, CONTEXT_REG, arg1, sizeof(void *) == 8 ? 1 : 0);
+  // Index by SH-2 instruction so adjacent resume PCs in a short loop
+  // do not evict each other. Match dr_lookup_block and kega_drc_execute.
+  emith_and_r_r_imm(arg1, arg0, (ARRAY_SIZE(kega_drc_cpus[0]->branch_cache)-1)*2);
+  emith_add_r_r_r_lsl_ptr(arg1, CONTEXT_REG, arg1, sizeof(void *) == 8 ? 3 : 2);
   emith_read_r_r_offs(arg2, arg1, offsetof(SH2, branch_cache));
   emith_cmp_r_r(arg2, arg0);
   EMITH_SJMP_START(DCOND_NE);

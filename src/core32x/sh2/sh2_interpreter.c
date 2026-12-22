@@ -170,11 +170,14 @@ static inline bool store_plain(SH2 *s, uint32_t a, uint32_t v, unsigned size) {
     memcpy(base+offset,&word,sizeof(word));
     return true;
 }
+/* With both RAM windows mapped, store_plain has already handled every
+ * address that can contain translated writable code. Callback-only hosts
+ * still need the explicit invalidation before writing their backing store. */
 static void bus_write8(SH2 *s, uint32_t a, uint8_t v) {
     if (store_plain(s,a,v,1)) return;
     KegaSh2 *c = owner(s);
 #ifdef KEGA_SH2_DRC
-    kega_sh2_drc_invalidate(c,a,1);
+    if (!s->p_da || !s->p_sdram) kega_sh2_drc_invalidate(c,a,1);
 #endif
     c->host.write8(c->host.user, c, a, v);
 }
@@ -182,7 +185,7 @@ static void bus_write16(SH2 *s, uint32_t a, uint16_t v) {
     if (store_plain(s,a,v,2)) return;
     KegaSh2 *c = owner(s);
 #ifdef KEGA_SH2_DRC
-    kega_sh2_drc_invalidate(c,a,2);
+    if (!s->p_da || !s->p_sdram) kega_sh2_drc_invalidate(c,a,2);
 #endif
     c->host.write16(c->host.user, c, a, v);
 }
@@ -190,7 +193,7 @@ static void bus_write32(SH2 *s, uint32_t a, uint32_t v) {
     if (store_plain(s,a,v,4)) return;
     KegaSh2 *c = owner(s);
 #ifdef KEGA_SH2_DRC
-    kega_sh2_drc_invalidate(c,a,4);
+    if (!s->p_da || !s->p_sdram) kega_sh2_drc_invalidate(c,a,4);
 #endif
     c->host.write32(c->host.user, c, a, v);
 }
@@ -753,6 +756,12 @@ bool kega_sh2_is_running(const KegaSh2 *cpu) { return cpu && cpu->running; }
 u32 kega_sh2_host_read(SH2 *s,u32 a,unsigned width) {
     /* Translated execution is inactive whenever the debugger is armed.
        Keep its normal slow-memory adapters free of breakpoint checks. */
+    /* Cache-through system/VDP reads have neither a cache lookup nor plain
+       storage. Keep the host callback (including peer sync and wait states). */
+    if (width==16 && (a & 0xe6000000u)==0x20000000u) {
+        KegaSh2 *c=owner(s);
+        return c->host.read16(c->host.user,c,a);
+    }
     return width==8 ? raw_read8(s,a) : width==16 ? raw_read16(s,a) : raw_read32(s,a);
 }
 void kega_sh2_host_write(SH2 *s,u32 a,u32 v,unsigned width) {

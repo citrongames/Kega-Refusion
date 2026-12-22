@@ -44,12 +44,18 @@ Kega32xVideoResult kega32x_decode_line(Kega32xDecodedLine *decoded,
     shift = line->pixel_shift && (offset & 255u) != 255u;
     switch (line->mode) {
     case KEGA32X_VIDEO_PACKED:
-        for (x = 0; x < KEGA32X_VIDEO_WIDTH; ++x) {
-            const unsigned byte = x + shift;
-            const uint16_t pair = line->framebuffer[(offset + (byte >> 1)) & 65535u];
-            const unsigned index = (pair >> ((byte & 1u) ? 0 : 8)) & 255u;
-            decoded->colors[x] = line->palette_bgr555[index];
+        /* Decode both palette indices from one framebuffer word. A shifted
+         * row begins with a low byte and ends with a high byte. */
+        x = 0;
+        if (shift)
+            decoded->colors[x++] = line->palette_bgr555[line->framebuffer[offset++] & 255u];
+        for (; x + 1 < KEGA32X_VIDEO_WIDTH; x += 2) {
+            const uint16_t pair = line->framebuffer[offset++ & 65535u];
+            decoded->colors[x] = line->palette_bgr555[pair >> 8];
+            decoded->colors[x + 1] = line->palette_bgr555[pair & 255u];
         }
+        if (x < KEGA32X_VIDEO_WIDTH)
+            decoded->colors[x] = line->palette_bgr555[line->framebuffer[offset & 65535u] >> 8];
         break;
     case KEGA32X_VIDEO_DIRECT:
         for (x = 0; x < KEGA32X_VIDEO_WIDTH; ++x)
@@ -93,27 +99,29 @@ static inline void mix_md_rgb565(uint16_t *dst, const Kega32xDecodedLine *decode
         }
         return;
     }
+    if (line->md_width == KEGA32X_VIDEO_WIDTH) {
+        for (x = 0; x < KEGA32X_VIDEO_WIDTH; ++x) {
+            const uint16_t color = decoded->colors[x];
+            const unsigned priority = (color >> 15) ^ decoded->priority_invert;
+            dst[x] = (line->md_transparent[x] | priority) ? bgr555_to_rgb565(color)
+                : (rgb ? rgb[x] : line->md_palette_rgb565[line->md_indices[x]]);
+        }
+        return;
+    }
+    /* H32: sample = 4*x + 2 on the quarter-H40 grid. The 32X origin
+     * is 13 units after MD, so the first three pixels are MD-only and
+     * (sample - 13) / 4 = x - 3 for all subsequent pixel centers. */
     for (x = 0; x < KEGA32X_VIDEO_WIDTH; ++x) {
-        const unsigned md_x = md_position(line, x);
-        unsigned x32 = x;
-        uint16_t color;
-        unsigned priority;
-        if (line->md_width == 256u) {
-            /* Quarter-H40 grid, sampled at EDCLK pixel centers. The 32X
-             * origin is 13 units after MD; guard before unsigned subtraction. */
-            const unsigned sample = 4u * x + 2u;
-            if (sample < 13u) {
-                dst[x] = rgb ? rgb[md_x] : line->md_palette_rgb565[line->md_indices[md_x]];
+        const unsigned md_x = (x * 4u + 2u) / 5u;
+        if (x >= 3) {
+            const uint16_t color = decoded->colors[x - 3];
+            const unsigned priority = (color >> 15) ^ decoded->priority_invert;
+            if (line->md_transparent[md_x] || priority) {
+                dst[x] = bgr555_to_rgb565(color);
                 continue;
             }
-            x32 = (sample - 13u) / 4u;
         }
-        color = decoded->colors[x32];
-        priority = ((color >> 15) & 1u) ^ decoded->priority_invert;
-        if (line->md_transparent[md_x] || priority)
-            dst[x] = bgr555_to_rgb565(color);
-        else
-            dst[x] = rgb ? rgb[md_x] : line->md_palette_rgb565[line->md_indices[md_x]];
+        dst[x] = rgb ? rgb[md_x] : line->md_palette_rgb565[line->md_indices[md_x]];
     }
 }
 

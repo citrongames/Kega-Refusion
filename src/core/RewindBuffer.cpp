@@ -1,6 +1,8 @@
 #include "RewindBuffer.h"
 #include "VideoFrameGeometry.h"
 #include <QtEndian>
+#include <QSemaphore>
+#include <thread>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -209,5 +211,80 @@ bool RewindBuffer::stepBack(QByteArray& state, QImage& frame, double& aspect, in
     state = currentState_; aspect = currentAspect_;
     if (input && !inputRuns_.empty()) *input = inputRuns_.back().state;
     if (auxiliary) *auxiliary = currentAuxiliary_;
+    return true;
+}
+
+struct RewindRecorder::Worker {
+    RewindBuffer& history;
+    QSemaphore ready, done;
+    QByteArray state, auxiliary;
+    MovieInput controls;
+    std::optional<InputDisplayState> display;
+    double aspect = 0;
+    bool twoFields = false, stop = false, success = true;
+    bool pending = false; // Accessed only by the emulation thread.
+    std::thread thread;
+
+    explicit Worker(RewindBuffer& buffer) : history(buffer), thread([this] {
+        for (;;) {
+            ready.acquire();
+            if (stop) return;
+            success = history.captureForReplay(state, aspect, controls,
+                                               display ? &*display : nullptr, twoFields, auxiliary);
+            state.clear();
+            auxiliary.clear();
+            done.release();
+        }
+    }) {}
+    void finish() {
+        if (!pending) return;
+        done.acquire();
+        pending = false;
+    }
+    ~Worker() {
+        finish();
+        stop = true;
+        ready.release();
+        thread.join();
+    }
+};
+
+RewindRecorder::RewindRecorder() = default;
+RewindRecorder::~RewindRecorder() = default;
+
+RewindBuffer& RewindRecorder::buffer() {
+    if (worker_) worker_->finish();
+    return buffer_;
+}
+
+bool RewindRecorder::hasHistory() const {
+    return (worker_ && worker_->pending) || buffer_.size() != 0;
+}
+
+void RewindRecorder::clear() {
+    worker_.reset();
+    buffer_.clear();
+}
+
+bool RewindRecorder::queueReplay(const QByteArray& state, double aspect, const MovieInput& controls,
+                                 const InputDisplayState* input, bool twoFields, const QByteArray& auxiliary) {
+    if (!worker_) {
+        try {
+            worker_ = std::make_unique<Worker>(buffer_);
+        } catch (const std::system_error&) {
+            return buffer_.captureForReplay(state, aspect, controls, input, twoFields, auxiliary);
+        }
+    }
+    auto& w = *worker_;
+    w.finish();
+    if (!w.success || state.isEmpty()) return false;
+    w.state = state;
+    w.aspect = aspect;
+    w.controls = controls;
+    w.display = input ? std::optional<InputDisplayState>(*input) : std::nullopt;
+    w.twoFields = twoFields;
+    w.auxiliary = auxiliary;
+    w.pending = true;
+    w.ready.release();
     return true;
 }

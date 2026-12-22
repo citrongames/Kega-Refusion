@@ -37,6 +37,9 @@ size_t kega32x_state_encoded_size(void);
  * Decode requires the exact encoded size; trailing bytes/unknown versions/reserved bits
  * are rejected. RAM bytes have no extra checksum: the enclosing save/rewind
  * container provides its integrity protection. No heap allocation occurs. */
+/* Encode a stopped machine directly without staging a 512 KiB RAM copy. */
+int kega32x_machine_encode_state(const Kega32xMachine *, void *output, size_t capacity);
+int kega32x_state_encode_parts(const Kega32xControlState *, const Kega32xMemory *, void *output, size_t capacity);
 int kega32x_state_encode(const Kega32xMachineState *, void *output, size_t capacity);
 int kega32x_state_decode(Kega32xMachineState *, const void *input, size_t size);
 #ifdef __cplusplus

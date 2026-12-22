@@ -3,6 +3,7 @@
 #include "MovieTape.h"
 #include "StatePatch.h"
 #include <optional>
+#include <memory>
 #include <QByteArray>
 #include <QImage>
 #include <deque>
@@ -65,4 +66,21 @@ private:
     bool enabled_ = false;
     bool currentTwoFields_ = false;
     qsizetype byteLimit_, bytesUsed_ = 0;
+};
+
+// The session can hand off one immutable checkpoint at a time. All access to
+// the chain (including a rewind immediately after capture) joins that job.
+class RewindRecorder final {
+public:
+    RewindRecorder();
+    ~RewindRecorder();
+    RewindBuffer& buffer();
+    bool hasHistory() const;
+    void clear();
+    bool queueReplay(const QByteArray& state, double aspect, const MovieInput& controls,
+                     const InputDisplayState* input, bool twoFields, const QByteArray& auxiliary);
+private:
+    struct Worker;
+    RewindBuffer buffer_;
+    std::unique_ptr<Worker> worker_;
 };

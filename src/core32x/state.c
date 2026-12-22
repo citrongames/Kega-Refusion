@@ -209,13 +209,19 @@ static void memory_read(Wire *w,Kega32xMemory *m)
 }
 int kega32x_state_encode(const Kega32xMachineState *s,void *output,size_t capacity)
 {
+    return s && output && !overlap(s,sizeof(*s),output,WIRE_BYTES) &&
+        kega32x_state_encode_parts(&s->control,&s->memory,output,capacity);
+}
+int kega32x_state_encode_parts(const Kega32xControlState *source,const Kega32xMemory *memory,
+                              void *output,size_t capacity)
+{
     Kega32xControlState control;Wire w;uint32_t version=3,length=WIRE_BYTES-WIRE_HEADER,vint,zero=0;
-    if(!s || !output || capacity<WIRE_BYTES || !kega32x_control_state_validate(&s->control) ||
-       overlap(s,sizeof(*s),output,WIRE_BYTES))return 0;
-    control=s->control;vint=control.bus.vint_armed;memcpy(output,magic,8);
+    if(!source || !memory || !output || capacity<WIRE_BYTES || !kega32x_control_state_validate(source) ||
+       overlap(source,sizeof(*source),output,WIRE_BYTES) || overlap(memory,sizeof(*memory),output,WIRE_BYTES))return 0;
+    control=*source;vint=control.bus.vint_armed;memcpy(output,magic,8);
     /* V2 uses one reserved header word without shifting the existing payload. */
     w=(Wire){output,NULL,8,WIRE_BYTES,0};u32(&w,&version);u32(&w,&length);u32(&w,&vint);u32(&w,&zero);
-    control_wire(&w,&control);memory_write(&w,&s->memory);cache_wire(&w,&control);assert(w.position==WIRE_BYTES);return 1;
+    control_wire(&w,&control);memory_write(&w,memory);cache_wire(&w,&control);assert(w.position==WIRE_BYTES);return 1;
 }
 int kega32x_state_decode(Kega32xMachineState *s,const void *input,size_t size)
 {

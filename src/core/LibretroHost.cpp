@@ -1273,8 +1273,9 @@ bool LibretroHost::hardReset(QString& error, bool applyPending) {
     restoreDebugHooks(true);
     return true;
 }
+bool LibretroHost::has32x() const { return loaded_ && api_->features && (api_->features() & 2u); }
 Cheats::Platform LibretroHost::cheatPlatform() const {
-    const bool x32 = loaded_ && api_->features && (api_->features() & 2u);
+    const bool x32 = has32x();
     if (isCd()) return x32 ? Cheats::Platform::Cd32x : Cheats::Platform::SegaCd;
     if (x32) return Cheats::Platform::Sega32x;
     return contentExtension_ == "sms" || contentExtension_ == "gg" || contentExtension_ == "sg"

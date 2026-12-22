@@ -43,6 +43,7 @@ public:
     // Share the exact loaded bytes with the transfer worker, without another copy.
     QByteArray patchedRomForTransfer() const { return appliedPatches_.isEmpty() ? QByteArray{} : content_; }
 
+    bool has32x() const;
     bool isCd() const { return loaded_ && !discs_.isEmpty(); }
     bool isMegaLd() const { return loaded_ && megaLd_; }
     bool isSC3000() const { return loaded_ && scProfile_; }

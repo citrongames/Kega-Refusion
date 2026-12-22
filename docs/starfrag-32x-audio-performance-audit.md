@@ -250,3 +250,46 @@ A longer reversed-order wwf repeat (3600 frames) gives 407.49 before and 412.72 
 A longer reversed-order night repeat (2400 frames) gives 444.67 before and 439.62 after, with identical video/PCM.
 
 Windows release binaries were installed in `testbuild`; all 526 package-manifest hashes were verified. User data was retained. No release/version bump is part of this fix.
+
+## Android follow-up on Redmi Note 7
+
+The baseline was `ecfd2f1` with the AArch64 SH-2 recompiler active. During
+Starfrag 1.0.0 split-screen play on Outpost Alpha, the emulation thread used
+a full CPU core. Frequent short SH-2 runs while polling the framebuffer and
+communication registers made dispatch and peripheral checks expensive.
+Recording rewind history also serialized and compressed a 1,574,263-byte
+checkpoint on that thread every frame.
+
+- Index the recompiler dispatch cache by instruction, keep cache-through
+  MMIO reads on the host bus, and reuse peripheral deadlines while waiting
+  for PWM DMA. A shared FIFO still requires polling because its contents
+  can change independently. No CPU synchronization intervals were relaxed.
+- Decode packed pixel pairs together, specialize the 320-pixel mix and
+  encode stopped 32X RAM directly into the existing wire format.
+- Skip unchanged spans in rewind deltas in bulk. Local 32X on Android
+  compresses at most one completed checkpoint on a worker. Reading,
+  branching or resetting the history fences the worker. Core execution,
+  input, scripts and state capture stay on the emulation thread.
+
+For the controlled ARM64 run, load the same frame-600 state, warm up for
+90 frames and measure the next 300 on one performance core. Hash every
+video row and PCM buffer and serialize at the end. Throughput rose from
+56.7 to 64.3 frames/s. The video, PCM (220,785 stereo frames) and final
+state checksums matched. In a separate 200-frame serial benchmark the mean
+capture cost fell from 1.155 to 0.929 ms and delta encoding from 2.474 to
+1.741 ms, before overlapping compression with emulation.
+
+SurfaceFlinger presentation timestamps on the 60 Hz device with touch
+controls and rewind enabled gave the following live samples. CPU opponents
+and match timing varied between runs. These are short observations, not a
+guarantee of sustained full speed.
+
+| APK | Seconds | Presented frames/s | Intervals over 25 ms |
+| --- | ---: | ---: | ---: |
+| Baseline | 9.02 | 40.80 | 102 / 368 |
+| Updated, first sample | 8.45 | 57.50 | 21 / 486 |
+| Updated, second sample | 8.55 | 55.54 | 38 / 475 |
+
+Linux core comparisons through frame 1079 matched video and PCM checksums
+on Starfrag, Darxide (PAL), Doom, After Burner Complete, WWF Raw and
+Mortal Kombat II. The phone measurement covers Starfrag only.
