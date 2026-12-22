@@ -518,7 +518,11 @@ static signed char reg_map_host[HOST_REGS];
 static guest_reg_t guest_regs[SH2_REGS];
 
 // generated functions called from C, to be called only through host_call()
+#if defined(__aarch64__)
+static void (*sh2_drc_entry)(SH2 *sh2, void *target);
+#else
 static void REGPARM(1) (*sh2_drc_entry)(SH2 *sh2);
+#endif
 #ifdef DRC_SR_REG
 void REGPARM(1) (*sh2_drc_save_sr)(SH2 *sh2);
 void REGPARM(1) (*sh2_drc_restore_sr)(SH2 *sh2);
@@ -3328,6 +3332,12 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
   static struct linkage blx_targets[MAX_LOCAL_BRANCHES];
   int blx_target_count = 0;
 
+#if defined(__aarch64__)
+  // AArch64: keep the common cache-hit path contiguous. Every guard still
+  // checks its own set, tag and executed words and returns to the same PC.
+  static struct cache_miss { u8 *jump; u32 pc, words, saved; } misses[BLOCK_INSN_LIMIT];
+  int miss_count = 0;
+#endif
   static u8 op_flags[BLOCK_INSN_LIMIT];
 
   enum flg_states { FLG_UNKNOWN, FLG_UNUSED, FLG_0, FLG_1 };
@@ -3638,10 +3648,16 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
       {
         if (blx_target_count < ARRAY_SIZE(blx_targets)) {
           // exit via stub in blx table (saves some 1-3 insns in the main flow)
+#ifdef emith_jump_negative_patchable
+          blx_targets[blx_target_count++] =
+              (struct linkage) { .pc = pc, .ptr = tcache_ptr, .mask = 0x1 };
+          emith_jump_negative_patchable(sr);
+#else
           emith_cmp_r_imm(sr, 0);
           blx_targets[blx_target_count++] =
               (struct linkage) { .pc = pc, .ptr = tcache_ptr, .mask = 0x1 };
           emith_jump_cond_patchable(DCOND_LT, tcache_ptr);
+#endif
         } else {
           // blx table full, must inline exit code
           tmp = rcache_get_tmp_arg(0);
@@ -3715,8 +3731,19 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
       emit_sync_t_to_sr();
       tmp2 = rcache_get_tmp();
       emith_ctx_read(tmp2, (int)kega_sh2_cache_tag_offset()+((pc>>4)&63)*4);
+#if defined(__aarch64__)
+      // Valid tags have zero top nibble. A suffix of the eight words
+      // thus fits one wrapping AND immediate. Invalid tags fail bit 19.
+      if (cache_mask != 0xff)
+        emith_and_r_imm(tmp2,0xfffffu|(cache_mask<<20)|((cache_mask&0x80)?0xf0000000u:0));
+#else
       emith_and_r_imm(tmp2,0xfffffu|(cache_mask<<20));
+#endif
       emith_cmp_r_imm(tmp2,(pc>>10)|(cache_mask<<20));
+#if defined(__aarch64__)
+      misses[miss_count++] = (struct cache_miss){ tcache_ptr, pc, cache_mask, rcache_used_hregs_mask() };
+      emith_jump_cond_patchable(DCOND_NE, tcache_ptr);
+#else
       EMITH_JMP_START(DCOND_EQ);
       tmp = rcache_used_hregs_mask();
       emith_save_caller_regs(tmp);
@@ -3726,6 +3753,7 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
       emith_abicall(kega_drc_cache_fetch);
       emith_restore_caller_regs(tmp);
       EMITH_JMP_END(DCOND_EQ);
+#endif
       rcache_free_tmp(tmp2);
     }
 
@@ -5338,6 +5366,20 @@ end_op:
   emit_branch_linkage_code(sh2, block, tcache_id, branch_targets,
                       branch_target_count, blx_targets, blx_target_count);
 
+#if defined(__aarch64__)
+  for (int n = 0; n < miss_count; ++n) {
+    const struct cache_miss *miss = &misses[n];
+    emith_jump_patch(miss->jump, tcache_ptr, NULL);
+    emith_save_caller_regs(miss->saved);
+    emith_pass_arg_r(0, CONTEXT_REG);
+    emith_pass_arg_imm(1, miss->pc);
+    emith_pass_arg_imm(2, miss->words);
+    emith_abicall(kega_drc_cache_fetch);
+    emith_restore_caller_regs(miss->saved);
+    emith_jump(miss->jump + emith_jump_patch_size());
+  }
+#endif
+
   emith_flush();
   do_host_disasm(tcache_id);
 
@@ -5686,6 +5728,13 @@ static void sh2_generate_utils(void)
   emith_sh2_drc_entry();
   emith_move_r_r_ptr(CONTEXT_REG, arg0); // move ctx, arg0
   emit_do_static_regs(0, arg2);
+#if defined(__aarch64__)
+  // x1 still holds the validated branch-cache hit, or NULL for IRQ/dispatch.
+  emith_tst_r_r_ptr(arg1, arg1);
+  EMITH_SJMP_START(DCOND_EQ);
+  emith_jump_reg(arg1);
+  EMITH_SJMP_END(DCOND_EQ);
+#endif
   emith_call(sh2_drc_test_irq);
   emith_ctx_read(arg0, SHR_PC * 4);
   emith_jump(sh2_drc_dispatcher);
@@ -5870,7 +5919,19 @@ int sh2_execute_drc(SH2 *sh2c, int cycles)
 #endif
 
   sh2c->state |= SH2_IN_DRC;
+#if defined(__aarch64__)
+  // Reuse the branch cache checked for idle loops by kega_drc_execute.
+  // Never jump past an IRQ. No host callback or translation occurs between
+  // sampling the tag and entering the block, including on nested execution.
+  unsigned slot = (sh2c->pc >> 1) & (ARRAY_SIZE(sh2c->branch_cache) - 1);
+  void *target = NULL;
+  if (sh2c->branch_cache[slot].pc == sh2c->pc && !sh2c->test_irq &&
+      sh2c->pending_level <= (int)((sh2c->sr >> I_SHIFT) & 15))
+    target = sh2c->branch_cache[slot].code;
+  host_call(sh2_drc_entry, (SH2 *, void *))(sh2c, target);
+#else
   host_call(sh2_drc_entry, (SH2 *))(sh2c);
+#endif
   sh2c->state &= ~SH2_IN_DRC;
 
   // TODO: irq cycles

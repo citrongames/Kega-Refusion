@@ -436,6 +436,37 @@ static void hot_nested_peer(void) {
     kega_sh2_drc_disable();
     Fixture *all[]={a,b,pr,pf};for(unsigned n=0;n<4;n++){kega_sh2_destroy(all[n]->cpu);free(all[n]);}
 }
+/* Resume at every word of several cache lines, first cold, then hot.
+ * Each exit stub must preserve the exact instruction boundary, including
+ * both sides of the delay slot at the end of the last line. */
+static void cached_resume_points(void) {
+    Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
+    assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
+    for(unsigned j=0;j<2;j++) {
+        Fixture *f=j?b:a;
+        for(unsigned n=0;n<30;n++)put(f,0x100+n*2,0x7001); /* ADD #1,R0 */
+        put(f,0x13c,0xafe0); /* BRA 0x100 */
+        put(f,0x13e,0x7102); /* ADD #2,R1 */
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=BASE+0x100;st.peri_regs[0x90/4]=0x100;
+        assert(kega_sh2_set_state(f->cpu,&st));
+    }
+    assert(kega_sh2_drc_enable(b->cpu,peer->cpu));
+    for(unsigned n=0;n<96;n++) {
+        unsigned budget=n<62?1:1+n%17;
+        assert(kega_sh2_run(a->cpu,budget)==kega_sh2_run(b->cpu,budget));
+        compare(a,b);
+        KegaSh2State x,y;assert(kega_sh2_get_state(a->cpu,&x) && kega_sh2_get_state(b->cpu,&y));
+        assert(!memcmp(x.cache_tags,y.cache_tags,sizeof(x.cache_tags)));
+        assert(!memcmp(x.cache_lru,y.cache_lru,sizeof(x.cache_lru)));
+        assert(!memcmp(x.data_array,y.data_array,sizeof(x.data_array)));
+    }
+    KegaSh2DrcStats stats;kega_sh2_drc_get_stats(&stats);
+    assert(stats.jit_calls[0]==96 && !stats.fallback_interpreter_calls[0]);
+    kega_sh2_drc_disable();
+    kega_sh2_destroy(a->cpu);kega_sh2_destroy(b->cpu);kega_sh2_destroy(peer->cpu);
+    free(a);free(b);free(peer);
+}
 static void cache_replacement(void) {
     Fixture *a=malloc(sizeof(*a)),*b=malloc(sizeof(*b)),*peer=malloc(sizeof(*peer));
     assert(a&&b&&peer);setup(a,false);setup(b,false);setup(peer,true);
@@ -619,7 +650,7 @@ static void cache_mode_literal_reuse(void) {
 
 int main(void) {
     cache_mode_literal_reuse();cache_mode_transitions();cached_literal_write_loop();cached_future_instruction_write();
-    cache_alias_tas();private_cached_code();cache_replacement();hot_nested_peer();
+    cached_resume_points();cache_alias_tas();private_cached_code();cache_replacement();hot_nested_peer();
     hardware_cache();cached_self_modification();
     rom_page_reads();
     assert(kega_sh2_drc_cache_capacity()==4u*1024*1024);

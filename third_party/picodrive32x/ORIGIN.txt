@@ -79,3 +79,8 @@ separate writable and executable mappings, absolute helper calls via x16,
 and a register allocation that leaves Android's x18 untouched. Clang builds
 reserve x28 for SH-2 SR in callbacks that use it. Adaptations also cover
 immediate comparisons and effective-address handling across read callbacks.
+
+ARM64 also uses scaled context accesses, a single stack frame per SH-2
+entry, and a checked branch-cache target when no IRQ needs service.
+Instruction-cache misses use out-of-line stubs. The inline guards retain
+the PC, executed-word mask and cycle checks at the original boundaries.

@@ -281,7 +281,7 @@ enum { XT_UXTW=0x4, XT_UXTX=0x6, XT_LSL=0x7, XT_SXTW=0xc, XT_SXTX=0xe };
 #define A64_ADRXLIT_IMM(rd, offs21) \
 	A64_INSN(0x8,(offs21)&3,0x0,_,_,_,_,(offs21) >> 2,rd)
 
-// load/store indexed base. Only the signed unscaled variant is used here.
+// load/store indexed base. The unsigned 12-bit form scales by the access width.
 
 enum { LT_ST, LT_LD, LT_LDSX, LT_LDS };
 enum { AM_B=0x1, AM_H=0x3, AM_W=0x5, AM_X=0x7 };
@@ -873,10 +873,13 @@ static void emith_log_imm(int op, int wx, int rd, int rn, u32 imm)
 	emith_split64(dlo, dhi); \
 } while (0)
 
-// load/store. offs has 9 bits signed, hence larger offs may use a temp
+// Large aligned context offsets (e.g. MRU tags) fit one scaled LDR/STR.
 static void emith_ldst_offs(int sz, int rd, int rn, int o9, int ld, int mode)
 {
-	if (o9 >= -256 && o9 < 256) {
+	const unsigned scale = sz >> 1;
+	if (mode == AM_IDX && (unsigned)o9 < (4096u << scale) && !(o9 & ((1u << scale)-1))) {
+		EMIT(A64_INSN(0xc, sz, 4 | ld, _, _, _, o9 >> scale, rn, rd));
+	} else if (o9 >= -256 && o9 < 256) {
 		EMIT(A64_OP_LDST(sz, ld, A64_LDST_AM(0,_,o9), mode, rn, rd));
 	} else if (mode == AM_IDXPRE) {
 		emith_add_r_r_ptr_imm(rn, rn, o9);
@@ -1030,10 +1033,16 @@ static void emith_ldst_offs(int sz, int rd, int rn, int o9, int ld, int mode)
 #define emith_jump_cond_inrange(target) \
 	!(((u8 *)target - (u8 *)tcache_ptr + 0x100000) >> 21)
 
+// TBNZ Wsr, #31, exit. The count occupies the signed high bits of SR.
+#define emith_jump_negative_patchable(sr) EMIT(0x37f80000u | (sr))
+
 #define emith_jump_patch(ptr, target, pos) do { \
 	u32 *ptr_ = (u32 *)ptr; \
 	u32 disp_ = (u8 *)target - (u8 *)ptr, mask_; \
-	if ((*ptr_ & 0xff000000) == 0x54000000) \
+	if ((*ptr_ & 0xfff80000u) == 0x37f80000u) { \
+		if (disp_ + 0x8000u >= 0x10000u) cancel_translation(); \
+		mask_ = 0xfff8001fu; disp_ <<= 5; \
+	} else if ((*ptr_ & 0xff000000) == 0x54000000) \
 		mask_ = 0xff00001f, disp_ <<= 5; /* B.cond, range 21 bit */ \
 	else	mask_ = 0xfc000000;		 /* B[L], range 28 bit */ \
 	EMIT_PTR(ptr_, (*ptr_ & mask_) | ((disp_ >> 2) & ~mask_)); \
@@ -1126,22 +1135,18 @@ static void emith_ldst_offs(int sz, int rd, int rn, int o9, int ld, int mode)
 
 
 // SH2 drc specific
+// Keep one aligned save area. Updating SP once per direction removes
+// the chain of stack dependencies on short SH-2 execution slices.
 #define emith_sh2_drc_entry() do { \
-	emith_push2(LR, FP); \
-	emith_push2(28, 27); \
-	emith_push2(26, 25); \
-	emith_push2(24, 23); \
-	emith_push2(22, 21); \
-	emith_push2(20, 19); \
+    EMIT(A64_LDSTPX_IMM(SP, LR, FP, -96, LT_ST, AM_IDXPRE)); \
+    for (int n = 0; n < 5; ++n) \
+        EMIT(A64_LDSTPX_IMM(SP, 19+2*n, 20+2*n, 16+16*n, LT_ST, AM_IDXREG)); \
 } while (0)
 #define emith_sh2_drc_exit() do { \
-	emith_pop2(20, 19); \
-	emith_pop2(22, 21); \
-	emith_pop2(24, 23); \
-	emith_pop2(26, 25); \
-	emith_pop2(28, 27); \
-	emith_pop2(LR, FP); \
-	emith_ret(); \
+    for (int n = 0; n < 5; ++n) \
+        EMIT(A64_LDSTPX_IMM(SP, 19+2*n, 20+2*n, 16+16*n, LT_LD, AM_IDXREG)); \
+    EMIT(A64_LDSTPX_IMM(SP, LR, FP, 96, LT_LD, AM_IDXPOST)); \
+    emith_ret(); \
 } while (0)
 
 // NB: assumes a is in arg0, tab, func and mask are temp
