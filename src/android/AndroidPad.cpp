@@ -63,6 +63,7 @@ void JNICALL documentEvent(JNIEnv*,jclass,jstring value,jstring displayName,jboo
 AndroidPad::AndroidPad(GameView* view, InputManager* input, GamepadMenu* menu,QSettings& settings)
     : QWidget(view),view_(view),input_(input),menu_(menu),settings_(settings) {
     menu_->setTouchInterface();
+    connect(view_,&GameView::paintTouchControls,this,&AndroidPad::paintControls,Qt::DirectConnection);
     setAttribute(Qt::WA_AcceptTouchEvents);
     setAttribute(Qt::WA_ContentsMarginsRespectsSafeArea);
     setFocusPolicy(Qt::NoFocus);
@@ -189,7 +190,7 @@ void AndroidPad::deviceEvent(int id,int control,int value,const QString& name) {
         devices_.remove(id);
         if (devices_.isEmpty() && receiver) {
             physical_=false;
-            update();
+            view_->refreshOverlay();
             if (isVisible()) emit openMenu();
         }
         return;
@@ -208,7 +209,7 @@ void AndroidPad::deviceEvent(int id,int control,int value,const QString& name) {
     }
     if (!physical_ && !touch_ && (control<32 ? value!=0 : std::abs(value)>16000)) {
         physical_=true;
-        update();
+        view_->refreshOverlay();
     }
 }
 
@@ -332,7 +333,7 @@ void AndroidPad::release() {
     touch_=0;
     input_->setMobileButtons(0);
     emit view_->analogPointerReset();
-    update();
+    view_->refreshOverlay();
 }
 bool AndroidPad::showButtons() const { return editing_ || mode_==1 || (!mode_ && !physical_); }
 
@@ -367,6 +368,7 @@ bool AndroidPad::event(QEvent* e) {
         e->type()==QEvent::Move || e->type()==QEvent::DevicePixelRatioChange) {
         const bool handled=QWidget::event(e);
         syncPadArea();
+        view_->refreshOverlay();
         return handled;
     }
     if (e->type() == QEvent::TouchCancel) {
@@ -396,7 +398,7 @@ bool AndroidPad::event(QEvent* e) {
                 const auto actual=layout.offset(dragGroup_);
                 positions_[dragGroup_]=actual+QPointF(delta.x()/width(),delta.y()/height());
                 lastPointer_=pos;
-                update();
+                view_->refreshOverlay();
             }
             if (point.state()==QEventPoint::Released) {
                 dragId_=-1;
@@ -434,7 +436,7 @@ void AndroidPad::gameTouch(int generation,const TouchFrame& frame) {
         if (physical_ && !mode_ && pressed) {
             physical_=false;
             wakeFinger_=id;
-            update();
+            view_->refreshOverlay();
             return 0;
         }
         if (id!=pointerFinger_ && showButtons()) {
@@ -446,59 +448,99 @@ void AndroidPad::gameTouch(int generation,const TouchFrame& frame) {
     if (touch_!=next) {
         touch_=next;
         input_->setMobileButtons(touch_,buttonPlayer());
-        update();
+        view_->refreshOverlay();
     }
     if (open) emit openMenu();
 }
 
-void AndroidPad::paintEvent(QPaintEvent*) {
+void AndroidPad::paintControls(QPainter& canvas) {
+    if (!isVisible()) return;
     const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice(),contentsMargins());
     const auto u = layout.unit;
-    QPainter p(this);
-    p.setRenderHint(QPainter::Antialiasing);
-    auto style = [&](bool held) {
-        p.setPen(QPen(held ? QColor(111,239,250) : QColor(230,246,255,170),1.5));
-        p.setBrush(held ? QColor(27,139,157,205) : QColor(10,21,32,115));
+    const auto dpr = devicePixelRatioF();
+    if (u != cachedUnit_ || dpr != cachedDpr_ || opacity_ != cachedOpacity_ || cachedFont_ != font()) {
+        controls_ = {};
+        cachedUnit_=u;
+        cachedDpr_=dpr;
+        cachedOpacity_=opacity_;
+        cachedFont_=font();
+    }
+    // Keep antialiased artwork local to each key. Changing a button only
+    // selects another texture, never a new full-screen backing store.
+    auto draw = [&](int slot,bool held,QPointF center,QSizeF size,auto paint) {
+        auto& image=controls_[slot][held];
+        if (image.isNull()) {
+            image=QImage(qCeil((size.width()+4)*dpr),qCeil((size.height()+4)*dpr),
+                         QImage::Format_ARGB32_Premultiplied);
+            if (image.isNull()) return;
+            image.setDevicePixelRatio(dpr);
+            image.fill(Qt::transparent);
+            QPainter p(&image);
+            p.translate(image.width()/(2*dpr),image.height()/(2*dpr));
+            p.setRenderHint(QPainter::Antialiasing);
+            if (slot != 10) p.setOpacity(opacity_*.01);
+            p.setPen(QPen(held ? QColor(111,239,250) : QColor(230,246,255,170),1.5));
+            p.setBrush(held ? QColor(27,139,157,205) : QColor(10,21,32,115));
+            paint(p);
+        }
+        canvas.drawImage(center-QPointF(image.width()/(2*dpr),image.height()/(2*dpr)),image);
     };
-    style(false);
-    p.save();
-    if (corner_) { p.translate(width(),0); p.scale(-1,1); }
-    p.drawEllipse(QPointF(),58,58);
-    for (int x : {16,26}) p.fillRect(x,15,5,19,Qt::white);
-    p.restore();
+    canvas.save();
+    canvas.setClipRect(rect(),Qt::IntersectClip);
+    canvas.save();
+    if (corner_) { canvas.translate(width(),0); canvas.scale(-1,1); }
+    draw(10,false,{0,0},{116,116},[](QPainter& p) {
+        p.drawEllipse(QPointF(),58,58);
+        for (int x : {16,26}) p.fillRect(x,15,5,19,Qt::white);
+    });
+    canvas.restore();
     if(editing_) {
-        p.fillRect(rect(),QColor(0,0,0,75));
-        p.setPen(Qt::white);
-        p.drawText(rect().adjusted(60,4,-60,0),Qt::AlignTop|Qt::AlignHCenter|Qt::TextWordWrap,
+        canvas.fillRect(rect(),QColor(0,0,0,75));
+        canvas.setFont(font());
+        canvas.setPen(Qt::white);
+        canvas.drawText(rect().adjusted(60,4,-60,0),Qt::AlignTop|Qt::AlignHCenter|Qt::TextWordWrap,
             Localization::text(QStringLiteral("Перетащите группы кнопок. Для сохранения нажмите паузу.")));
     }
-    if (!showButtons()) return;
-    p.setOpacity(opacity_*.01);
-    if (layout.directional()) p.drawEllipse(layout.pad,1.42*u,1.42*u);
-    for (int i=0; layout.directional() && i<4; ++i) {
-        p.save();
-        p.translate(layout.pad);
-        p.rotate(i*90);
-        const int bits[] = {4,7,5,6};
-        style(touch_ & (1u << bits[i]));
-        p.drawRoundedRect(QRectF(-.38*u,-1.27*u,.76*u,.88*u),u*.14,u*.14);
-        p.setPen(QPen(Qt::white,2));
-        p.drawLine(QPointF(-.16*u,-.76*u),QPointF(0,-.94*u));
-        p.drawLine(QPointF(.16*u,-.76*u),QPointF(0,-.94*u));
-        p.restore();
+    if (!showButtons()) { canvas.restore(); return; }
+    if (layout.directional()) {
+        draw(8,false,layout.pad,{2.84*u,2.84*u},[&](QPainter& p) {
+            p.drawEllipse(QPointF(),1.42*u,1.42*u);
+        });
+        canvas.save();
+        canvas.translate(layout.pad);
+        for (int bit : {4,7,5,6}) {
+            draw(9,touch_ & (1u<<bit),{0,-.83*u},{.76*u,.88*u},[&](QPainter& p) {
+                p.drawRoundedRect(QRectF(-.38*u,-.44*u,.76*u,.88*u),u*.14,u*.14);
+                p.setPen(QPen(Qt::white,2));
+                p.drawLine(QPointF(-.16*u,.07*u),QPointF(0,-.11*u));
+                p.drawLine(QPointF(.16*u,.07*u),QPointF(0,-.11*u));
+            });
+            canvas.rotate(90);
+        }
+        canvas.restore();
     }
-    for (const auto& k : layout.buttons) {
-        if (!layout.active(k.id,input_->sixButton(buttonPlayer()))) continue;
-        const QRectF box = layout.bounds(k);
-        style(touch_ & (1u << k.id));
-        p.drawRoundedRect(box,box.height()/2,box.height()/2);
-        QFont label = font();
-        label.setPixelSize(int(box.height()*.39));
-        label.setBold(true);
-        p.setFont(label);
-        p.setPen(Qt::white);
-        p.drawText(box,Qt::AlignCenter,QString::fromUtf8(k.text));
+    const bool six=input_->sixButton(buttonPlayer());
+    for (int i=0; i<int(layout.buttons.size()); ++i) {
+        const auto& k=layout.buttons[i];
+        if (!layout.active(k.id,six)) continue;
+        if (cachedLabels_[i]!=k.text) {
+            controls_[i]={};
+            cachedLabels_[i]=k.text;
+        }
+        auto box=layout.bounds(k);
+        const auto center=box.center();
+        box.moveCenter({});
+        draw(i,touch_ & (1u<<k.id),center,box.size(),[&](QPainter& p) {
+            p.drawRoundedRect(box,box.height()/2,box.height()/2);
+            QFont label = font();
+            label.setPixelSize(int(box.height()*.39));
+            label.setBold(true);
+            p.setFont(label);
+            p.setPen(Qt::white);
+            p.drawText(box,Qt::AlignCenter,QString::fromUtf8(k.text));
+        });
     }
+    canvas.restore();
 }
 void AndroidPad::configureMenu(QMenu* menu) {
     auto addChoice = [&](const QString& name, const QString& key, int& chosen,
@@ -513,7 +555,7 @@ void AndroidPad::configureMenu(QMenu* menu) {
             connect(action,&QAction::triggered,this,[this,key,&chosen,value=option.second] {
                 chosen=value;
                 settings_.setValue(key,value);
-                update();
+                view_->refreshOverlay();
             });
         }
     };
@@ -540,6 +582,6 @@ void AndroidPad::configureMenu(QMenu* menu) {
     menu->addAction(Localization::text(QStringLiteral("Сбросить расположение кнопок")),this,[this]{
         settings_.remove("touch/layout");
         positions_={};
-        update();
+        view_->refreshOverlay();
     });
 }

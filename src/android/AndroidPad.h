@@ -1,5 +1,6 @@
 #pragma once
 #include <QWidget>
+#include <QImage>
 #include <QElapsedTimer>
 #include <QTimer>
 #include "MenuGesture.h"
@@ -41,8 +42,14 @@ signals:
 protected:
     bool eventFilter(QObject*,QEvent*) override;
     bool event(QEvent*) override;
-    void paintEvent(QPaintEvent*) override;
 private:
+    void paintControls(QPainter&);
+    // Eight keys, the pad disc, one rotatable arrow and the pause corner.
+    std::array<std::array<QImage,2>,11> controls_;
+    qreal cachedUnit_=0, cachedDpr_=0;
+    int cachedOpacity_=-1;
+    QFont cachedFont_;
+    std::array<const char*,8> cachedLabels_{};
     struct Pad { _SDL_Joystick* stick=nullptr; int x=0,y=0; };
     QHash<int,Pad> devices_;
     GameView* view_;

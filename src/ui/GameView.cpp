@@ -1,6 +1,9 @@
 #include <QPointer>
 #include "i18n/Localization.h"
 #include "GameView.h"
+#ifdef Q_OS_ANDROID
+#include "GamepadMenu.h"
+#endif
 #include "OsdPalette.h"
 #include "BlarggKernel.h"
 #include "InputDisplayPainter.h"
@@ -204,6 +207,15 @@ protected:
         pipeline_ = std::move(next);
     }
     void paintGL() override {
+#ifdef Q_OS_ANDROID
+        // The menu owns an opaque background. Skip the game shader and its
+        // temporal history during menu animations, except for explicit grabs.
+        if (!owner_->capturingImage_ && owner_->gamepadOverlay_ && owner_->gamepadOverlay_->isVisible()) {
+            QPainter painter(this);
+            owner_->gamepadOverlay_->paintOverlay(painter);
+            return;
+        }
+#endif
         if (owner_->frame_.isNull() || !pipeline_) {
             QPainter painter(this);
             owner_->paintRaster(painter);
@@ -304,8 +316,13 @@ QImage GameView::captureImage() {
         image = shaderView_ && shaderView_->isVisible() && shaderView_->isValid()
             ? shaderView_->grabFramebuffer() : grab().toImage();
     }
+#ifdef Q_OS_ANDROID
+    // The framebuffer grab omitted the touch overlay even if the OSD is off.
+    repaintView();
+#else
     if (scriptOverlay_ || inputDisplayEnabled_ || std::any_of(std::begin(guns_), std::end(guns_),
                     [](const GunState& gun) { return gun.enabled; })) repaintView();
+#endif
     return image;
 }
 
@@ -784,6 +801,9 @@ void GameView::paintOverlays(QPainter& painter, const QRectF& presentedVideo) {
         }
     }
     paintCrosshairs(painter);
+#ifdef Q_OS_ANDROID
+    if (!capturingImage_) emit paintTouchControls(painter);
+#endif
 }
 
 void GameView::paintScriptOverlay(QPainter& painter, const QRectF& video) {
@@ -1569,7 +1589,22 @@ void GameView::paintEvent(QPaintEvent*) {
     paintOverlays(painter);
 }
 
+#ifdef Q_OS_ANDROID
+void GameView::setGamepadOverlay(GamepadMenu* menu) { gamepadOverlay_=menu; }
+bool GameView::drawsGamepadOverlay() const {
+    return shaderView_ && shaderView_->isVisible() && shaderView_->isValid();
+}
+#endif
 void GameView::repaintView() {
+#ifdef Q_OS_ANDROID
+    // The GL child already draws both video and OSD. Invalidating its parent
+    // also repaints and uploads the entire raster backing store, including
+    // unchanged touch controls. Let Qt reuse it between input changes.
+    if (shaderView_ && shaderView_->isVisible()) {
+        shaderView_->update();
+        return;
+    }
+#endif
     QWidget::update();
     if (shaderView_) shaderView_->update();
 }

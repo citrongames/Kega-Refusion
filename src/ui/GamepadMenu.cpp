@@ -1,4 +1,7 @@
 #include "GamepadMenu.h"
+#ifdef Q_OS_ANDROID
+#include "GameView.h"
+#endif
 #include "input/InputManager.h"
 #include "GamepadLibrary.h"
 #include "OsdPalette.h"
@@ -42,6 +45,10 @@ int touchArrowWidth(const QRect& row) { return std::min(row.width()/4,std::max(4
 
 
 GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
+#ifdef Q_OS_ANDROID
+    gameView_=qobject_cast<GameView*>(parent);
+    if (gameView_) gameView_->setGamepadOverlay(this);
+#endif
     setObjectName(QStringLiteral("gamepadMenu"));
     slide_.setParent(this);slide_.setObjectName(QStringLiteral("gamepadMenuSlide"));
     slide_.setDuration(160);slide_.setStartValue(0.0);slide_.setEndValue(1.0);
@@ -666,9 +673,29 @@ void GamepadMenu::wheelEvent(QWheelEvent* event) {
     if (event->angleDelta().y()) navigate(event->angleDelta().y()>0 ? MenuNavigation::Up : MenuNavigation::Down, true);
     event->accept();
 }
+#ifdef Q_OS_ANDROID
+bool GamepadMenu::usesGameSurface() const {
+    return gameView_ && gameView_->drawsGamepadOverlay();
+}
+void GamepadMenu::update() {
+    if (usesGameSurface()) gameView_->refreshOverlay();
+    else QWidget::update();
+}
+void GamepadMenu::paintOverlay(QPainter& painter) {
+    if (auto* browser=activeBrowser()) browser->paintPage(painter);
+    else paintMenu(painter);
+}
+#endif
 void GamepadMenu::paintEvent(QPaintEvent*) {
+#ifdef Q_OS_ANDROID
+    if (usesGameSurface()) { update(); return; }
+#endif
+    QPainter painter(this);
+    paintMenu(painter);
+}
+void GamepadMenu::paintMenu(QPainter& p) {
     textScroll_.beginPaint();const auto scrollPaint=qScopeGuard([this]{textScroll_.endPaint();});
-    QPainter p(this); p.setRenderHint(QPainter::Antialiasing);
+    p.setRenderHint(QPainter::Antialiasing);
     const bool dark = darkTheme();
     const QColor panel = dark ? OsdPalette::panel() : QColor(245,248,251,250);
     const QColor text = dark ? OsdPalette::text() : QColor(23,39,55);

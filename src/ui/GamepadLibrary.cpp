@@ -746,6 +746,7 @@ void GamepadLibrary::hideEvent(QHideEvent*){
     finishTouchScroll();
 #ifdef Q_OS_ANDROID
     closeTouchEditor();
+    if (menu_->usesGameSurface()) menu_->update();
 #endif
     setMessage({});actionsOpen_=contextOpen_=viewsOpen_=systemsOpen_=false;details_=false;cancelPress();keyboard_=false;rebuild_.stop();catalog_.stopTransient();if(filePicker_){history_.clear();restoring_.reset();files_.clear();rows_.clear();hits_.clear();}}
 void GamepadLibrary::resizeEvent(QResizeEvent*){
@@ -754,10 +755,24 @@ void GamepadLibrary::resizeEvent(QResizeEvent*){
     positionTouchEditor();
 #endif
     cancelPress();ensureSelection();requestPictures();}
+#ifdef Q_OS_ANDROID
+void GamepadLibrary::update() {
+    if (menu_->usesGameSurface()) {
+        if (isVisible()) menu_->update();
+    } else QWidget::update();
+}
+#endif
 void GamepadLibrary::paintEvent(QPaintEvent*){
+#ifdef Q_OS_ANDROID
+    if (menu_->usesGameSurface()) { update(); return; }
+#endif
+    QPainter painter(this);
+    paintPage(painter);
+}
+void GamepadLibrary::paintPage(QPainter& p){
     textScroll_.beginPaint();descriptionScroll_.beginPaint();pathScroll_.beginPaint();
     const auto scrollPaint=qScopeGuard([this]{textScroll_.endPaint();descriptionScroll_.endPaint();pathScroll_.endPaint();});
-    QPainter p(this);p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);hits_.clear();
+    p.setRenderHint(QPainter::Antialiasing);p.setRenderHint(QPainter::SmoothPixmapTransform);hits_.clear();
     const bool dark=menu_->darkTheme();QColor bg=dark?OsdPalette::panel():QColor(245,248,251);bg.setAlpha(255);
     const QColor text=dark?OsdPalette::text():QColor(23,39,55),muted=dark?OsdPalette::secondaryText():QColor(84,105,126),accent=dark?OsdPalette::accent():OsdPalette::lightAccent();
     const QColor highlight=dark?QColor(36,61,68):QColor(216,239,242),pressed=dark?QColor(52,100,110):QColor(174,222,230);

@@ -14,13 +14,18 @@
 class GamepadTextScroll final : public QObject {
 public:
     enum class Flow { Horizontal, Vertical };
-    explicit GamepadTextScroll(QWidget& owner) : QObject(&owner), owner_(owner) {
+    template<class Page>
+    explicit GamepadTextScroll(Page& owner) : QObject(&owner), owner_(owner) {
         animation_.setParent(this);
         animation_.setObjectName(QStringLiteral("gamepadTextScroll"));
         animation_.setLoopCount(-1);
-        connect(&animation_, &QVariantAnimation::valueChanged, &owner_, [this] {
-            if (owner_.isVisible()) owner_.update(rect_);
-            else reset();
+        connect(&animation_, &QVariantAnimation::valueChanged, &owner_, [this,&owner] {
+            if (!owner.isVisible()) { reset(); return; }
+#ifdef Q_OS_ANDROID
+            owner.update();
+#else
+            owner.update(rect_);
+#endif
         });
         owner_.installEventFilter(this);
     }

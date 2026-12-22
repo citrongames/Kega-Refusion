@@ -14,10 +14,17 @@ class QAction;
 class QMenu;
 class QSettings;
 class GamepadLibrary;
-// A sibling of GameView: UI never enters the game framebuffer or recordings.
+class GameView;
+// UI never enters game captures or recordings.
 class GamepadMenu final : public QWidget {
     Q_OBJECT
 public:
+#ifdef Q_OS_ANDROID
+    using QWidget::update;
+    void update();
+    void paintOverlay(QPainter&);
+    bool usesGameSurface() const;
+#endif
     void restoreFocus();
     enum class Theme { Automatic, Light, Dark };
     void setSoundsEnabled(bool enabled) { soundsEnabled_=enabled; }
@@ -95,6 +102,10 @@ protected:
     void hideEvent(QHideEvent*) override;
     void wheelEvent(QWheelEvent*) override;
 private:
+#ifdef Q_OS_ANDROID
+    GameView* gameView_=nullptr;
+#endif
+    void paintMenu(QPainter&);
     InputManager* input_ = nullptr;
     int confirmPhysicalKey_ = 0;
     GamepadTextScroll textScroll_{*this};

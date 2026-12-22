@@ -18,6 +18,10 @@
 #include <QTimer>
 #include <QVector>
 #include <QWidget>
+#ifdef Q_OS_ANDROID
+#include <QPointer>
+class GamepadMenu;
+#endif
 
 class QPainter;
 class QMouseEvent;
@@ -50,6 +54,9 @@ public:
 #ifdef Q_OS_ANDROID
     int touchPlayer() const { return mouseGunPlayer_>=0 ? mouseGunPlayer_ : analogMousePlayer_; }
     ControllerType analogMouseType() const { return analogMouseType_; }
+    void refreshOverlay() { repaintView(); }
+    void setGamepadOverlay(GamepadMenu* menu);
+    bool drawsGamepadOverlay() const;
 #endif
     void setPicoPanelWidth(int width);
     void setAspectMode(AspectMode mode);
@@ -97,6 +104,10 @@ public:
     void setLightgunInputEnabled(bool enabled);
 
 signals:
+#ifdef Q_OS_ANDROID
+    // Synchronous paint hook on the GUI thread, independent of the OSD switch.
+    void paintTouchControls(QPainter& painter);
+#endif
     void shaderFailed(const QString& error);
     void spriteOwnershipRequested(bool enabled);
     void openGameRequested();
@@ -123,6 +134,9 @@ protected:
 
 private:
     friend class ShaderView;
+#ifdef Q_OS_ANDROID
+    QPointer<GamepadMenu> gamepadOverlay_;
+#endif
     void repaintView();
     void ensureGpu();
     void gpuFailed(const QString& error);

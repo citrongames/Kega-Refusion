@@ -12,6 +12,10 @@ class QKeyEvent;
 class GamepadLibrary final : public QWidget {
     Q_OBJECT
 public:
+#ifdef Q_OS_ANDROID
+    using QWidget::update;
+    void update();
+#endif
     enum class Page { Recent, All, Favorites, Files, Folders, Archive };
     enum class View { Covers, List };
     View view(Page page) const;
@@ -63,6 +67,8 @@ protected:
     void hideEvent(QHideEvent*) override;
     void resizeEvent(QResizeEvent*) override;
 private:
+    friend class GamepadMenu;
+    void paintPage(QPainter&);
     int keyboardConfirmKey_=0;
     GamepadTextScroll textScroll_{*this};
     GamepadTextScroll descriptionScroll_{*this};
