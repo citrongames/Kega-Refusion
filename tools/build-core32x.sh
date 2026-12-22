@@ -373,12 +373,10 @@ ifeq ($(KEGA_ARM64),1)
 $(CORE_DIR)/core/kega32x/sh2/drc_memory.o: CFLAGS += -ffixed-x28
 endif
 $(KEGA32X_DRC_OBJECTS): CFLAGS += -fno-lto -fno-strict-aliasing -fwrapv
-ifeq ($(KEGA_ARM64),1)
-# Let Clang inline across the machine, bus and SH-2 host boundary. Keep
-# generated code and the fixed-x28 callback ABI in separate native objects.
+# Inline across the 32X machine, bus and SH-2 host boundary. The emitter
+# and fixed-register callbacks remain separate native objects (-fno-lto).
 $(CORE_DIR)/core/kega32x/%.o: CFLAGS += -O3 -flto
 $(CORE_DIR)/core/kega32x/sh2/sh2_interpreter.o: CFLAGS += -flto
-endif
 endif
 
 """.replace(b'@DRC@', b'1' if use_drc else b'0')

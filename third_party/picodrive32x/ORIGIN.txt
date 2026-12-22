@@ -84,3 +84,8 @@ ARM64 also uses scaled context accesses, a single stack frame per SH-2
 entry, and a checked branch-cache target when no IRQ needs service.
 Instruction-cache misses use out-of-line stubs. The inline guards retain
 the PC, executed-word mask and cycle checks at the original boundaries.
+
+The x86-64 backend shares the guarded branch-cache entry and out-of-line
+cache-miss paths. It emits compact signed immediates and calls the existing
+width-specific write callbacks directly. All pages use those callbacks in
+the Kega adapter. Bus timing and code invalidation remain in the adapter.

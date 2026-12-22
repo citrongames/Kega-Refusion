@@ -293,3 +293,74 @@ guarantee of sustained full speed.
 Linux core comparisons through frame 1079 matched video and PCM checksums
 on Starfrag, Darxide (PAL), Doom, After Burner Complete, WWF Raw and
 Mortal Kombat II. The phone measurement covers Starfrag only.
+
+## Desktop rewind and x86-64 SH-2 follow-up
+
+Baseline e7262f7, Ryzen 7 4800H, Windows x64 and Linux x86-64 under WSL.
+The desktop session now sends completed replay checkpoints to the same
+single-slot compressor as Android 32X. The first picture stays synchronous.
+Network history submits confirmed frames only. Access to the chain joins
+the pending job. There is no queue of raw frames and no disk spool.
+
+A local host probe pressed Start on frames 120–123 and 240–243, restored
+the frame-600 checkpoint and ran 60 warm-up frames before each sample.
+Times below use the mean of two runs per mode. Windows measured 260 frames,
+Linux measured 315 for fast-forward. Normal work includes video, audio,
+capture, compression and draining the last job. Fast-forward skips history
+and frontend presentation, isolating the core changes. FPS measures
+uncapped throughput, independent of display refresh.
+
+| Game and scene | Hz | Windows ms/frame with rewind | Windows fast FPS | Linux fast FPS |
+| --- | ---: | ---: | ---: | ---: |
+| Starfrag 1.0.0, split-screen play | 59.923 | 5.94 → 4.81 | 220 → 248 | 216 → 247 |
+| Darxide Europe, language selection | 49.701 | 6.66 → 5.65 | 184 → 202 | 175 → 203 |
+| Doom Japan/USA, start menu | 59.923 | 3.09 → 2.57 | 551 → 587 | 533 → 576 |
+| Mortal Kombat II Japan/USA, opening logos | 59.923 | 5.44 → 4.57 | 235 → 262 | 244 → 265 |
+| After Burner Complete Japan/USA, controls | 59.923 | 5.43 → 4.47 | 244 → 278 | 240 → 260 |
+
+The recompiler reuses checked entry targets, moves cache misses out of the
+hot instruction path, emits shorter immediates and calls the same write
+handlers directly. The 32X host objects also use link-time optimization.
+IRQ checks, cache tags, executed word masks, bus waits and invalidation
+stay in place. The interpreter comparison includes mixed byte, word and
+long stores across 96 different execution slices.
+
+On Linux, driving light systems as fast as possible with capture enabled
+sometimes made Game Gear and SC-3000 slower due to synchronization.
+At 16.688 ms intervals the emulation thread had less work on all eight
+non-32X fixtures. Two 90-frame samples per mode gave the following
+mean active times, excluding sleep. The worker runs during the remaining
+frame budget. These numbers measure main-thread latency, not total CPU use.
+
+| System | Game | Synchronous ms | Worker ms |
+| --- | --- | ---: | ---: |
+| Mega Drive | Sonic the Hedgehog | 1.484 | 1.309 |
+| Master System | Alex Kidd in Miracle World | 0.835 | 0.637 |
+| Game Gear | Sonic Drift | 0.756 | 0.656 |
+| SG-1000 | The Castle | 0.934 | 0.859 |
+| SC-3000 | Battle Zone | 0.791 | 0.673 |
+| Pico | Donald no TV Show | 1.130 | 0.942 |
+| Firecore | Wall Breaking | 1.687 | 1.571 |
+| Sega CD | Sonic CD Japan | 1.762 | 1.605 |
+
+Separate verification runs compared video and PCM throughout, final native
+state and 20 restored checkpoints. All matched within each OS on the five
+32X games above. Linux also matched on the eight other fixtures and the
+CD + 32X startup sequence of Corpse Killer (USA).
+
+Further Linux runs used four-frame Start pulses every 120 frames from
+frame 120 through 840, with B on frames 30–33 of every 60. The 240-frame
+window starting at frame 1360 included a playable Doom level (3.11 → 2.60
+ms with history, 464 → 532 fast FPS). Darxide had advanced to its space
+sequence. Mortal Kombat II was at fighter selection and After Burner was
+paused. One extra Start pulse at frame 960 advanced both to gameplay.
+All frame, audio, state and rewind checks matched again.
+
+| Linux gameplay, 59.923 Hz | First timed frame | ms/frame with rewind | Fast FPS |
+| --- | ---: | ---: | ---: |
+| Mortal Kombat II, Liu Kang vs Baraka | 2310 | 6.54 → 5.22 | 197 → 229 |
+| After Burner Complete, flight over the sea | 1460 | 6.70 → 5.53 | 198 → 219 |
+
+The first After Burner fast run was essentially flat (196.5 → 196.0 FPS)
+while other checks were running. The table uses four separate fast runs
+per build without concurrent tests, based on the mean frame time.

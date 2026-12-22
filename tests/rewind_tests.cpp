@@ -259,6 +259,21 @@ int main(int argc,char** argv) {
    require(recorder.buffer().capture(shots[0].state,shots[0].frame,1.0) &&
            recorder.queueReplay(shots[1].state,1.0,keys,nullptr,false,{}),"shutdown with pending rewind");
  }
+ // Reading the history joins the in-flight job even if compression fails.
+ {
+   RewindRecorder recorder;
+   recorder.buffer().configure(true);
+   MovieInput keys{};
+   require(recorder.buffer().capture(shots[0].state,shots[0].frame,1.0),"worker failure seed");
+   require(recorder.queueReplay(shots[1].state,1.0,keys,nullptr,false,{}),"worker first frame");
+   require(recorder.queueReplay(shots[2].state,0.0,keys,nullptr,false,{}),"submit invalid aspect");
+   require(!recorder.buffer().size() && !recorder.hasHistory(),"failed job exposed stale history");
+   require(!recorder.queueReplay(shots[3].state,1.0,keys,nullptr,false,{}),"worker failure lost");
+   recorder.clear();
+   require(recorder.queueReplay(shots[4].state,1.0,keys,nullptr,false,{}),"restart worker");
+   recorder.buffer().setByteLimit(1);
+   require(!recorder.hasHistory(),"pending checkpoint survived budget change");
+ }
  // Mix a seed picture with replay-only checkpoints, then evict the seed.
  RewindBuffer replayBuffer;
  replayBuffer.configure(true);

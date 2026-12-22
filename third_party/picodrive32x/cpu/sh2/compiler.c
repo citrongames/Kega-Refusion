@@ -518,7 +518,8 @@ static signed char reg_map_host[HOST_REGS];
 static guest_reg_t guest_regs[SH2_REGS];
 
 // generated functions called from C, to be called only through host_call()
-#if defined(__aarch64__)
+#if defined(__aarch64__) || defined(__x86_64__)
+#define DRC_CACHED_ENTRY
 static void (*sh2_drc_entry)(SH2 *sh2, void *target);
 #else
 static void REGPARM(1) (*sh2_drc_entry)(SH2 *sh2);
@@ -2871,11 +2872,22 @@ static void emit_memhandler_write(int size)
 #endif
   rcache_invalidate_tmp();
 
+#if defined(__x86_64__) && !defined(PDB_NET)
+  // Kega routes every write page to the same width-specific callback.
+  // Pass the CPU directly, retaining all bus waits and invalidation there.
+  emith_pass_arg_r(2, CONTEXT_REG);
+  switch (size & MF_SIZEMASK) {
+  case 0: emith_abicall(p32x_sh2_write8); break;
+  case 1: emith_abicall(p32x_sh2_write16); break;
+  case 2: emith_abicall(p32x_sh2_write32); break;
+  }
+#else
   switch (size & MF_SIZEMASK) {
   case 0:   emith_call(sh2_drc_write8);     break;  // 8
   case 1:   emith_call(sh2_drc_write16);    break;  // 16
   case 2:   emith_call(sh2_drc_write32);    break;  // 32
   }
+#endif
 }
 
 // rd = @(Rs,#offs); rd < 0 -> return a temp
@@ -3332,10 +3344,11 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
   static struct linkage blx_targets[MAX_LOCAL_BRANCHES];
   int blx_target_count = 0;
 
-#if defined(__aarch64__)
-  // AArch64: keep the common cache-hit path contiguous. Every guard still
+#if defined(__aarch64__) || defined(__x86_64__)
+#define DRC_OUT_OF_LINE_MISSES
+  // Keep the common cache-hit path contiguous. Every guard still
   // checks its own set, tag and executed words and returns to the same PC.
-  static struct cache_miss { u8 *jump; u32 pc, words, saved; } misses[BLOCK_INSN_LIMIT];
+  static struct cache_miss { u8 *jump, *resume; u32 pc, words, saved; } misses[BLOCK_INSN_LIMIT];
   int miss_count = 0;
 #endif
   static u8 op_flags[BLOCK_INSN_LIMIT];
@@ -3737,12 +3750,15 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
       if (cache_mask != 0xff)
         emith_and_r_imm(tmp2,0xfffffu|(cache_mask<<20)|((cache_mask&0x80)?0xf0000000u:0));
 #else
-      emith_and_r_imm(tmp2,0xfffffu|(cache_mask<<20));
+      if (cache_mask != 0xff)
+        emith_and_r_imm(tmp2,0xfffffu|(cache_mask<<20));
 #endif
       emith_cmp_r_imm(tmp2,(pc>>10)|(cache_mask<<20));
-#if defined(__aarch64__)
-      misses[miss_count++] = (struct cache_miss){ tcache_ptr, pc, cache_mask, rcache_used_hregs_mask() };
+#ifdef DRC_OUT_OF_LINE_MISSES
+      u8 *miss_jump = tcache_ptr;
       emith_jump_cond_patchable(DCOND_NE, tcache_ptr);
+      // The x86 displacement alone is shorter than the whole branch.
+      misses[miss_count++] = (struct cache_miss){ miss_jump, tcache_ptr, pc, cache_mask, rcache_used_hregs_mask() };
 #else
       EMITH_JMP_START(DCOND_EQ);
       tmp = rcache_used_hregs_mask();
@@ -5366,7 +5382,7 @@ end_op:
   emit_branch_linkage_code(sh2, block, tcache_id, branch_targets,
                       branch_target_count, blx_targets, blx_target_count);
 
-#if defined(__aarch64__)
+#ifdef DRC_OUT_OF_LINE_MISSES
   for (int n = 0; n < miss_count; ++n) {
     const struct cache_miss *miss = &misses[n];
     emith_jump_patch(miss->jump, tcache_ptr, NULL);
@@ -5376,7 +5392,7 @@ end_op:
     emith_pass_arg_imm(2, miss->words);
     emith_abicall(kega_drc_cache_fetch);
     emith_restore_caller_regs(miss->saved);
-    emith_jump(miss->jump + emith_jump_patch_size());
+    emith_jump(miss->resume);
   }
 #endif
 
@@ -5728,8 +5744,8 @@ static void sh2_generate_utils(void)
   emith_sh2_drc_entry();
   emith_move_r_r_ptr(CONTEXT_REG, arg0); // move ctx, arg0
   emit_do_static_regs(0, arg2);
-#if defined(__aarch64__)
-  // x1 still holds the validated branch-cache hit, or NULL for IRQ/dispatch.
+#ifdef DRC_CACHED_ENTRY
+  // The second ABI argument still holds the validated branch-cache hit, or NULL for IRQ/dispatch.
   emith_tst_r_r_ptr(arg1, arg1);
   EMITH_SJMP_START(DCOND_EQ);
   emith_jump_reg(arg1);
@@ -5919,7 +5935,7 @@ int sh2_execute_drc(SH2 *sh2c, int cycles)
 #endif
 
   sh2c->state |= SH2_IN_DRC;
-#if defined(__aarch64__)
+#ifdef DRC_CACHED_ENTRY
   // Reuse the branch cache checked for idle loops by kega_drc_execute.
   // Never jump past an IRQ. No host callback or translation occurs between
   // sampling the tag and entering the block, including on nested execution.

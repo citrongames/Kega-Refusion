@@ -1451,6 +1451,16 @@ void EmulationSession::run() {
         if (ok) achievements.restoreProgress(progress,true);
         return ok;
     };
+    // Capture on the emulation thread. Only immutable, completed frames
+    // (confirmed frames in netplay) can enter the single compression slot.
+    auto recordReplay = [&](const QByteArray& state, double aspect, const MovieInput& controls,
+                            const InputDisplayState* input, bool twoFields, const QByteArray& auxiliary) {
+#ifdef Q_OS_ANDROID
+        if (!host.has32x() || networkMode)
+            return history.buffer().captureForReplay(state,aspect,controls,input,twoFields,auxiliary);
+#endif
+        return history.queueReplay(state,aspect,controls,input,twoFields,auxiliary);
+    };
     auto recordHistory = [&] {
         if(networkMode==1) {
             NetRollbackSession::RewindFrame frame;
@@ -1464,7 +1474,7 @@ void EmulationSession::run() {
                 QByteArray packed(geometry.isEmpty()?"KRGGORW1":"KRGGORW2",8);
                 packed.reserve(8+geometry.size()+frame.state.size());packed+=geometry;packed+=frame.state;
                 if(frame.replay) {
-                    if(!history.buffer().captureForReplay(packed,frame.aspect,frame.controls,&frame.input,frame.twoFields))return false;
+                    if(!recordReplay(packed,frame.aspect,frame.controls,&frame.input,frame.twoFields,{}))return false;
                 } else if(!history.buffer().capture(packed,image,frame.aspect,&frame.input))return false;
             }
             return true;
@@ -1475,15 +1485,8 @@ void EmulationSession::run() {
             needsFirstPicture = false;
             return history.buffer().capture(state,host.frame(),host.aspectRatio(),display,scripts.captureTimeline());
         }
-#ifdef Q_OS_ANDROID
-        // The core and all script callbacks stay on this thread. Only compress
-        // the completed 32X checkpoint in parallel with the next frame.
-        if (host.has32x())
-            return history.queueReplay(state,host.aspectRatio(),frameControls,display,host.rewindPreviewNeedsPair(),
-                                       scripts.captureTimeline());
-#endif
-        return history.buffer().captureForReplay(state,host.aspectRatio(),frameControls,display,host.rewindPreviewNeedsPair(),
-                                        scripts.captureTimeline());
+        return recordReplay(state,host.aspectRatio(),frameControls,display,host.rewindPreviewNeedsPair(),
+                            scripts.captureTimeline());
     };
     // Capture the pre-input state once when a new local timeline starts.
     // At power-on the core has not delivered its first picture yet.

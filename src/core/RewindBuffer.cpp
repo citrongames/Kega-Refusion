@@ -3,6 +3,7 @@
 #include <QtEndian>
 #include <QSemaphore>
 #include <thread>
+#include <new>
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -229,8 +230,15 @@ struct RewindRecorder::Worker {
         for (;;) {
             ready.acquire();
             if (stop) return;
-            success = history.captureForReplay(state, aspect, controls,
-                                               display ? &*display : nullptr, twoFields, auxiliary);
+            try {
+                success = history.captureForReplay(state, aspect, controls,
+                                                   display ? &*display : nullptr, twoFields, auxiliary);
+            } catch (const std::bad_alloc&) {
+                success = false;
+            }
+            // A failed job must not expose the preceding frame as the newest
+            // checkpoint when a rewind arrives before the next submission.
+            if (!success) history.clear();
             state.clear();
             auxiliary.clear();
             done.release();

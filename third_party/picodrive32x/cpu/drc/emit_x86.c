@@ -415,9 +415,17 @@ enum { xAX = 0, xCX, xDX, xBX, xSP, xBP, xSI, xDI,	// x86-64,i386 common
 } while (0)
 
 #define emith_arith_r_imm(op, r, imm) do { \
-	EMIT_REX_IF(0, 0, r); \
-	EMIT_OP_MODRM64(0x81, 3, op, r); \
-	EMIT(imm, u32); \
+	u32 value_ = (u32)(imm); \
+	EMIT_REX_IF(0, ((op) == 7 && !value_) ? (r) : 0, r); \
+	if ((op) == 7 && !value_) { \
+		EMIT_OP_MODRM64(0x85, 3, r, r); \
+	} else if (value_ == (u32)(s8)value_) { \
+		EMIT_OP_MODRM64(0x83, 3, op, r); \
+		EMIT(value_, u8); \
+	} else { \
+		EMIT_OP_MODRM64(0x81, 3, op, r); \
+		EMIT(value_, u32); \
+	} \
 } while (0)
 
 #define emith_add_r_imm(r, imm) \
