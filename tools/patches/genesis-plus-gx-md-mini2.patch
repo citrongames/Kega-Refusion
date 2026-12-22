@@ -1,0 +1,20 @@
+--- a/core/loadrom.c
++++ b/core/loadrom.c
+@@ -44,6 +44,7 @@
+ #include "kegasc/device.h"
+ #include "firecore.h"
+ #include "megald/integration.h"
++#include "kegamini2/cartridge.h"
+ 
+ /*** ROM Information ***/
+ #define ROMCONSOLE    256
+@@ -724,6 +725,9 @@
+     }
+   }
+     
++  if (system_hw == SYSTEM_MD && !kr_firecore_active)
++    mini2_prepare(cart.rom, size);
++
+   /* initialize ROM size */
+   sms_cart_new_content();
+   cart.romsize = size;
