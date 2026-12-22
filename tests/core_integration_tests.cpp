@@ -2265,11 +2265,36 @@ void testMdp(const QString& corePath, const QString& path) {
     require(host.load(path, error), "open original Space Harrier Mini 2 cartridge");
     require(!host.isCd() && !host.has32x() && host.serialize().size() > ordinarySize,
             "standalone MDP profile with additional banks");
+    // Identify the scene in the optional original cartridge test only.
+    QFile cartridge(path);
+    require(cartridge.open(QIODevice::ReadOnly) && cartridge.seek(0x120), "MDP title");
+    const bool second = cartridge.read(48).startsWith("SPACE HARRIER II ");
+    cartridge.close();
+    int opening = -1;
+    int gap = 0;
     for (int i = 0; i < 3200; ++i) {
-        const bool start = i < 2600 && i % 600 >= 100 && i % 600 < 108 && i > 650;
+        const bool start = i < (second ? 2600 : 1400) && i % 600 >= 100 && i % 600 < 108 && i > 650;
         host.setButtons(0, start ? 8u : 0u);
         host.runFrame();
+        if (second && i >= 2480 && i < 2600 && gap < 320) {
+            // The sky visible between the doors widens by 16 pixels every
+            // two frames on Mini 2. Measure relative to the first gap.
+            const auto& image = host.frame();
+            require(image.size() == QSize(320, 224), "MDP hangar geometry");
+            int width = 0;
+            for (int x = 160; x < 320; ++x) {
+                const auto pixel = image.pixel(x, 10);
+                if (qGreen(pixel) <= 185 || qRed(pixel) >= 150) break;
+                width += 2;
+            }
+            if (width != gap) {
+                if (opening < 0) opening = i;
+                require(width == gap + 16 && i - opening == gap / 8, "MDP hangar door cadence");
+                gap = width;
+            }
+        }
     }
+    require(!second || gap == 320, "MDP hangar did not open fully");
     const auto rewind = host.captureRewindState();
     const auto movie = host.captureMovieState();
     const auto network = host.captureNetworkState();

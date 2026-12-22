@@ -161,7 +161,7 @@
  #define X32_IRQ_ABI(id) (kegarefusion_32x_attached ? id "-32x-irq-v2" : id)
  #define SCD_IRQ_ABI(id) ((system_hw == SYSTEM_MCD) ? X32_IRQ_ABI(id "-scd-irq-v1-scd-idle-v1") : X32_IRQ_ABI(id))
 -#define MD_FIFO_ABI(id) (((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? (kr_firecore_active ? id "-bus-refresh-v2-zbus-v2" : SCD_IRQ_ABI(id "-md-vdp-v6-bus-refresh-v2-zbus-v2")) : SMS_VDP_ABI(id))
-+#define MD_FIFO_ABI(id) (kr_mdp ? id "-mdp-v1" : NORMAL_FIFO_ABI(id))
++#define MD_FIFO_ABI(id) (kr_mdp ? id "-mdp-v2" : NORMAL_FIFO_ABI(id))
 +#define NORMAL_FIFO_ABI(id) (((system_hw & SYSTEM_PBC) == SYSTEM_MD) ? (kr_firecore_active ? id "-bus-refresh-v2-zbus-v2" : SCD_IRQ_ABI(id "-md-vdp-v6-bus-refresh-v2-zbus-v2")) : SMS_VDP_ABI(id))
  
  RETRO_API const char *retro_kegarefusion_recording_abi(void)
@@ -323,3 +323,65 @@
      raster_rgb = resolve_backdrop(line, src, output_palette, width);
  
    /* Adjust line offset in framebuffer */
+--- a/core/memz80.c
++++ b/core/memz80.c
+@@ -93,7 +93,7 @@
+ /*  Z80 Memory handlers (Genesis mode)                                      */
+ /*--------------------------------------------------------------------------*/
+ 
+-static void z80_request_68k_bus_access(void)
++static void z80_request_68k_bus_access(int stall_68k)
+ {
+   /* check if 68k bus is accessed by VDP DMA */
+   if ((Z80.cycles < dma_endCycles) && (dma_type < 2))
+@@ -113,7 +113,7 @@
+    * handoff as well as the transfer. Measured 68000 stalls average
+    * about 9.7 68000 clocks per access. Round to the nearest clock
+    * without introducing a second phase counter into save states. */
+-  else if (!m68k.stopped)
++  else if (stall_68k && !m68k.stopped)
+   {
+     m68k.cycles += 10 * 7;
+   }
+@@ -142,7 +142,7 @@
+       if ((address >> 8) == 0x7F)
+       {
+         /* request access to 68k bus */
+-        z80_request_68k_bus_access();
++        z80_request_68k_bus_access(1);
+ 
+         /* read from $C00000-$C0FFFF area */
+         return (*zbank_memory_map[0xc0].read)(address);
+@@ -152,11 +152,10 @@
+       
+     default: /* $8000-$FFFF: 68k bank (32K) */
+     {
+-      /* request access to 68k bus */
+-      z80_request_68k_bus_access();
+-
+-      /* read from 68k banked area */
++      /* MDP banked ROM reads do not steal 68000 cycles. Keep the Z80
++       * wait, DMA interlock and ordinary MD arbitration unchanged. */
+       address = zbank | (address & 0x7FFF);
++      z80_request_68k_bus_access(!kr_mdp || address >= cart.romsize);
+       if (zbank_memory_map[address >> 16].read)
+       {
+         return (*zbank_memory_map[address >> 16].read)(address);
+@@ -197,7 +196,7 @@
+         case 0x7F: /* $7F00-$7FFF: VDP */
+         {
+           /* request access to 68k bus */
+-          z80_request_68k_bus_access();
++          z80_request_68k_bus_access(1);
+ 
+           /* write to $C00000-$C0FFFF area */
+           (*zbank_memory_map[0xc0].write)(address, data);
+@@ -215,7 +214,7 @@
+     default: /* $8000-$FFFF: 68k bank (32K) */
+     {
+       /* request access to 68k bus */
+-      z80_request_68k_bus_access();
++      z80_request_68k_bus_access(1);
+ 
+       /* write to 68k banked area */
+       address = zbank | (address & 0x7FFF);

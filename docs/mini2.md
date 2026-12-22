@@ -100,3 +100,20 @@ states per game, the two renderers produced identical palette indices at
 in timing and object positions. This does not establish exact scheduling,
 audio parity with M2 or full-game compatibility. The Windows and Linux
 builds of Kega Refusion matched each other for 4,400 frames per cartridge.
+
+### MDP bus timing
+
+The MDP model lets the Z80 read the cartridge through its bank window
+without stalling the 68000. It retains the Z80 wait, DMA interlock and
+ordinary arbitration for writes and other mappings. This is a timing
+inference from playback, not a measurement of M2's internal bus.
+
+In the [Mini 2 recording of Space Harrier II](https://www.youtube.com/watch?v=_6R4IQnH7dQ&t=104s),
+the stage 1 hangar opens from 16 to 320 pixels in 38 frame intervals.
+Charging the standard MD handoff on roughly 1,030 ROM reads per frame
+pushed the end of a 560-word CPU upload into the next frame. The opening
+then took 55 intervals. The optional original-cartridge test above checks
+all 20 positions at two-frame spacing. No VDP transfer rate was changed.
+
+The MDP recording compatibility suffix changed from `mdp-v1` to `mdp-v2`.
+Old MDP input recordings can diverge. The state layout is unchanged.
