@@ -64,6 +64,18 @@ int main() {
             check(jitter.current(late, due + period, period + 1, latency)
                   == due + period + latency - (period + 1) / 4, "keep slot on interval noise");
 
+            // After a gap the old cadence no longer dictates the next
+            // deadline. If GPU work fits, do not build a queue on restart.
+            Clock recovery;
+            const auto open = t + period * 7 / 10;
+            recovery.current(t, open, period, latency);
+            for (int i = 0; i < 48; ++i) recovery.completed(period / 2);
+            const auto expected = open + 2 * period + latency - period / 4;
+            check(recovery.current(t + 2 * period, open + 2 * period, period, latency)
+                  == expected, "avoid adding a refresh when rendering fits after a gap");
+            check(recovery.current(t + 3 * period, open + 3 * period, period, latency)
+                  == expected + period, "keep distinct slots after recovery");
+
             Clock load;
             load.current(t, due, period, latency);
             for (int i = 0; i < 40; ++i) load.completed(period * 2 / 3);

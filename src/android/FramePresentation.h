@@ -35,7 +35,19 @@ public:
         // Aiming 3/4 of a refresh past GPU completion allows the next
         // buffer to keep its slot despite variations in CPU and GPU load.
         const Time center = now + cost_ + period * 3 / 4 + latency;
-        return select(deadline + latency, period, center, period * 3 / 4);
+        const Time previous = slot_;
+        const Time target = select(deadline + latency, period, center, period * 3 / 4);
+        // Do not add a refresh of latency after a transient GPU spike if
+        // the earlier slot still has enough headroom. Never reuse a slot
+        // already requested by the preceding frame to shorten the queue.
+        const Time earlier = slot_ - period;
+        if (earlier > previous + period / 2 && earlier >= deadline + latency &&
+            earlier - latency >= now + cost_ + period / 8 &&
+            earlier - latency > now + period / 2) {
+            slot_ = earlier;
+            return target - period;
+        }
+        return target;
     }
 private:
     Time select(Time first, Time period, Time center, Time tolerance) {

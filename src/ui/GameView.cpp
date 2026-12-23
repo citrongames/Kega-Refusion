@@ -7,6 +7,7 @@
 #include "GamepadMenu.h"
 #ifdef Q_OS_WIN
 #include "WindowsFrameSwap.h"
+#include <QElapsedTimer>
 #endif
 #include <QOpenGLPaintDevice>
 #include <QWindow>
@@ -150,6 +151,7 @@ public:
             emit frameSwapped();
             if (deferred_ && !presentGame()) update();
         };
+        connect(this, &QOpenGLWidget::aboutToResize, this, [this] { blockedSwaps_ = 0; });
         auto compose = [this] {
             deferred_ = false;
             swap_.drain();
@@ -236,17 +238,21 @@ public:
         QOpenGLPaintDevice target(pixels);
         target.setDevicePixelRatio(dpr);
         renderGame(&target, 0, pixels);
+#ifdef Q_OS_WIN
+        QElapsedTimer swapWait;
+#endif
         if (!failurePending_) {
 #ifdef Q_OS_ANDROID
             presentation_.beforeSwap();
 #endif
 #ifdef Q_OS_WIN
-            // In fullscreen the driver can present directly. Forcing a GPU
-            // fence there adds work and can miss the current refresh.
-            if (!window()->isFullScreen() && swap_.attach(win)) {
+            // Windows can composite fullscreen OpenGL too. Keep fast direct
+            // flips unless waiting for the driver repeatedly stalls input.
+            if ((!window()->isFullScreen() || blockedSwaps_ >= blockingLimit) && swap_.attach(win)) {
                 swap_.submit();
                 return true;
             }
+            swapWait.start();
 #endif
             ctx->swapBuffers(win);
 #ifndef Q_OS_ANDROID
@@ -255,6 +261,16 @@ public:
 #endif
         }
         makeCurrent();
+#ifdef Q_OS_WIN
+        if (swapWait.isValid() && blockedSwaps_ < blockingLimit) {
+            // Include the context switch back to Qt: a driver can wait there
+            // instead of inside SwapBuffers. Ignore isolated slow frames.
+            const auto* screen = win->screen();
+            const auto hz = screen ? screen->refreshRate() : 60.0;
+            if (swapWait.nsecsElapsed() * hz > 500000000.0) ++blockedSwaps_;
+            else if (blockedSwaps_) --blockedSwaps_;
+        }
+#endif
         return !failurePending_;
     }
     ~ShaderView() override {
@@ -322,6 +338,7 @@ protected:
         initializeOpenGLFunctions();
         connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] {
 #ifdef Q_OS_WIN
+            blockedSwaps_ = 0;
             swap_.detach();
 #endif
             makeCurrent();
@@ -397,6 +414,8 @@ private:
         });
     }
 #ifdef Q_OS_WIN
+    static constexpr int blockingLimit = 3;
+    int blockedSwaps_ = 0;
     WindowsFrameSwap swap_{this};
     bool deferred_ = false;
 #endif

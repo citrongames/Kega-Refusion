@@ -24,12 +24,13 @@ public:
         if (surface != surface_ || display != display_) {
             display_ = display;
             surface_ = surface;
-            available_ = supported();
+            supported_ = supported();
+            available_ = supported_;
             widget_ = {};
             direct_ = {};
             pending_ = {};
         }
-        return available_;
+        return supported_;
     }
     void beforeSwap() { schedule(true); }
 
@@ -65,7 +66,9 @@ private:
         if (direct) sample(now);
         const auto target = direct ? direct_.current(now, timing[0], timing[1], timing[2])
                                    : widget_.next(now, timing[0], timing[1], timing[2]);
-        if (target && !present_(display_, surface_, target)) available_ = false;
+        // A newly exposed surface may not have compositor timings yet.
+        // Qt swaps keep probing that surface until a valid submission succeeds.
+        if (target) available_ = present_(display_, surface_, target);
     }
     bool supported() {
         const auto extensions = QByteArray(eglQueryString(display_, EGL_EXTENSIONS)).split(' ');
@@ -93,6 +96,7 @@ private:
     std::array<Submission,4> pending_{};
     PresentationClock widget_;
     PresentationClock direct_;
+    bool supported_ = false;
     bool available_ = false;
 };
 } // namespace AndroidVideo
