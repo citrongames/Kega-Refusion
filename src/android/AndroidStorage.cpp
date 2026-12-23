@@ -198,8 +198,11 @@ void AndroidStorage::trimCache(bool small) {
 void AndroidStorage::initialize(QSettings& settings) {
     static Handler handler;
     const auto data=QFileInfo(settings.fileName()).absolutePath();
-    for (const auto& category:DataFolders::categories())
-        QDir().mkpath(DataFolders::path(data,category));
+    for (const auto& category:DataFolders::categories()) {
+        const auto path=DataFolders::path(data,category);
+        // Persisted document trees are read-only and are mounted below.
+        if (!path.startsWith(prefix)) QDir().mkpath(path);
+    }
     if (settings.value("android/samples").toString()!=QCoreApplication::applicationVersion()) {
         for (QString folder:{QStringLiteral("scripts"),QStringLiteral("shaders")}) {
             const auto root="assets:/"+folder;

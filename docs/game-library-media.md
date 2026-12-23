@@ -1,6 +1,12 @@
 # Offline library artwork and descriptions
 
-Choose **Settings → Folders → Artwork and descriptions**. The default is the
+In the gamepad interface, open **Settings → Packs → Artwork and descriptions → Browse for folder…**.
+Choose the extracted folder containing images, Metadata.xml or DAT files.
+Use **Add local pack…** for more folders. Open a folder to toggle all its sources
+or individual packs. **Check** rescans connected folders. The same menu lets you
+select Pico pages and touch zones. On Android, use the [system folder picker](android.md#optional-packs).
+
+On desktop, choose **Settings → Folders → Artwork and descriptions**. The default is the
 portable `library-media` folder beside the application; absolute overrides are
 stored separately for Windows and Linux. Additional folders can be connected in
 **Library → Actions → Artwork and descriptions → Add local pack…**.
@@ -17,7 +23,7 @@ stored relatively to preserve portability; external paths are separate per OS.
 Pico pages and touch zones can also be switched independently and reload in
 open Pico panels.
 These actions take effect immediately, independently of the settings dialog's
-OK/Cancel buttons. The main media folder and Pico folders remain configured in
+OK/Cancel buttons. In desktop mode the main media folder and Pico folders remain configured in
 **Settings → Folders**. Pico counts refer to description files, not a validation
 of every page image or touch zone.
 

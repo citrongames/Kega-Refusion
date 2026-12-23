@@ -39,7 +39,7 @@ without modifying them. Images and ROMs are neither read nor copied by that tool
 ## Creating a map manually
 
 1. Calculate the full ROM hash using the [page-pack instructions](sega-pico.md#creating-a-page-pack-manually).
-   Create `<hash>.pico-zones.json` in **Settings → Folders → Pico zones**. Start from
+   Create `<hash>.pico-zones.json` in the folder selected under **Settings → Packs → Pico zones** in the gamepad interface (including Android) or **Settings → Folders → Pico zones** on desktop. Start from
    the JSON example above; do not make a separate file for each page.
 2. Set `title`, the calibrated book bounds and the verified `last_page`. Add one
    `pages` entry per page you have actually mapped. Use `rectangles: []` for an

@@ -2338,6 +2338,42 @@ void testGamepadInterface(const QString& corePath, const QString& dataPath) {
     });
     child<QAction>(window,"gamepadSettings")->trigger();settings.sync();require(settings.value("updates/checkOnStartup").toBool()!=checkUpdates,"settings draft not applied");
     require(menu->hasFocus(),"closing couch settings moved focus to covered game video");
+    // Exercise lazy projection through the actual settings navigation.
+    QTimer::singleShot(0,&window,[&]{
+        auto* root=menu->activePage();QMenu* packs=nullptr;
+        for(auto* a:root->actions())if(a->menu()&&a->menu()->property("gamepadSettingsIndex").toInt()==10)packs=a->menu();
+        require(packs,"packs missing from gamepad settings");
+        menu->openPage(packs);settle(300);
+        require(packs->actions().size()>=5 && packs->actions().at(0)->menu(),"pack groups missing");
+        auto* pages=packs->findChild<QMenu*>("pico-pages");
+        require(pages&&packs->findChild<QMenu*>("pico-zones")&&packs->findChild<QMenu*>("library-media"),"pack folder menus missing");
+        if(const auto shot=qEnvironmentVariable("KEGA_PACKS_SCREENSHOT");!shot.isEmpty())menu->grab().save(shot);
+        menu->openPage(pages);
+        require(pages->findChild<QAction*>("choosePackFolder")&&pages->findChild<QAction*>("defaultPackFolder"),"pack folder controls missing");
+        const auto extracted=QDir(dataPath).filePath("extracted");
+        const auto inner=extracted+"/data/pico-pages";
+        require(QDir().mkpath(inner+"/game"),"create Pico folder fixture");
+        QFile manifest(inner+"/game/pack.ini");require(manifest.open(QIODevice::WriteOnly),"create Pico manifest");
+        manifest.write("[pack]\nversion=2\n");manifest.close();
+        QTimer::singleShot(0,menu,[&]{
+            require(menu->filePicker()&&menu->filePicker()->isVisible(),"pack picker missing");
+            emit menu->filePicker()->fileSelected(extracted);
+        });
+        pages->findChild<QAction*>("choosePackFolder")->trigger();
+        require(DataFolders::path(dataPath,"pico-pages")==inner,"unpacked archive did not select nested pages");
+        pages->findChild<QAction*>("defaultPackFolder")->trigger();
+        require(DataFolders::path(dataPath,"pico-pages")==DataFolders::defaultPath(dataPath,"pico-pages"),"default folder not applied");
+        require(QFileInfo::exists(manifest.fileName()),"reset deleted selected files");
+        auto* enabled=pages->actions().first();
+        const bool before=enabled->isChecked();enabled->trigger();settings.sync();
+        require(settings.value("packs/picoPagesEnabled",true).toBool()!=before,"Pico toggle not applied");
+        enabled->trigger();require(enabled->isChecked()==before,"Pico toggle not restored");
+        menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Back);
+        menu->openPage(packs);
+        require(packs->findChildren<QMenu*>("pico-pages").size()==1,"reopening duplicated pack menus");
+        menu->navigate(MenuNavigation::Back);menu->navigate(MenuNavigation::Back);
+    });
+    child<QAction>(window,"gamepadSettings")->trigger();
     // The complete existing network settings page is projected, including bans.
     QTimer::singleShot(0,&window,[&]{
         auto* dialog=child<QDialog>(window,"emulatorSettingsDialog");auto* root=menu->activePage();QMenu* network=nullptr;

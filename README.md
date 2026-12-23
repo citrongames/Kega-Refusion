@@ -46,15 +46,17 @@ Supply your own games and Sega CD BIOS files. **Emulator settings → BIOS** lis
 - **Explore games:** Game Genie / Action Replay, CHT import/export, manual cheat search, CPU breakpoints and stepping, editable registers and memory, instruction/event tracing, physical code/data coverage, named memory watches, saved debug projects, and graphics/audio-channel inspectors.
 - **Script tools:** embedded Lua 5.5 with an editor, memory/register editing, selected CPU access callbacks, debugger labels and watches, frame-aligned HUDs, controller automation, temporary saves, asynchronous script files and native input-recording control. [API and examples in English](docs/lua-api.md), [по-русски](docs/lua-api.ru.md).
 - **Achievements:** RetroAchievements integration, a sortable achievement list and optional notifications. Sign-in is required to fetch achievement sets; netplay supports Softcore.
-- **Keep it portable:** settings and saves live beside the application by default. In **Settings → Folders**, relative paths move with the data folder. Custom absolute paths are specific to Windows or Linux. English and Russian are included, with external JSON translations and English fallback.
+- **Save your progress:** desktop builds keep settings and saves in a portable data folder. Android uses private app storage. English and Russian are included, with external JSON translations and English fallback.
 
 ## Getting started
 
-On Android, use the [ARM64 APK and Android guide](docs/android.md).
+On Android, use the [ARM64 APK and Android guide](docs/android.md). Open games with the system file picker. Play with a gamepad or the on-screen controls. Tap the pause button in the upper-left corner to open the menu.
+
+In the gamepad interface on all three platforms, use **Settings → Packs** to connect [offline artwork, descriptions and ID databases](docs/game-library-media.md) and [Pico pages](docs/android.md#optional-packs). Select extracted folders. You can turn packs on or off without moving their files.
 
 On desktop, extract the entire package into a writable folder. On Windows, run `KegaRefusion.exe`; on Linux, run `./run.sh` from the extracted folder. Keep the bundled libraries, `cores` and `plugins` alongside the executable.
 
-Open a game with **Ctrl+O**, drag it onto the window, or click the central **+** area. ZIP/7z cartridge archives can be opened directly. Configure BIOS files, controllers, audio and other preferences in **Settings → Emulator settings**.
+On desktop, open a game with **Ctrl+O**, drag it onto the window, or click the central **+** area. ZIP/7z cartridge archives can be opened directly. Configure BIOS files, controllers, audio and other preferences in **Settings → Emulator settings**.
 
 Optional [IPS/BPS auto-patching](docs/rom-patches.md) loads matching patches beside cartridge ROMs or from your configured Patches folder. Numbered IPS/BPS chains are supported; original ROMs stay unchanged.
 
@@ -66,7 +68,7 @@ For a two-sided MMI such as *J.B. Harold — Blue Chicago Blues*, choose **File 
 
 For Kaiser Wave cartridges such as *Death & Lead* and *The Secret of the Four Winds*, keep the numbered MP3 files (`01.mp3`, `02.mp3`, …) beside the ROM or its archive. Four Winds offers **Enhanced Music** and **FM Music** after language selection. Keep the complete soundtrack for both options. Netplay includes those tracks when transferring the cartridge.
 
-Settings and saves live in `data/`. Keep this folder when updating; use `--data /path/to/folder` to choose another location. Save names follow the game filename, so identically named games share their save location.
+On Windows and Linux, settings and saves live in `data/`. Keep this folder when updating; use `--data /path/to/folder` to choose another location. Save names follow the game filename, so identically named games share their save location.
 
 In **Emulator settings → Controls**, double-click a keyboard or gamepad cell to add a binding. Each cell keeps the two most recent distinct bindings. Middle-click to clear both. **Assign all** replaces both bindings with one for each action you assign. Skipping an action keeps its bindings. A conflicting input moves to the new action. Keyboard commands accept modifier combinations, and menus show the first shortcut.
 

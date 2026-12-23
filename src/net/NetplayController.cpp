@@ -90,7 +90,7 @@ NetplayController::NetplayController(EmulationSession& session,const QString& da
         if(active_&&hosting_){udpReadyPeers_.insert(peer);updateRoster();updateWaiting();}
     });
     connect(&datagrams_,&NetDatagramChannel::error,this,[this](const QString& error){
-        if(active_){status_=error;emit notice(error);refreshLobby();}
+        if(active_){status_=Localization::text(error);emit notice(status_);refreshLobby();}
     });
     connect(&session_,&EmulationSession::networkQualityChanged,this,[this](const QJsonObject& quality){
         session_.acknowledgeNetworkQuality();

@@ -72,6 +72,32 @@ input to its actual display timestamp. Check for missed refreshes during
 repeated presses with the input overlay visible. The emulation FPS counter
 alone cannot show how long completed frames spend in the display queue.
 
+## Optional packs
+
+Extract ZIP files into a folder you can keep, for example a subfolder of Downloads.
+Open **Settings → Packs** and use the Android folder picker. Grant read access
+to the folder. Leave the originals in place so the app can use them after a restart.
+
+- **Artwork and descriptions → Browse for folder…** sets the main folder.
+  **Add local pack…** connects an additional folder. Either can contain
+  [MiSTer packs, LaunchBox or Libretro artwork, Metadata.xml and supported DATs](game-library-media.md).
+  Extract Metadata.xml first. It supplies descriptions. For matching by ROM
+  content, use a MiSTer index or a compatible DAT alongside it.
+- **Pico pages → Browse for folder…** opens the
+  [Pico page pack](https://github.com/citrongames/Kega-Refusion/releases/download/v0.50.0/KegaRefusion-0.50.0-pico-pages.zip).
+  Select the extracted folder containing `data/pico-pages`, its `data` folder
+  or `pico-pages` itself. Each game's folder contains a `pack.ini`.
+- **Pico zones** uses touch maps bundled with the APK. For custom maps select
+  the folder containing [the individual JSON files](pico-zones.md).
+  The app uses a built-in map if the selected folder has none for that game.
+
+Choose **Check** after changing files. Open a folder in the list to toggle
+its packs. **Default folder** restores a main folder choice. Neither action
+deletes files. If you prefer to copy files over USB, the defaults under
+`Android/media/io.github.citrongames.kegarefusion/` are `library-media`,
+`pico-pages` and `pico-zones`. Copy the contents of the archive's
+`data/pico-pages` directly into `pico-pages`.
+
 ## Building the test APK on Linux or WSL
 
 Install the native build prerequisites (Git, CMake, Ninja, GNU Make, Python 3,

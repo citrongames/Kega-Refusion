@@ -4,6 +4,11 @@
 
 Start with the overview for current features and basic use, or the build guide for development. Feature notes and audits retain implementation detail without expanding the main README. Some documents are in Russian; dated reports describe the version and scope they tested.
 
+## Playing on Android
+
+- [Opening games, controls and storage](android.md#using-the-application)
+- [Pico pages, artwork and offline databases](android.md#optional-packs)
+
 ## Build and development
 
 - [Building, packaging and focused checks](building.md)

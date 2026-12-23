@@ -170,11 +170,12 @@ bool DataFolders::save(const QString& dataRoot, const Folders& changes,
             return fail(QStringLiteral("Недопустимый путь к папке: %1"), input);
         if (sessionTemporaryPath(root, folder))
             return fail(QStringLiteral("Эта папка используется для временных файлов: %1"), folder);
-        if (!QDir().mkpath(folder))
+        if (!QFileInfo(folder).isDir() && !QDir().mkpath(folder))
             return fail(QStringLiteral("Не удалось создать папку: %1"), folder);
         const QFileInfo info(folder);
         const bool readOnlyAllowed = key == QLatin1String("bios") || key == QLatin1String("patches") ||
-                                     key == QLatin1String("shaders") || key == QLatin1String("scripts") || key == QLatin1String("library-media");
+                                     key == QLatin1String("shaders") || key == QLatin1String("scripts") || key == QLatin1String("library-media") ||
+                                     key == QLatin1String("pico-pages") || key == QLatin1String("pico-zones");
         if (!info.isReadable() || (!readOnlyAllowed && !info.isWritable()))
             return fail(QStringLiteral("Нет доступа к папке: %1"), folder);
         validated.insert(key, value);

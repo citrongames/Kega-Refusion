@@ -225,7 +225,7 @@ bool LibretroHost::initialize(QString& error) {
     setMediaOpener(kega_android_open_media);
 #endif
 #define RESOLVE(name) api_->name = reinterpret_cast<decltype(api_->name)>(library_.resolve("retro_" #name)); \
-    if (!api_->name) { error = QStringLiteral("Ядро не поддерживает retro_" #name); return false; }
+    if (!api_->name) { error = Localization::text(QStringLiteral("Ядро не поддерживает retro_%1")).arg(QStringLiteral(#name)); return false; }
     RESOLVE(init); RESOLVE(deinit); RESOLVE(api_version); RESOLVE(get_system_info); RESOLVE(get_system_av_info);
     RESOLVE(set_environment); RESOLVE(set_video_refresh); RESOLVE(set_audio_sample); RESOLVE(set_audio_sample_batch);
     RESOLVE(set_input_poll); RESOLVE(set_input_state); RESOLVE(set_controller_port_device);

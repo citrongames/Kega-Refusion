@@ -73,8 +73,12 @@ TAS and netplay. They are not added to native-resolution game screenshots or vid
 
 ## Local pages and zones
 
-Under **Settings → Folders**, configure **Pico pages** and **Pico zones**.
-Portable defaults are `data/pico-pages` and `pico-zones` beside the executable.
+On desktop, under **Settings → Folders**, configure **Pico pages** and **Pico zones**.
+In the gamepad interface, open **Settings → Packs → Pico pages** or **Pico zones**
+and choose **Browse for folder…**. On Android you can leave the extracted pack in
+a subfolder of Downloads. See [Android pack setup](android.md#optional-packs).
+
+Desktop defaults are `data/pico-pages` and `pico-zones` beside the executable.
 Pages retain the SPE v2 layout: `<full-ROM-SHA256>/pack.ini` and its images.
 Images are optional. The emulator archives do not include them; a separate page pack is available below. Without them the
 book shows a centered missing-image message and remains a usable pen surface with
@@ -89,13 +93,15 @@ own verified mapping. Packs never execute scripts or change emulated memory.
 ## Downloading page images
 
 [Download the optional Pico page pack for 0.50.0](https://github.com/citrongames/Kega-Refusion/releases/download/v0.50.0/KegaRefusion-0.50.0-pico-pages.zip).
-The same archive works on Windows and Linux. It contains 822 JPEG images for 189 ROM
+The same archive works on Windows, Linux and Android. It contains 822 JPEG images for 189 ROM
 identities, plus 17 metadata-only packs (206 packs total). These are ROM revisions,
 not necessarily 189 different games; not every page of every game is available.
 Images use JPEG quality 85 at their original dimensions, with full chroma resolution
 to keep colored text legible. The original source PNG files are unchanged.
 No ROMs or BIOS files are included. Images are a separate release attachment, not
 files in the Git repository or an automatic-updater payload.
+
+For Android, follow [Optional packs](android.md#optional-packs). For desktop installations use the following steps.
 
 1. Close the game. Extract the archive **beside the executable**, keeping its
    directories. The result must be `data/pico-pages/<hash>/pack.ini`, not an extra

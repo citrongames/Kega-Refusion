@@ -51,6 +51,13 @@ int main(int argc, char** argv) {
         const auto english=QJsonDocument::fromJson(en.readAll()).object()["translations"].toObject();
         const auto russian=QJsonDocument::fromJson(ru.readAll()).object()["translations"].toObject();
         for(auto it=english.begin();it!=english.end();++it)assert(russian.contains(it.key()));
+        for(const auto* raw:{"Паки","Все паки в папке","Страницы Pico","Зоны Pico","Встроенные зоны",
+                             "Добавить локальный пак…","Обложки и описания","Проверить","Папка по умолчанию",
+                             "База распознавания DAT","Описания LaunchBox","Видимость кнопок","Неверный пароль."}){
+            const auto key=QString::fromUtf8(raw);
+            assert(!english.value(key).toString().isEmpty() && english.value(key).toString()!=key);
+            assert(russian.value(key).toString()==key);
+        }
         settings.setValue("ui/language","ru");settings.sync();Localization::initialize(source,dataPath);
         for(const auto& key:{QStringLiteral("Обложки и описания"),QStringLiteral("Запись ввода и видео"),QStringLiteral("Список"),QStringLiteral("Открыто: хардкор")})assert(Localization::text(key)==key);
     }

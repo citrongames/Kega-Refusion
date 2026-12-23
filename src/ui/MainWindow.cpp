@@ -3090,7 +3090,7 @@ void MainWindow::editSettings(int initialPage) {
                           Localization::text(QStringLiteral("Управление")),
                           Localization::text(QStringLiteral("Сетевая игра")),
                           Localization::text(QStringLiteral("Папки"))});
-    if(!gamepadMenuVisible_)navigation->addItem(Localization::text(QStringLiteral("Паки")));
+    navigation->addItem(Localization::text(QStringLiteral("Паки")));
     for (int row = 0; row < navigation->count(); ++row)
         navigation->item(row)->setIcon(settingsSectionIcon(row, dialog.palette()));
     auto* pages = new QStackedWidget(&dialog);
@@ -3937,6 +3937,8 @@ void MainWindow::editSettings(int initialPage) {
     folderSaveError->setStyleSheet(QStringLiteral("color: %1;").arg(folderErrorColor.name()));
     folderSaveError->hide();
     for (const QString& category : DataFolders::categories()) {
+        // These pickers apply immediately on the gamepad Packs page.
+        if (gamepadMenuVisible_ && (category=="library-media" || category=="pico-pages" || category=="pico-zones")) continue;
         const QString configuredPath = DataFolders::configuredPath(dataPath_, category);
         const QString currentPath = DataFolders::path(dataPath_, category);
         const QString defaultPath = DataFolders::defaultPath(dataPath_, category);
@@ -4006,8 +4008,8 @@ void MainWindow::editSettings(int initialPage) {
     controlsError->setStyleSheet(QStringLiteral("color: #f08c82;"));
     controlsError->hide();
     ControlsPage* controls = nullptr;
-    QWidget* packsPlaceholder=nullptr;
-    if(!gamepadMenuVisible_){packsPlaceholder=new QWidget(pages);pages->addWidget(packsPlaceholder);}
+    auto* packsPlaceholder=new QWidget(pages);
+    pages->addWidget(packsPlaceholder);
     PacksSettingsPage* packsPage=nullptr;
     connect(navigation, &QListWidget::currentRowChanged, &dialog,
             [this, pages, controlsViewport, controlsError, &controls, &biosCreated, createBiosPage, packsPlaceholder, &packsPage](int row) {
@@ -4019,10 +4021,20 @@ void MainWindow::editSettings(int initialPage) {
             createBiosPage();
             biosCreated = true;
         }
-        if(row==kPacksSettingsPage&&!packsPage&&packsPlaceholder){
+        if(row==kPacksSettingsPage&&!packsPage){
             packsPage=new PacksSettingsPage(*gamepadMenu_->library()->catalog(),settings_,
                 DataFolders::path(dataPath_,QStringLiteral("library-media")),DataFolders::path(dataPath_,QStringLiteral("pico-pages")),DataFolders::path(dataPath_,QStringLiteral("pico-zones")),pages);
             connect(packsPage,&PacksSettingsPage::picoPacksChanged,packsPage,[this]{if(picoWindows_)picoWindows_->reloadPacks();});
+            connect(packsPage,&PacksSettingsPage::folderRequested,packsPage,[this,page=packsPage](const QString& category,const QString& path){
+                QString error;
+                if(!DataFolders::save(dataPath_,{{category,path}},error)){
+                    GamepadDialogs::warning(page,Localization::text(QStringLiteral("Паки")),error);
+                    return;
+                }
+                const auto folder=DataFolders::path(dataPath_,category);
+                if(category=="library-media")gamepadMenu_->library()->setMediaRoot(folder);
+                page->setFolder(category,folder);
+            });
             pages->removeWidget(packsPlaceholder);delete packsPlaceholder;pages->insertWidget(kPacksSettingsPage,packsPage);
         }
         if (row == kControlsSettingsPage && !controls) {

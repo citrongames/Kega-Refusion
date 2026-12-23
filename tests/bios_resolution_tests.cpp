@@ -81,6 +81,19 @@ void portableFolders() {
     require(QDir(moved.filePath("graphics/presets")).exists() &&
             DataFolders::path(moved.path(), shaders) == moved.filePath("graphics/presets"),
             "custom shader directory was not created or applied");
+#ifndef Q_OS_WIN
+    QTemporaryDir readOnly;
+    require(readOnly.isValid() && QFile::setPermissions(readOnly.path(),QFile::ReadOwner|QFile::ExeOwner),"read-only folder fixture");
+    for(const auto* pack:{"library-media","pico-pages","pico-zones"}){
+        require(DataFolders::save(moved.path(),{{pack,readOnly.path()}},error),qPrintable(error));
+        require(DataFolders::path(moved.path(),pack)==readOnly.path(),"cannot use a read-only pack");
+        require(DataFolders::save(moved.path(),{{pack,QString()}},error),qPrintable(error));
+        require(DataFolders::path(moved.path(),pack)==DataFolders::defaultPath(moved.path(),pack),"pack reset lost default");
+    }
+    if(!QFileInfo(readOnly.path()).isWritable())
+        require(!DataFolders::save(moved.path(),{{"saves",readOnly.path()}},error),"read-only save destination accepted");
+    QFile::setPermissions(readOnly.path(),QFile::ReadOwner|QFile::WriteOwner|QFile::ExeOwner);
+#endif
     const QString fixed = original.filePath("external");
     require(DataFolders::save(moved.path(), {{category, fixed}}, error), qPrintable(error));
     require(DataFolders::path(moved.path(), category) == fixed, "absolute destination moved");

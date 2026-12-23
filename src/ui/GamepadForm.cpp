@@ -1,5 +1,6 @@
 #include "GamepadForm.h"
 #include "GamepadMenu.h"
+#include "PacksSettingsPage.h"
 #include "i18n/Localization.h"
 #include <QAbstractButton>
 #include <QAbstractItemView>
@@ -39,6 +40,7 @@ public:
     void refresh(){for(const auto& update:updates)update();ui.update();}
     void field(QMenu* menu,QWidget* widget,QString name={}) {
         if(!widget)return;
+        if(auto* packs=qobject_cast<PacksSettingsPage*>(widget)){packs->bindGamepad(*menu,ui);return;}
         if(auto* buttons=qobject_cast<QDialogButtonBox*>(widget);buttons&&root.property("gamepadRichList").toBool()&&buttons->standardButtons()==QDialogButtonBox::Close)return;
         if(auto* scroll=qobject_cast<QScrollArea*>(widget)){field(menu,scroll->widget(),name);return;}
         if(auto* group=qobject_cast<QGroupBox*>(widget)){

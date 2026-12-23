@@ -2,7 +2,9 @@
 
 [← Project overview](../README.md)
 
-The maintained build path is **Linux x86-64 / WSL2**, using native GCC for Linux and MinGW-w64 POSIX for Windows. The portable Linux build uses Debian 12 (bookworm), GCC 12, Qt 6.4.2 and glibc 2.36. The Windows cross-build uses Ubuntu 26.04 with Qt 6.10.2. Native MSVC and macOS builds are not documented or validated.
+For the Android ARM64 APK, see [Building the test APK](android.md#building-the-test-apk-on-linux-or-wsl).
+
+The maintained desktop build path is **Linux x86-64 / WSL2**, using native GCC for Linux and MinGW-w64 POSIX for Windows. The portable Linux build uses Debian 12 (bookworm), GCC 12, Qt 6.4.2 and glibc 2.36. The Windows cross-build uses Ubuntu 26.04 with Qt 6.10.2. Native MSVC and macOS builds are not documented or validated.
 
 Keep the checkout in the Linux filesystem when using WSL. Start from a clean checkout:
 

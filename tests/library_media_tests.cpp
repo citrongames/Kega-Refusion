@@ -3,6 +3,8 @@
 #include "ui/PackSettings.h"
 #include "i18n/Localization.h"
 #include <QTreeWidget>
+#include "ui/GamepadMenu.h"
+#include <QMenu>
 #include <QPushButton>
 #include <QSettings>
 #include <QApplication>
@@ -137,6 +139,21 @@ int main(int argc,char** argv){QApplication app(argc,argv);try{
         check(tree->topLevelItem(1)->childCount()==7,"pack page catalog children");
         bool missing=false;for(const auto& source:again.mediaSources())if(source.kind==Source::Root&&source.path.endsWith("missing-pack"))missing=!source.error.isEmpty();check(missing,"missing root reported as available");
         check(tree->topLevelItem(3)->text(2).endsWith('1')&&tree->topLevelItem(4)->text(2).endsWith('1'),"Pico inventory count");
+        GamepadMenu ui;QMenu menu;ui.setSoundsEnabled(false);page.bindGamepad(menu,ui);
+        ui.openPage(&menu);
+        auto* extra=menu.findChild<QMenu*>("extraPack");
+        check(extra&&extra->menuAction()->data()==pack,"gamepad lost extra pack root");
+        ui.openPage(extra);
+        check(extra->actions().size()==8,"gamepad lost catalog children");
+        auto* source=extra->actions().last();auto sourcePath=source->data().toString();
+        source->trigger();settled();
+        check(PackSettings::disabled(settings,empty).contains(PackSettings::pathKey(sourcePath)),"gamepad source toggle failed");
+        for(auto* a:extra->actions())if(a->data()==sourcePath)a->trigger();
+        settled();
+        check(PackSettings::disabled(settings,empty).isEmpty(),"gamepad source enable failed");
+        ui.dismissPage(extra);
+        page.setFolder("pico-pages",empty);page.setFolder("pico-pages",pages);settled();
+        check(menu.findChild<QMenu*>("pico-pages")->menuAction()->property("gamepadSubtitle").toString().endsWith('1'),"stale page inventory");
         tree->setCurrentItem(tree->topLevelItem(0));check(!page.findChild<QPushButton*>("disconnectPack")->isEnabled(),"main folder can be disconnected");
         QFile::remove(art+"Catalog Game (USA).jpg");refresh->click();settled();
         bool refreshed=false;for(const auto& source:again.mediaSources())if(source.kind==Source::MisterCovers&&source.system=="Mega Drive")refreshed=source.images==0;check(refreshed,"explicit recheck reused stale inventory");
