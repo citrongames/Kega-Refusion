@@ -30,7 +30,7 @@ public:
     void cancelPress();
     bool touchShelf(QPoint pos) const {
         return shelf() && !details_ && !actionsOpen_ && !keyboard_ &&
-               pos.y()>=int(225*scale()) && pos.y()<std::min(contentBottom(),int(570*scale()));
+               pos.y()>=layoutY(225) && pos.y()<layoutY(225)+cardHeight();
     }
     bool touchScroll(int pixels);
     void beginTouch(QPoint pos);
@@ -146,6 +146,9 @@ private:
     void closeKeyboard();
     QRect keyboardRect() const;
     QRect keyRect(int index) const;
+    int layoutY(int units) const;
+    int cardHeight() const;
+    int rowStep() const;
     int contentBottom() const;
     QStringList toolbarLabels() const;
     QVector<int> toolbarActions() const;

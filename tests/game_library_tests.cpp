@@ -231,7 +231,7 @@ int main(int argc,char** argv){
         auto* browser=host.library();
         for(auto page:{GamepadLibrary::Page::Recent,GamepadLibrary::Page::All,GamepadLibrary::Page::Favorites}){
             browser->selectPage(page);focusToolbar(browser);
-            browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Right);
+            browser->navigate(MenuNavigation::Left);
             browser->navigate(MenuNavigation::Confirm);
             require(browser->page()==GamepadLibrary::Page::Folders,"dedicated folders button missing");
             browser->navigate(MenuNavigation::Back);
@@ -476,7 +476,7 @@ int main(int argc,char** argv){
             require(browser->view(Page::Recent)==View::Covers&&browser->view(Page::All)==View::List&&browser->view(Page::Favorites)==View::Covers,"wrong default library views");
             QString launched;QObject::connect(browser,&GamepadLibrary::openRequested,[&](const QString& path,int,const QString&,qint64){launched=path;});
             auto choose=[&](View view){
-                focusToolbar(browser);browser->navigate(MenuNavigation::Left);
+                focusToolbar(browser);browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Right);
                 browser->navigate(MenuNavigation::Confirm);
                 if(browser->view(browser->page())!=view)browser->navigate(MenuNavigation::Down);
                 browser->navigate(MenuNavigation::Confirm);
@@ -506,7 +506,7 @@ int main(int argc,char** argv){
             const QRect star(margin+listWidth-int(41*scale),int((225+selected*54+7)*scale),int(32*scale),int(35*scale));
             require(listFavorite.copy(star)!=listPlain.copy(star),"list favorite star absent from right edge");
             // Closing the chooser with Back returns to View, not Actions.
-            focusToolbar(browser);browser->navigate(MenuNavigation::Left);
+            focusToolbar(browser);browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Right);
             browser->navigate(MenuNavigation::Confirm);browser->navigate(MenuNavigation::Back);
             browser->navigate(MenuNavigation::Confirm);browser->navigate(MenuNavigation::Down);browser->navigate(MenuNavigation::Confirm);
             require(browser->view(Page::Recent)==View::Covers,"view popup Back lost toolbar focus");

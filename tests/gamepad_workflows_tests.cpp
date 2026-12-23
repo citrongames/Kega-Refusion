@@ -105,9 +105,10 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         check(ui.touchAdjust({270,192},-10) && level==0,"drag to minimum");
         check(ui.touchAdjust({270,192},880) && level==100,"drag to maximum");
         check(!ui.touchAdjust({270,245},150),"selector interpreted as a slider");
-        ui.touchTap({40,245},{40,245});check(steps==-1,"large previous control");
+        ui.touchTap({40,245},{40,245});check(!steps && activations==1,"left-aligned selector caption");
+        ui.touchTap({435,245},{435,245});check(steps==-1,"previous control beside next");
         ui.touchTap({493,245},{493,245});check(steps==0,"large next control");
-        ui.touchTap({270,245},{270,245});check(activations==1,"center action");
+        ui.touchTap({270,245},{270,245});check(activations==2,"center action");
         volume.setEnabled(false);ui.touchTap({270,192},{270,192});
         check(level==100,"disabled slider changed");
     }
@@ -129,6 +130,18 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         check(activated && activated!=initial,"tap on scrolled menu row");
         touch.touchTap({880,160},{880,160});
         check(resumes==1,"tap outside the menu");
+        touch.setTouchInterface();touch.resetSelection();
+        touch.grab();
+        touch.touchTap({90,340},{90,340});
+        check(activated && activated->text()=="4","partial row at rest not tappable");
+        touch.resetSelection();
+        check(touch.touchScroll({90,180},40),"fractional touch scroll did not move");
+        touch.grab();
+        touch.touchTap({90,340},{90,340});
+        check(activated && activated->text()=="5","second partial row not tappable");
+        check(touch.touchScroll({90,180},5000),"scroll to bottom failed");
+        touch.touchTap({90,340},{90,340});
+        check(activated && activated->text()=="29","last row not flush with viewport");
     }
     QTemporaryDir tmp;QDir dir(tmp.path());dir.mkpath("packs/Sega - Mega Drive - Genesis/Named_Boxarts");dir.mkpath("games");
     {
@@ -157,6 +170,21 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
             browser->beginTouch({70,255});browser->tapTouch({70,255});
             check(opened==next,"cover hit test after drag");
             opened.clear();
+        }
+        shelf.setTouchInterface();
+        for(const auto size:{QSize(640,360),QSize(892,411),QSize(960,432)}){
+            shelf.resize(size);
+            for(auto page:{GamepadLibrary::Page::Recent,GamepadLibrary::Page::Favorites}){
+                browser->selectPage(page);shelf.grab();
+                check(browser->touchShelf({70,size.height()/2}),"phone shelf lost cover row");
+                check(!browser->touchShelf({70,size.height()-20}),"phone filename overlaps cover row");
+                const qreal scale=std::min({0.8,size.height()/510.0,size.width()/1020.0});
+                const QPoint folders(int(914*scale),int(102*scale));
+                browser->beginTouch(folders);browser->tapTouch(folders);
+                check(browser->page()==GamepadLibrary::Page::Folders,"last phone toolbar button is not Folders");
+                browser->navigate(MenuNavigation::Back);
+                check(browser->page()==page,"phone folder back lost tab");
+            }
         }
         prefs.setValue("library/views/favorites","list");
         prefs.setValue("library/views/recent","list");

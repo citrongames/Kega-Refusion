@@ -51,6 +51,7 @@ public:
     void useGamepad();
     void useNavigation();
     void setTouchInterface() { touchInterface_=true; }
+    bool touchInterface() const { return touchInterface_; }
     bool showControlHints() const { return !touchInterface_ || (!keyboardHints_ && !confirm_.isEmpty()); }
     void setTouchRange(QAction* action,double value,double low,double high,double step,
                        const QString& title={},const QString& display={});
@@ -173,6 +174,7 @@ private:
     int bottomEntry(int depth) const;
     QRect entryRect(int depth, int row) const;
     int rowHeight(int depth=-1) const;
+    int visibleRowCount(int depth,int viewportHeight) const;
     void openActionPage(QAction* action);
     QPointer<QMenu> viewportMenu_;
     int viewportFirst_=-1, viewportCount_=-1;

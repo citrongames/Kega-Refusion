@@ -28,7 +28,7 @@
 - Keep queues, caches, decoded media and rewind history bounded. Prefer streaming and reuse existing buffers; do not decode or retain entire media unnecessarily.
 - Do not add heavy work, file reads/writes, or avoidable allocations to per-frame/input/audio paths. Poll or recompute only when needed; measure concrete regressions.
 - Apply these requirements to existing features as well as new ones. Clean task scratch outputs while preserving useful incremental builds and user data.
-- After a completed, verified change, commit and push it to the project's public GitHub repository (`citrongames/Kega-Refusion`, `origin/master`). Release publication still requires separate approval.
+- The maintainer authorizes commits and pushes of completed, verified project changes to the public GitHub repository (`citrongames/Kega-Refusion`, `origin/master`) without further confirmation. Commit and push after verification unless the maintainer requests otherwise. A request to keep specific files out of Git applies only to those files. Publishing a release still requires separate approval.
 
 ## Input recording compatibility
 - Preserve the recording compatibility contract across compatible rebuilds/optimizations. Change it deliberately when native state layout or deterministic execution changes; retain old file readers where feasible.

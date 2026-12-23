@@ -769,10 +769,17 @@ void GameView::expireOsd() {
 qreal GameView::osdScale() const {
     // Opening the menu changes the viewport height. Keep HUD sizes tied to
     // the whole window (or monitor in fullscreen), including on HiDPI screens.
+#ifdef Q_OS_ANDROID
+    // Use the logical viewport, not raw panel pixels. Keep room for long
+    // messages and the ten-slot indicator even in a small split-screen window.
+    const qreal minimum=std::min({0.86,height()/460.0,width()/800.0});
+    return qMax(minimum, height()/720.0);
+#else
     const QWidget* top = window();
     const int referenceHeight = top->isFullScreen() && top->screen()
         ? top->screen()->geometry().height() : top->height();
     return qMax(0.5, referenceHeight / 720.0);
+#endif
 }
 
 void GameView::paintOverlays(QPainter& painter, const QRectF& presentedVideo) {
