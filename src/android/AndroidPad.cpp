@@ -207,7 +207,8 @@ void AndroidPad::deviceEvent(int id,int control,int value,const QString& name) {
         SDL_JoystickSetVirtualButton(stick,13,device.x<-16000);
         SDL_JoystickSetVirtualButton(stick,14,device.x>16000);
     }
-    if (!physical_ && !touch_ && (control<32 ? value!=0 : std::abs(value)>16000)) {
+    if (!physical_ && !touch_ && menuFinger_<0 && pointerFinger_<0 && wakeFinger_<0 &&
+        (control<32 ? value!=0 : std::abs(value)>16000)) {
         physical_=true;
         view_->refreshOverlay();
     }
@@ -335,7 +336,8 @@ void AndroidPad::release() {
     emit view_->analogPointerReset();
     view_->refreshOverlay();
 }
-bool AndroidPad::showButtons() const { return editing_ || mode_==1 || (!mode_ && !physical_); }
+bool AndroidPad::autoHidden() const { return !editing_ && mode_==0 && physical_; }
+bool AndroidPad::showButtons() const { return editing_ || (mode_!=2 && !autoHidden()); }
 
 void AndroidPad::pointer(int id,QPointF p,bool down,bool up) {
     if (pointerFinger_==-1 && down && view_->touchPlayer()>=0) {
@@ -431,14 +433,15 @@ void AndroidPad::gameTouch(int generation,const TouchFrame& frame) {
         if (id==pointerFinger_) pointer(id,pos,false,true);
     }
     const auto next=frame.buttons(ratio,[&](int id,QPointF p,bool pressed)->unsigned {
-        if (pressed && layout.menuHit(menuPoint(p))) menuFinger_=id;
-        if (id==menuFinger_ || id==wakeFinger_) return 0;
-        if (physical_ && !mode_ && pressed) {
+        // The first touch only reveals the controls, even in the pause corner.
+        if (pressed && autoHidden()) {
             physical_=false;
             wakeFinger_=id;
             view_->refreshOverlay();
             return 0;
         }
+        if (pressed && layout.menuHit(menuPoint(p))) menuFinger_=id;
+        if (id==menuFinger_ || id==wakeFinger_) return 0;
         if (id!=pointerFinger_ && showButtons()) {
             if (const auto mask=layout.hit(p,six)) return mask;
         }
@@ -454,7 +457,7 @@ void AndroidPad::gameTouch(int generation,const TouchFrame& frame) {
 }
 
 void AndroidPad::paintControls(QPainter& canvas) {
-    if (!isVisible()) return;
+    if (!isVisible() || autoHidden()) return;
     const TouchLayout layout(width(),height(),scale_,input_->profile(),positions_,touchDevice(),contentsMargins());
     const auto u = layout.unit;
     const auto dpr = devicePixelRatioF();

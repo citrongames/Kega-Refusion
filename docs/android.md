@@ -33,7 +33,10 @@ testing. The desktop updater does not install it.
   and press action buttons with other fingers. Swipe vertically through lists
   or horizontally through covers. Tap to stop scrolling. Swipe right outside
   the cover shelf to go back, or tap the blurred game to resume.
-  When automatic controls are hidden, the first tap restores them.
+  In Automatic mode, using a gamepad hides the on-screen buttons and the
+  pause corner together. Connecting a gamepad alone leaves them visible.
+  The first tap anywhere on the game, including the corner, restores the
+  controls without opening the menu or pressing a game button.
 - With mouse aiming selected, touch the game to aim and fire a light gun.
   Drag to move the MD or Pico mouse with its primary button held. Sports Pad
   and Paddle default to movement only. In **Controls → Player → Tap button**

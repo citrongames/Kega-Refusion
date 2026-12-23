@@ -79,6 +79,7 @@ private:
     QString profileKey_;
     std::array<QPointF,3> positions_{};
     void loadLayout();
+    bool autoHidden() const;
     bool showButtons() const;
     void pointer(int id,QPointF position,bool down,bool up);
     void syncPadArea();
