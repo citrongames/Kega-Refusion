@@ -662,6 +662,47 @@ void testCommandKeyboardSettings() {
                 reloaded.commandKey(FullscreenCommand) == keys[FullscreenCommand],
             "global command keyboard chords did not survive restart");
 }
+#ifndef Q_OS_ANDROID
+void testBetweenPollButtons() {
+    QTemporaryDir temp;
+    InputManager manager(temp.filePath("settings.ini"));
+    VirtualPad pad(SDL_JOYSTICK_TYPE_UNKNOWN);
+    manager.poll();
+    auto mapping = manager.mapping(ConsoleProfile::MegaDrive, 0);
+    mapping.deviceKey = keyForId(manager.devices(), pad.id);
+    mapping.pad.clear();
+    mapping.setPadBinding(0, 0, {PadBinding::Button, 0, 0});
+    manager.setMapping(ConsoleProfile::MegaDrive, 0, mapping);
+    unsigned buttons = 0;
+    int changes = 0;
+    QObject::connect(&manager, &InputManager::maskChanged, &manager,
+                     [&](unsigned player, unsigned mask) {
+        if (!player) { buttons = mask; ++changes; }
+    });
+    auto waitFor = [&](unsigned expected) {
+        QElapsedTimer clock;
+        clock.start();
+        while (buttons != expected && clock.elapsed() < 500) {
+            QCoreApplication::processEvents();
+            QThread::msleep(1);
+        }
+        require(buttons == expected, "missed gamepad change between normal polls");
+    };
+    pad.button(0, true);
+    waitFor(1);
+    manager.poll();
+    pad.button(0, false);
+    waitFor(0);
+    manager.poll();
+    require(changes == 2, "normal poll repeated a gamepad edge");
+    manager.setMenuNavigation(true, true);
+    pad.button(0, true);
+    QThread::msleep(12);
+    QCoreApplication::processEvents();
+    require(!buttons && changes == 2, "menu press leaked into gameplay between polls");
+}
+#endif
+
 void testAlternativeBindings() {
     QTemporaryDir temp;
     require(temp.isValid(), "alternative input settings directory");
@@ -1699,6 +1740,9 @@ int main(int argc, char** argv) {
             std::puts("input port defaults, migration, persistence and keyboard separation passed");return 0;
         }
         testInput();
+#ifndef Q_OS_ANDROID
+        testBetweenPollButtons();
+#endif
         testSequentialAxisCapture();
         testIndependentCapture();
         testRewindCommand();

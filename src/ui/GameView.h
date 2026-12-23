@@ -18,11 +18,9 @@
 #include <QTimer>
 #include <QVector>
 #include <QWidget>
-#ifdef Q_OS_ANDROID
 #include <QPointer>
 #include <utility>
 class GamepadMenu;
-#endif
 
 class QPainter;
 class QMouseEvent;
@@ -55,10 +53,10 @@ public:
 #ifdef Q_OS_ANDROID
     int touchPlayer() const { return mouseGunPlayer_>=0 ? mouseGunPlayer_ : analogMousePlayer_; }
     ControllerType analogMouseType() const { return analogMouseType_; }
-    void refreshOverlay();
-    void setGamepadOverlay(GamepadMenu* menu);
     bool drawsGamepadOverlay() const;
 #endif
+    void refreshOverlay();
+    void setGamepadOverlay(GamepadMenu* menu);
     void setPicoPanelWidth(int width);
     void setAspectMode(AspectMode mode);
     AspectMode aspectMode() const { return aspectMode_; }
@@ -135,9 +133,7 @@ protected:
 
 private:
     friend class ShaderView;
-#ifdef Q_OS_ANDROID
     QPointer<GamepadMenu> gamepadOverlay_;
-#endif
     void repaintView();
     void ensureGpu();
     void gpuFailed(const QString& error);
@@ -282,9 +278,7 @@ private:
     int achievementPosition_ = 0;
     QElapsedTimer osdClock_;
     QTimer osdTimer_;
-#ifdef Q_OS_ANDROID
     QTimer overlayFallback_;
     QVector<std::pair<InputDisplayState, QImage>> recentInputRows_;
-#endif
     QString osdFamily_;
 };

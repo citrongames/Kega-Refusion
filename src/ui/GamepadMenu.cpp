@@ -1,7 +1,5 @@
 #include "GamepadMenu.h"
-#ifdef Q_OS_ANDROID
 #include "GameView.h"
-#endif
 #include "input/InputManager.h"
 #include "GamepadLibrary.h"
 #include "OsdPalette.h"
@@ -44,10 +42,8 @@ struct TouchRange {
 
 
 GamepadMenu::GamepadMenu(QWidget* parent) : QWidget(parent) {
-#ifdef Q_OS_ANDROID
     gameView_=qobject_cast<GameView*>(parent);
     if (gameView_) gameView_->setGamepadOverlay(this);
-#endif
     setObjectName(QStringLiteral("gamepadMenu"));
     slide_.setParent(this);slide_.setObjectName(QStringLiteral("gamepadMenuSlide"));
     slide_.setDuration(160);slide_.setStartValue(0.0);slide_.setEndValue(1.0);

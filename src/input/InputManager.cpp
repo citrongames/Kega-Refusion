@@ -296,6 +296,12 @@ struct InputManager::Impl {
     bool sdlReady = false;
     bool initialScan = true;
     bool enabled = true;
+#ifndef Q_OS_ANDROID
+    QTimer buttonTimer;
+    bool sampleButtons() const {
+        return !devices.empty() && (enabled || backgroundGamepadActive) && !menuActive && !capture;
+    }
+#endif
     bool menuActive = false, menuFocused = false, menuReleasePending = false;
     bool systemMenuAvailable = false, menuConfirmHeld = false;
     int menuOwner = -1, menuRepeat = -1;
@@ -1143,6 +1149,19 @@ InputManager::InputManager(const QString& settingsPath, QObject* parent)
         if (d->legacyGunMovedToChain)
             setMapping(ConsoleProfile::MegaDrive, 2, mapping(ConsoleProfile::MegaDrive, 2));
     }
+#ifndef Q_OS_ANDROID
+    // Keep device discovery, navigation and analog motion on the normal tick.
+    d->buttonTimer.setTimerType(Qt::PreciseTimer);
+    d->buttonTimer.setInterval(3);
+    connect(&d->buttonTimer, &QTimer::timeout, this, [this] {
+        if (!d->sampleButtons()) return;
+        SDL_JoystickUpdate();
+        if (SDL_HasEvents(SDL_JOYAXISMOTION, SDL_JOYBUTTONUP)) {
+            SDL_FlushEvents(SDL_JOYAXISMOTION, SDL_JOYBUTTONUP);
+            d->recompute();
+        }
+    });
+#endif
     poll();
 }
 InputManager::~InputManager() = default;
@@ -2020,6 +2039,13 @@ void InputManager::setMobileButtons(unsigned buttons,int player) {
 #endif
 void InputManager::poll() {
     d->refreshDevices();
+#ifndef Q_OS_ANDROID
+    const bool sampling = d->sampleButtons();
+    if (sampling != d->buttonTimer.isActive()) {
+        if (sampling) d->buttonTimer.start();
+        else d->buttonTimer.stop();
+    }
+#endif
     d->updateCapture();
     d->pollSystemMenu();
     d->pollPicoPen();

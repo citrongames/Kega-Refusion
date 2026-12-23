@@ -2,11 +2,11 @@
 #include "i18n/Localization.h"
 #include "GameView.h"
 #ifdef Q_OS_ANDROID
-#include "GamepadMenu.h"
 #include "android/AndroidPresentation.h"
+#endif
+#include "GamepadMenu.h"
 #include <QOpenGLPaintDevice>
 #include <QWindow>
-#endif
 #include "OsdPalette.h"
 #include "BlarggKernel.h"
 #include "InputDisplayPainter.h"
@@ -105,6 +105,11 @@ QStringList wrapOsd(const QString& text, const QFontMetrics& metrics,
 class ShaderView final : public QOpenGLWidget, protected QOpenGLFunctions {
 public:
     explicit ShaderView(GameView* owner) : QOpenGLWidget(owner), owner_(owner) {
+#ifdef Q_OS_WIN
+        // WGL requires the widget and the native window to use a matching
+        // pixel format. In particular, don't force a depth-less format here.
+        QSurfaceFormat format = QSurfaceFormat::defaultFormat();
+#else
         QSurfaceFormat format;
 #ifdef Q_OS_ANDROID
         format.setRenderableType(QSurfaceFormat::OpenGLES);
@@ -114,9 +119,12 @@ public:
         format.setVersion(2, 1);
 #endif
         format.setProfile(QSurfaceFormat::NoProfile);
-        format.setSwapInterval(1);
         format.setDepthBufferSize(0);
         format.setStencilBufferSize(0);
+#endif
+        // The Wayland compositor schedules presentation. Waiting for its
+        // previous callback inside swapBuffers also stalls Qt input dispatch.
+        format.setSwapInterval(QGuiApplication::platformName() == QLatin1String("wayland") ? 0 : 1);
         setFormat(format);
         setFocusPolicy(Qt::NoFocus);
         setAttribute(Qt::WA_TransparentForMouseEvents);
@@ -138,48 +146,72 @@ public:
                 makeCurrent();
         });
     }
-#ifdef Q_OS_ANDROID
-    // Only bypass the widget backing store when the game owns the whole
-    // window. Qt still composites menus, accessory panels and paused frames.
+    // Use the existing context only while the video owns the entire
+    // surface. Qt still composites menus, tools, paused frames and grabs.
     bool presentGame() {
         auto* ctx = context();
+#ifdef Q_OS_WIN
+        auto* win = owner_->windowHandle(); // Native child below the menu bar.
+#else
         auto* win = window()->windowHandle();
-        if (!presentation_.available() || !initialized_ || !pipeline_ || failurePending_ ||
-            !isVisible() || !isValid() ||
-            !win || !win->isExposed() || !win->supportsOpenGL() ||
-            win->size() != size() || !mapTo(window(), QPoint()).isNull() ||
+#endif
+#ifdef Q_OS_ANDROID
+        if (!presentation_.available()) return false;
+#else
+        if (!directSupported_ || !isActiveWindow()) return false;
+#endif
+        if (!initialized_ || !pipeline_ || failurePending_ || !isVisible() || !isValid() ||
+            !win || !win->isExposed() || !win->supportsOpenGL() || win->size() != size() ||
             owner_->paused_ || owner_->loading_ || owner_->picoPanelWidth_ ||
             (owner_->gamepadOverlay_ && owner_->gamepadOverlay_->isVisible()) ||
             QGuiApplication::applicationState() != Qt::ApplicationActive ||
             QApplication::activeModalWidget() || QApplication::activePopupWidget())
             return false;
-
-        if (!ctx->makeCurrent(win)) return false;
+#ifndef Q_OS_WIN
+        if (!mapTo(window(), QPoint()).isNull()) return false;
+#endif
+        if (!ctx->makeCurrent(win)) {
+#ifndef Q_OS_ANDROID
+            directSupported_ = false;
+#endif
+            return false;
+        }
         const qreal dpr = devicePixelRatioF();
+        QSize pixels = size() * dpr;
+#ifdef Q_OS_ANDROID
         EGLint w = 0, h = 0;
         const auto display = eglGetCurrentDisplay();
         const auto surface = eglGetCurrentSurface(EGL_DRAW);
-        if (!presentation_.bindWindow() || ctx->defaultFramebufferObject() != 0 ||
+        if (!presentation_.bindWindow() ||
             !eglQuerySurface(display, surface, EGL_WIDTH, &w) ||
             !eglQuerySurface(display, surface, EGL_HEIGHT, &h) ||
             qAbs(w - width() * dpr) > dpr || qAbs(h - height() * dpr) > dpr) {
             makeCurrent();
             return false;
         }
-        // Fractional scaling can round the widget FBO and native surface
-        // differently. Keep the same logical coordinates for touch and OSD.
+        pixels = QSize(w, h);
+#endif
+        if (ctx->defaultFramebufferObject() != 0) {
+            makeCurrent();
+            return false;
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        QOpenGLPaintDevice target(QSize(w, h));
+        QOpenGLPaintDevice target(pixels);
         target.setDevicePixelRatio(dpr);
-        renderGame(&target, 0, target.size());
+        renderGame(&target, 0, pixels);
         if (!failurePending_) {
+#ifdef Q_OS_ANDROID
             presentation_.beforeSwap();
+#endif
             ctx->swapBuffers(win);
+#ifndef Q_OS_ANDROID
+            // Direct swaps bypass Qt's backing store and its performance counter.
+            emit frameSwapped();
+#endif
         }
         makeCurrent();
         return !failurePending_;
     }
-#endif
     ~ShaderView() override {
         if (context()) {
             disconnect(context(), nullptr, this, nullptr);
@@ -234,6 +266,11 @@ protected:
     void initializeGL() override {
         failurePending_ = false;
         initialized_ = true;
+#ifndef Q_OS_ANDROID
+        const auto platform = QGuiApplication::platformName();
+        directSupported_ = platform == QLatin1String("windows") || platform == QLatin1String("xcb") ||
+                           platform == QLatin1String("wayland");
+#endif
         initializeOpenGLFunctions();
         connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] {
             makeCurrent();
@@ -312,19 +349,19 @@ private:
     std::unique_ptr<ShaderPipeline> pipeline_;
 #ifdef Q_OS_ANDROID
     AndroidVideo::Presentation presentation_;
+#else
+    bool directSupported_ = false;
 #endif
     bool initialized_ = false;
     bool failurePending_ = false;
 };
 
 GameView::GameView(QWidget* parent) : QWidget(parent) {
-#ifdef Q_OS_ANDROID
     // Allow one PAL or NTSC frame plus scheduling jitter. Repaint even
     // without video when emulation stalls or suspends between frames.
     overlayFallback_.setInterval(22);
     overlayFallback_.setSingleShot(true);
     connect(&overlayFallback_, &QTimer::timeout, this, &GameView::repaintView);
-#endif
 #ifdef Q_OS_WIN
     // Keep OpenGL on the game area's own HWND. When Esc reveals the menu,
     // the video surface shrinks below it and Windows can composite Qt popups.
@@ -424,28 +461,22 @@ void GameView::setFrame(const QImage& frame, double aspectRatio, const QImage& s
         && spriteOwnership.format() == QImage::Format_Grayscale8 ? spriteOwnership : QImage();
     if (frame_.isNull()) { clearMouseGun(); clearAnalogMouse(); }
     ++frameCount_;
-#ifdef Q_OS_ANDROID
     overlayFallback_.stop();
-#endif
     if (qIsFinite(aspectRatio) && aspectRatio > 0.25 && aspectRatio < 5.0)
         aspectRatio_ = aspectRatio;
     if (previousNative != VideoFrameGeometry::nativeSize(frame_) ||
         previousAspect != aspectRatio_) resetAnalogPointer();
     // A frame arrival must not continually postpone the mouse idle deadline.
     if (hadFrame != !frame_.isNull()) resetIdleCursor();
-#ifdef Q_OS_ANDROID
     if (hadFrame && !frame_.isNull() && shaderView_ && shaderView_->presentGame()) return;
-#endif
     repaintView();
 }
 
 void GameView::clearGame() {
     inputDisplay_ = {};
-#ifdef Q_OS_ANDROID
     recentInputRows_.clear();
     inputDisplayRaster_ = {};
     inputDisplayRasterValid_ = false;
-#endif
     setLightgunInputEnabled(false);
     setAnalogMousePlayer(-1, ControllerType::Pad);
     for (unsigned slot = 0; slot < kGunSlots; ++slot) setLightgunEnabled(slot, false);
@@ -685,11 +716,7 @@ void GameView::setInputDisplay(const InputDisplayState& state) {
                                  InputDisplayPainter::visualState(state));
     inputDisplay_ = state;
     if (osdEnabled_ && inputDisplayEnabled_ && visibleChange) {
-#ifdef Q_OS_ANDROID
         refreshOverlay();
-#else
-        repaintView();
-#endif
     }
 }
 
@@ -697,9 +724,7 @@ void GameView::setInputDisplayEnabled(bool enabled) {
     if (inputDisplayEnabled_ == enabled) return;
     inputDisplayEnabled_ = enabled;
     if (!enabled) {
-#ifdef Q_OS_ANDROID
         recentInputRows_.clear();
-#endif
         inputDisplayRaster_ = {};
         inputDisplayRasterValid_ = false;
     }
@@ -973,9 +998,7 @@ void GameView::paintInputDisplay(QPainter& painter, const QSize& canvas) {
             rowPainter.end();
             return raster;
         };
-#ifdef Q_OS_ANDROID
-        // Repainting every path of the indicator can consume most of a frame
-        // on mobile. Reuse recent rows at this exact scale, including releases.
+        // Reuse recent button combinations at this exact scale, including releases.
         if (inputDisplayRasterPixels_ != pixels || inputDisplayRasterScale_ != row.scale ||
             inputDisplayRasterDpr_ != dpr)
             recentInputRows_.clear();
@@ -994,9 +1017,6 @@ void GameView::paintInputDisplay(QPainter& painter, const QSize& canvas) {
                 recentInputRows_.prepend({visual, inputDisplayRaster_});
             }
         }
-#else
-        inputDisplayRaster_ = renderRow();
-#endif
         inputDisplayRasterState_ = visual;
         inputDisplayRasterPixels_ = pixels;
         inputDisplayRasterScale_ = row.scale;
@@ -1703,11 +1723,12 @@ void GameView::paintEvent(QPaintEvent*) {
     paintOverlays(painter);
 }
 
-#ifdef Q_OS_ANDROID
 void GameView::setGamepadOverlay(GamepadMenu* menu) { gamepadOverlay_=menu; }
+#ifdef Q_OS_ANDROID
 bool GameView::drawsGamepadOverlay() const {
     return shaderView_ && shaderView_->isVisible() && shaderView_->isValid();
 }
+#endif
 void GameView::refreshOverlay() {
     // Draw changed controls with the next video frame. An extra swap of
     // the previous image queues a full refresh ahead of the game response.
@@ -1718,7 +1739,6 @@ void GameView::refreshOverlay() {
     }
     repaintView();
 }
-#endif
 
 void GameView::repaintView() {
     // The GL child draws video and OSD. Updating its parent as well forces

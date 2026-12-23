@@ -103,9 +103,7 @@ protected:
     void hideEvent(QHideEvent*) override;
     void wheelEvent(QWheelEvent*) override;
 private:
-#ifdef Q_OS_ANDROID
     GameView* gameView_=nullptr;
-#endif
     void paintMenu(QPainter&);
     InputManager* input_ = nullptr;
     int confirmPhysicalKey_ = 0;
