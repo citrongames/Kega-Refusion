@@ -41,6 +41,21 @@
 #include <iterator>
 
 namespace {
+// Snap each edge separately after both OSD and display scaling. Otherwise
+// a scaled pen can fall between pixels and panels can lose a whole side.
+void drawOsdBorder(QPainter& painter, const QRect& box, const QColor& color, int width = 1) {
+    if (box.isEmpty()) return;
+    const auto transform = painter.deviceTransform();
+    const auto pixels = transform.mapRect(QRectF(box));
+    const QRectF aligned(pixels.topLeft().toPoint(), pixels.bottomRight().toPoint());
+    const int thickness = qMax(width, qRound(width * transform.m11()));
+    const qreal half = thickness * 0.5;
+    QPen pen(color, thickness, Qt::SolidLine, Qt::SquareCap, Qt::MiterJoin);
+    pen.setCosmetic(true);
+    painter.setPen(pen);
+    painter.drawRect(transform.inverted().mapRect(aligned.adjusted(half, half, -half, -half)));
+}
+
 quint64 movieSeconds(quint64 frame, double fps) {
     return quint64(double(frame) / fps);
 }
@@ -711,12 +726,10 @@ void GameView::rebuildAchievementPixmap() {
     painter.setRenderHint(QPainter::TextAntialiasing, true);
     const QRect card(0, 0, cardWidth, cardHeight);
     painter.fillRect(card, OsdPalette::panel());
-    painter.setPen(QPen(OsdPalette::accent(), 2));
-    painter.drawRect(card.adjusted(1, 1, -2, -2));
+    drawOsdBorder(painter, card, OsdPalette::accent(), 2);
     const QRect badgeBox(pad, (cardHeight - badgeSize) / 2, badgeSize, badgeSize);
     painter.fillRect(badgeBox, QColor(44, 53, 65));
-    painter.setPen(QColor(96, 111, 127));
-    painter.drawRect(badgeBox.adjusted(0, 0, -1, -1));
+    drawOsdBorder(painter, badgeBox, QColor(96, 111, 127));
     const QImage& badge = popup.badge.isNull()
         ? achievementFallbackBadge_ : popup.badge;
     if (!badge.isNull()) {
@@ -1097,8 +1110,7 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
         const int x = align == Qt::AlignRight ? canvas.width() - margin - panelWidth : margin;
         const QRect box(x, y, panelWidth, panelHeight);
         painter.fillRect(box, QColor(0, 0, 0, 218));
-        painter.setPen(accent ? OsdPalette::accent() : OsdPalette::border());
-        painter.drawRect(box.adjusted(0, 0, -1, -1));
+        drawOsdBorder(painter, box, accent ? OsdPalette::accent() : OsdPalette::border());
         int baseline = y + pad + fm.ascent();
         for (const QString& line : lines) {
             painter.setPen(Qt::black);
@@ -1129,8 +1141,7 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
         const QRect box(margin, y, panelWidth, panelHeight);
         painter.save();
         painter.fillRect(box, QColor(0, 0, 0, 218));
-        painter.setPen(OsdPalette::accent());
-        painter.drawRect(box.adjusted(0, 0, -1, -1));
+        drawOsdBorder(painter, box, OsdPalette::accent());
         painter.setPen(Qt::NoPen);
         painter.setBrush((osdClock_.elapsed() / 650) % 2 ? QColor(149, 43, 48) : QColor(232, 56, 62));
         painter.drawEllipse(QRect(margin + pad, y + (panelHeight - dotSize) / 2,
@@ -1198,8 +1209,7 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
             painter.setFont(slotFont);
             const QRect panel(margin, y, panelWidth, panelHeight);
             painter.fillRect(panel, QColor(0, 0, 0, 218));
-            painter.setPen(OsdPalette::border());
-            painter.drawRect(panel.adjusted(0, 0, -1, -1));
+            drawOsdBorder(painter, panel, OsdPalette::border());
             painter.setPen(OsdPalette::text());
             painter.drawText(margin + pad, y + pad + slotFm.ascent(), label);
             const int rowY = y + 2 * pad + labelHeight;
@@ -1208,12 +1218,8 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
                 const QRect cell(margin + pad + slot * (cellWidth + gap), rowY,
                                  cellWidth, cellHeight);
                 painter.fillRect(cell, occupied ? QColor(72, 84, 96) : QColor(0, 0, 0));
-                QPen outline(slot == stateSlots_.selected ? OsdPalette::accent()
-                                                          : OsdPalette::border());
-                // Keep a full device pixel of contrast even in a small window.
-                outline.setCosmetic(painter.deviceTransform().m11() < 1.0);
-                painter.setPen(outline);
-                painter.drawRect(cell.adjusted(0, 0, -1, -1));
+                drawOsdBorder(painter, cell, slot == stateSlots_.selected
+                    ? OsdPalette::accent() : OsdPalette::border());
                 painter.setPen(occupied ? OsdPalette::text() : OsdPalette::border());
                 painter.drawText(cell, Qt::AlignCenter, QString::number(slot));
             }
@@ -1248,8 +1254,7 @@ void GameView::paintLoading(QPainter& painter, const QSize& canvas) {
     const QRect panel((canvas.width() - panelWidth) / 2, (canvas.height() - panelHeight) / 2,
                       panelWidth, panelHeight);
     painter.fillRect(panel, QColor(17, 20, 27, 242));
-    painter.setPen(OsdPalette::accent());
-    painter.drawRect(panel.adjusted(0, 0, -1, -1));
+    drawOsdBorder(painter, panel, OsdPalette::accent());
     QFont title = font();
     title.setPixelSize(20);
     title.setBold(true);

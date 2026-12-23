@@ -1,4 +1,5 @@
 #include "ui/GameView.h"
+#include "ui/OsdPalette.h"
 #include "core/VideoFrameGeometry.h"
 
 #include <QApplication>
@@ -60,6 +61,21 @@ QRect colorBounds(const QImage& image, const QColor& color) {
         for (int x = 0; x < image.width(); ++x)
             if (image.pixelColor(x, y) == color) bounds |= QRect(x, y, 1, 1);
     return bounds;
+}
+
+void requireClosedBorder(const QImage& image, const QColor& color, int thickness) {
+    QRect box = colorBounds(image, color);
+    require(box.width() > 2 * thickness && box.height() > 2 * thickness,
+            "OSD border collapsed at fractional scale");
+    for (int i = 0; i < thickness; ++i) {
+        for (int x = box.left(); x <= box.right(); ++x)
+            require(image.pixel(x, box.top()) == color.rgb() && image.pixel(x, box.bottom()) == color.rgb(),
+                    "OSD border missing horizontal pixels");
+        for (int y = box.top(); y <= box.bottom(); ++y)
+            require(image.pixel(box.left(), y) == color.rgb() && image.pixel(box.right(), y) == color.rgb(),
+                    "OSD border missing vertical pixels");
+        box.adjust(1, 1, -1, -1);
+    }
 }
 
 void waitMs(int duration) {
@@ -231,6 +247,11 @@ void testOverlayPacing() {
     require(swaps == expected, "OSD must update once when video stalls");
     view.setPausedStatus(true);
     expectSwap("pause must update without waiting for another frame");
+
+    // Read back only after the swap-count checks. The loading scrim
+    // separates this border from all other active indicators.
+    view.setLoading(true, "Test");
+    requireClosedBorder(gl->grabFramebuffer(), OsdPalette::accent(), 1);
 }
 
 void testGameBorders() {
@@ -1176,6 +1197,38 @@ void testInputDisplayOverlay() {
     require(render(view) == baseline, "disabled input display left overlay pixels");
 }
 
+void testOsdBorders() {
+    for (const int height : {360, 363, 480, 620, 720, 900, 1080}) {
+        GameView view;
+        prepare(view, QSize(820, height));
+        const int px = qMax(1, qRound(height / 720.0));
+        view.setPausedStatus(true);
+        view.showOsd(QStringLiteral("Quick save"));
+        const QImage panels = render(view);
+        requireClosedBorder(panels, OsdPalette::accent(), px);
+        requireClosedBorder(panels, OsdPalette::border(), px);
+
+        view.setPausedStatus(false);
+        view.setVideoRecordingStatus(true);
+        requireClosedBorder(render(view), OsdPalette::accent(), px);
+        view.setVideoRecordingStatus(false);
+        view.setOsdEnabled(false);
+        view.setOsdEnabled(true);
+        view.showStateSlots(3, 5);
+        const QImage slotsPanel = render(view);
+        requireClosedBorder(slotsPanel, OsdPalette::border(), px);
+        requireClosedBorder(slotsPanel, OsdPalette::accent(), px);
+
+        view.setOsdEnabled(false);
+        view.setOsdEnabled(true);
+        view.showAchievementNotice("Unlocked", "Test", {}, {});
+        requireClosedBorder(render(view), OsdPalette::accent(), qMax(2, qRound(height / 360.0)));
+        view.clearAchievementNotices();
+        view.setLoading(true, "Test");
+        requireClosedBorder(render(view), OsdPalette::accent(), px);
+    }
+}
+
 void testOverlayScaling() {
     const auto verify = [](auto show) {
         QWidget window;
@@ -1290,6 +1343,7 @@ int main(int argc, char** argv) {
         }
         testEmulationFpsOverlay();
         testInputDisplayOverlay();
+        testOsdBorders();
         testOverlayScaling();
         testReadinessWaiting();
         testGameBorders();
