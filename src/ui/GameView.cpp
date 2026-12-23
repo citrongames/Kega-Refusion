@@ -187,12 +187,13 @@ public:
 #ifdef Q_OS_WIN
         deferred_ = false;
         auto* win = owner_->windowHandle(); // Native child below the menu bar.
-        const bool foreground = window()->isFullScreen() && !owner_->fastForward_ &&
+        const bool foreground = !owner_->fastForward_ &&
             !owner_->rewinding_ && GetForegroundWindow() == reinterpret_cast<HWND>(window()->winId());
-        if (foreground != foreground_) {
+        if (foreground != foreground_ || fullscreen_ != window()->isFullScreen()) {
+            fullscreen_ = window()->isFullScreen();
             foreground_ = foreground;
             blockedSwaps_ = 0;
-            if (!foreground) emit owner_->displayClockChanged(0, 0);
+            if (!foreground) emit owner_->displayClockChanged(0, 0, false);
         }
 #else
         auto* win = window()->windowHandle();
@@ -245,7 +246,7 @@ public:
 #ifdef Q_OS_WIN
         if (foreground_ && blockedSwaps_ < blockingLimit && !ctx->isOpenGLES() && !customGL_) {
             const auto blank = scanout_.sample(win);
-            if (blank) emit owner_->displayClockChanged(blank, scanout_.period());
+            if (blank) emit owner_->displayClockChanged(blank, scanout_.period(), !window()->isFullScreen());
         }
 #endif
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -262,13 +263,18 @@ public:
 #ifdef Q_OS_WIN
             // Windows can composite fullscreen OpenGL too. Keep fast direct
             // flips unless waiting for the driver repeatedly stalls input.
-            if ((!window()->isFullScreen() || blockedSwaps_ >= blockingLimit) && swap_.attach(win)) {
+            const bool direct = blockedSwaps_ < blockingLimit &&
+                (window()->isFullScreen() || swap_.beginWindowSwap());
+            if (!direct && swap_.attach(win)) {
                 swap_.submit();
                 return true;
             }
             swapWait.start();
 #endif
             ctx->swapBuffers(win);
+#ifdef Q_OS_WIN
+            swap_.endWindowSwap();
+#endif
 #ifndef Q_OS_ANDROID
             // Direct swaps bypass Qt's backing store and its performance counter.
             emit frameSwapped();
@@ -282,7 +288,7 @@ public:
             const auto* screen = win->screen();
             const auto hz = screen ? screen->refreshRate() : 60.0;
             if (swapWait.nsecsElapsed() * hz > 500000000.0) {
-                if (++blockedSwaps_ == blockingLimit) emit owner_->displayClockChanged(0, 0);
+                if (++blockedSwaps_ == blockingLimit) emit owner_->displayClockChanged(0, 0, false);
             }
             else if (blockedSwaps_) --blockedSwaps_;
         }
@@ -344,6 +350,9 @@ public:
     }
 protected:
     void initializeGL() override {
+#ifdef Q_OS_WIN
+        if (!customGL_ && !context()->isOpenGLES()) swap_.initializeInterval(context());
+#endif
         failurePending_ = false;
         initialized_ = true;
 #ifndef Q_OS_ANDROID
@@ -435,6 +444,7 @@ private:
     int blockedSwaps_ = 0;
     WindowsScanout scanout_;
     bool foreground_ = false;
+    bool fullscreen_ = false;
     const bool customGL_ = qEnvironmentVariableIsSet("QT_OPENGL_DLL");
     WindowsFrameSwap swap_{this};
     bool deferred_ = false;

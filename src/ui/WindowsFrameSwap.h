@@ -32,6 +32,30 @@ public:
         }
     }
 
+    // A regular desktop window is already synchronized by the compositor.
+    // Avoid waiting for a second vertical blank in WGL. Limit this change to
+    // the game swap: Qt and fullscreen may use the very same drawable.
+    void initializeInterval(QOpenGLContext* ctx) {
+        getInterval_ = reinterpret_cast<GetInterval>(ctx->getProcAddress("wglGetSwapIntervalEXT"));
+        setInterval_ = reinterpret_cast<SetInterval>(ctx->getProcAddress("wglSwapIntervalEXT"));
+    }
+
+    bool beginWindowSwap() {
+        if (!getInterval_ || !setInterval_) return false;
+        const int interval = getInterval_();
+        if (interval == 0) return true;
+        if (interval < 0 || !setInterval_(0)) return false;
+        restoreInterval_ = interval;
+        return true;
+    }
+
+    void endWindowSwap() {
+        if (restoreInterval_) {
+            setInterval_(restoreInterval_);
+            restoreInterval_ = 0;
+        }
+    }
+
     bool busy() const { return fence_ || !idle_.available(); }
 
     void drain() {
@@ -155,6 +179,11 @@ private:
         }
     }
 
+    using GetInterval = int (WINAPI*)();
+    using SetInterval = BOOL (WINAPI*)(int);
+    GetInterval getInterval_ = nullptr;
+    SetInterval setInterval_ = nullptr;
+    int restoreInterval_ = 0;
     QOpenGLWidget* view_;
     GLsync fence_ = nullptr;
     QTimer poll_;

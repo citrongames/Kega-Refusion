@@ -29,6 +29,7 @@ int main(){
  // Display phase must never replace the console clock or release two
  // consecutive inputs into the same scanout slot.
  for(double fps:{49.70,59.9227}) for(double hz:{50.,59.94,60.,75.,100.,120.,144.104,165.,240.})
+ for(bool windowed:{false,true})
  for(int phase=0;phase<16;++phase)
  for(double drift:{-.002,0.,.002}) {
   FramePacer clock;DisplayPacer display;
@@ -45,7 +46,7 @@ int main(){
    const auto deadline=clock.next(ready,frame);
    const auto offset=phase*refresh/16;
    const auto blank=(now-offset)/refresh*refresh+offset;
-   const auto wake=display.schedule(clock,ready,deadline,frame,blank,refresh,qint64(queued));
+   const auto wake=display.schedule(clock,ready,deadline,frame,blank,refresh,qint64(queued),windowed);
    if(wake!=deadline)++adjusted;
    if(hz<fps*.99) require(wake==deadline,"slower display throttled emulation");
    if(i>0) require(wake-now>frame/3 && wake-now<frame*22/10,"display feedback caused a burst or stall");
@@ -53,7 +54,8 @@ int main(){
    require(queued>0 && queued<65000,"display correction exhausted audio headroom");
    now=wake;
   }
-  if(hz>fps && drift==0.) require(adjusted>count/2,"display corrections missing");
+  if(windowed && hz>fps*2.02) require(!adjusted,"fast desktop clock changed input pacing");
+  if(hz>fps && drift==0. && (!windowed || hz<fps*1.98)) require(adjusted>count/2,"display corrections missing");
   require(std::abs((now-start)*1.e-9*(1+drift)-count/fps)<.04,"display changed game speed");
  }
  {

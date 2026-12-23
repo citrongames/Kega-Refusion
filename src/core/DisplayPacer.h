@@ -9,14 +9,21 @@
 class DisplayPacer {
 public:
     qint64 schedule(FramePacer& clock, qint64 ready, qint64 deadline, qint64 frame,
-                    qint64 blank, qint64 refresh, qint64 audioUs) {
+                    qint64 blank, qint64 refresh, qint64 audioUs, bool windowed = false) {
         if (refresh <= 0 || frame <= 0 || refresh > frame + frame / 100 ||
             !blank || blank > ready + refresh || ready - blank > 3 * frame) {
             reset();
             return deadline;
         }
-        const bool start = previousRefresh_ != refresh || ready - last_ > 3 * frame;
+        // When the compositor can pick between multiple refreshes, keep
+        // the regular audio clock and avoid adding jitter to input polling.
+        if (windowed && 2 * refresh <= frame) {
+            reset();
+            return deadline;
+        }
+        const bool start = windowed != windowed_ || previousRefresh_ != refresh || ready - last_ > 3 * frame;
         previousRefresh_ = refresh;
+        windowed_ = windowed;
         if (start) {
             unsuitable_ = false;
             last_ = 0;
@@ -26,10 +33,11 @@ public:
 
         // Leave time for the core, rendering and the driver. On fast displays
         // there can be more than one usable refresh per game frame.
-        const auto lead = std::min(frame * 2 / 3, refresh * 4 / 3);
+        // A composed swap does not wait in the driver's flip queue.
+        const auto lead = windowed ? refresh / 3 : std::min(frame * 2 / 3, refresh * 4 / 3);
         const auto origin = blank - lead;
         auto wake = origin + qRound64(double(deadline - origin) / refresh) * refresh;
-        if (start && frame <= refresh + refresh / 100) {
+        if (start && !windowed && frame <= refresh + refresh / 100) {
             // Let old buffers drain once on acquisition, within audio headroom.
             const auto slack = std::min(2 * refresh, audioUs * 1000 - refresh / 2);
             while (wake + refresh <= deadline + slack && wake + refresh < ready + frame * 3)
@@ -51,6 +59,7 @@ public:
 
 private:
     bool unsuitable_ = false;
+    bool windowed_ = false;
     qint64 last_ = 0;
     qint64 previousRefresh_ = 0;
 };

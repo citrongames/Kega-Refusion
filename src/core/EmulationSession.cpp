@@ -523,9 +523,9 @@ ScriptUiSnapshot EmulationSession::takeScriptUiSnapshot() {
     return scriptUiSnapshot_;
 }
 #ifdef Q_OS_WIN
-void EmulationSession::updateDisplayClock(qint64 blankNs, qint64 refreshNs) {
+void EmulationSession::updateDisplayClock(qint64 blankNs, qint64 refreshNs, bool windowed) {
     std::lock_guard<std::mutex> lock(videoMutex_);
-    displaySample_ = {blankNs, refreshNs};
+    displaySample_ = {blankNs, refreshNs, windowed};
 }
 #endif
 void EmulationSession::publishVideo(const QImage& frame, double aspectRatio, const QImage& spriteOwnership,
@@ -1823,7 +1823,8 @@ void EmulationSession::run() {
                 frameDisplay_.refresh && factor == 1) {
                 deadline = displayPacer.schedule(pacer, ready, deadline, period, frameDisplay_.blank,
                                                  frameDisplay_.refresh, audioClockAvailable_.load() &&
-                                                 ready - audioFeedbackNs_.load() < 250000000 ? audioQueueUs_.load() : 0);
+                                                 ready - audioFeedbackNs_.load() < 250000000 ? audioQueueUs_.load() : 0,
+                                                 frameDisplay_.windowed);
             } else displayPacer.reset();
 #endif
 #ifdef Q_OS_ANDROID

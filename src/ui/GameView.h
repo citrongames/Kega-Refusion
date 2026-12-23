@@ -108,7 +108,7 @@ signals:
     void paintTouchControls(QPainter& painter);
 #endif
 #ifdef Q_OS_WIN
-    void displayClockChanged(qint64 blankNs, qint64 refreshNs);
+    void displayClockChanged(qint64 blankNs, qint64 refreshNs, bool windowed);
 #endif
     void shaderFailed(const QString& error);
     void spriteOwnershipRequested(bool enabled);
