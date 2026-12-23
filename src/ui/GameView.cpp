@@ -541,7 +541,7 @@ void GameView::showOsd(const QString& message, int durationMs,
     notices_.append({message.left(220), category, deadline});
     while (notices_.size() > 1) notices_.removeFirst();
     if (!osdTimer_.isActive()) osdTimer_.start();
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::showStateSlots(int selected, unsigned occupiedMask, int durationMs) {
@@ -550,7 +550,7 @@ void GameView::showStateSlots(int selected, unsigned occupiedMask, int durationM
     stateSlots_ = {qBound(0, selected, 9), occupiedMask & 0x3ffU,
                    osdClock_.elapsed() + qBound(500, durationMs, 12000)};
     if (!osdTimer_.isActive()) osdTimer_.start();
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::showAchievementNotice(const QString& heading, const QString& title,
@@ -577,7 +577,7 @@ void GameView::setAchievementBadge(const QString& url, const QImage& image) {
     }
     if (activeChanged) {
         rebuildAchievementPixmap();
-        repaintView();
+        refreshOverlay();
     }
 }
 
@@ -588,14 +588,14 @@ void GameView::clearAchievementNotices() {
     achievementPixmap_ = {};
     achievementCardSize_ = {};
     if (notices_.isEmpty() && !stateSlots_.expiresAt) osdTimer_.stop();
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::setAchievementPosition(int position) {
     const int next = position >= 0 && position <= 5 ? position : 0;
     if (achievementPosition_ == next) return;
     achievementPosition_ = next;
-    if (!achievementQueue_.isEmpty()) repaintView();
+    if (!achievementQueue_.isEmpty()) refreshOverlay();
 }
 
 QRect GameView::achievementPopupRect(const QSize& canvas) const {
@@ -615,7 +615,7 @@ void GameView::startAchievementPopup() {
     achievementExpiresAt_ = osdClock_.elapsed() + 4000;
     rebuildAchievementPixmap();
     if (!osdTimer_.isActive()) osdTimer_.start();
-    repaintView();
+    refreshOverlay();
     emit achievementPopupStarted(achievementQueue_.first().sound);
 }
 
@@ -707,7 +707,7 @@ void GameView::setOsdEnabled(bool enabled) {
     stateSlots_.expiresAt = 0;
     clearAchievementNotices();
     osdTimer_.stop();
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::setInputDisplay(const InputDisplayState& state) {
@@ -728,13 +728,13 @@ void GameView::setInputDisplayEnabled(bool enabled) {
         inputDisplayRaster_ = {};
         inputDisplayRasterValid_ = false;
     }
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::setEmulationFpsEnabled(bool enabled) {
     if (enabled == !emulationFpsLines_.isEmpty()) return;
     emulationFpsLines_ = enabled ? QStringList{QStringLiteral("—")} : QStringList{};
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::setEmulationFps(double framesPerSecond) {
@@ -742,56 +742,56 @@ void GameView::setEmulationFps(double framesPerSecond) {
     const QString text = QString::number(framesPerSecond, 'f', 1);
     if (emulationFpsLines_.constFirst() == text) return;
     emulationFpsLines_.first() = text;
-    if (osdEnabled_) repaintView();
+    if (osdEnabled_) refreshOverlay();
 }
 
 void GameView::setMutedStatus(bool muted) {
     if (muted_ == muted) return;
     muted_ = muted;
-    if (osdEnabled_) repaintView();
+    if (osdEnabled_) refreshOverlay();
 }
 
 void GameView::setPausedStatus(bool paused) {
     if (paused_ == paused) return;
     paused_ = paused;
-    if (osdEnabled_) repaintView();
+    if (osdEnabled_) refreshOverlay();
 }
 
 void GameView::setFastForwardStatus(bool enabled) {
     if (fastForward_ == enabled) return;
     fastForward_ = enabled;
-    if (osdEnabled_) repaintView();
+    if (osdEnabled_) refreshOverlay();
 }
 
 void GameView::setFastForwardFactor(int factor) {
     factor = qMax(0, factor);
     if (fastForwardFactor_ == factor) return;
     fastForwardFactor_ = factor;
-    if (osdEnabled_ && fastForward_) repaintView();
+    if (osdEnabled_ && fastForward_) refreshOverlay();
 }
 
 void GameView::setConnectionWaiting(bool waiting) {
     if(connectionWaiting_==waiting)return;
     connectionWaiting_=waiting;
-    if(osdEnabled_)repaintView();
+    if(osdEnabled_)refreshOverlay();
 }
 
 void GameView::setReadinessWaiting(bool waiting) {
     if(readinessWaiting_==waiting)return;
     readinessWaiting_=waiting;
-    if(osdEnabled_)repaintView();
+    if(osdEnabled_)refreshOverlay();
 }
 
 void GameView::setRewindStatus(bool enabled) {
     if (rewinding_ == enabled) return;
     rewinding_ = enabled;
-    if (osdEnabled_) repaintView();
+    if (osdEnabled_) refreshOverlay();
 }
 
 void GameView::setMovieCounterAsTime(bool enabled) {
     if (movieCounterAsTime_ == enabled) return;
     movieCounterAsTime_ = enabled;
-    if (osdEnabled_ && movieMode_ == 2) repaintView();
+    if (osdEnabled_ && movieMode_ == 2) refreshOverlay();
 }
 
 void GameView::setMovieStatus(int mode, quint64 frame, quint64 length, double fps) {
@@ -804,13 +804,13 @@ void GameView::setMovieStatus(int mode, quint64 frame, quint64 length, double fp
     movieFrame_ = frame;
     movieLength_ = length;
     movieFps_ = fps;
-    if (changed && osdEnabled_) repaintView();
+    if (changed && osdEnabled_) refreshOverlay();
 }
 
 void GameView::setVideoRecordingStatus(bool recording) {
     if (videoRecording_ == recording) return;
     videoRecording_ = recording;
-    if (osdEnabled_) repaintView();
+    if (osdEnabled_) refreshOverlay();
 }
 
 void GameView::setRunTimerMode(RunTimerMode mode) {
@@ -821,7 +821,7 @@ void GameView::setRunTimerMode(RunTimerMode mode) {
         ? formatRunTimer(mode, runTimerFrames_, runTimerMicroseconds_) : QString();
     if (runTimerText_ == text) return;
     runTimerText_ = text;
-    if (osdEnabled_ && !frame_.isNull() && !loading_) repaintView();
+    if (osdEnabled_ && !frame_.isNull() && !loading_) refreshOverlay();
 }
 
 void GameView::setRunTimer(quint64 frames, quint64 microseconds) {
@@ -832,7 +832,7 @@ void GameView::setRunTimer(quint64 frames, quint64 microseconds) {
     const QString text = formatRunTimer(runTimerMode_, frames, microseconds);
     if (runTimerText_ == text) return;
     runTimerText_ = text;
-    if (osdEnabled_ && !frame_.isNull() && !loading_) repaintView();
+    if (osdEnabled_ && !frame_.isNull() && !loading_) refreshOverlay();
 }
 
 void GameView::setRewindProgress(qint64 remainingMs, qint64 totalMs) {
@@ -845,7 +845,7 @@ void GameView::setRewindProgress(qint64 remainingMs, qint64 totalMs) {
     const QString text = QStringLiteral("%1 / %2").arg(time(remainingMs), time(totalMs));
     if (rewindTime_ == text) return;
     rewindTime_ = text;
-    if (rewinding_ && osdEnabled_) repaintView();
+    if (rewinding_ && osdEnabled_) refreshOverlay();
 }
 
 void GameView::expireOsd() {
@@ -854,18 +854,18 @@ void GameView::expireOsd() {
                                     [now](const Notice& n) { return n.expiresAt <= now; });
     if (end != notices_.end()) {
         notices_.erase(end, notices_.end());
-        repaintView();
+        refreshOverlay();
     }
     if (stateSlots_.expiresAt && stateSlots_.expiresAt <= now) {
         stateSlots_.expiresAt = 0;
-        repaintView();
+        refreshOverlay();
     }
     if (!achievementQueue_.isEmpty() && achievementExpiresAt_ <= now) {
         achievementQueue_.removeFirst();
         achievementExpiresAt_ = 0;
         achievementPixmap_ = {};
         achievementCardSize_ = {};
-        if (achievementQueue_.isEmpty()) repaintView();
+        if (achievementQueue_.isEmpty()) refreshOverlay();
         else startAchievementPopup();
     }
     if (notices_.isEmpty() && !stateSlots_.expiresAt && achievementQueue_.isEmpty())
@@ -1255,7 +1255,7 @@ void GameView::setLightgunAim(unsigned player, QPointF normalized, bool offscree
     gun.aim = aim;
     gun.hasAim = valid;
     gun.offscreen = offscreen;
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::setMouseGunPlayer(int player) {
@@ -1447,7 +1447,7 @@ void GameView::updateMouseAim(const QPointF& eventPosition) {
     gun.hasAim = true;
     gun.offscreen = offscreen;
     emit gunAimChanged(unsigned(mouseGunPlayer_), aim.x(), aim.y(), offscreen);
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::clearMouseGun() {
@@ -1461,7 +1461,7 @@ void GameView::clearMouseGun() {
     if (!gun.offscreen) {
         gun.offscreen = true;
         emit gunAimChanged(player, gun.aim.x(), gun.aim.y(), true);
-        repaintView();
+        refreshOverlay();
     }
 }
 
@@ -1730,9 +1730,10 @@ bool GameView::drawsGamepadOverlay() const {
 }
 #endif
 void GameView::refreshOverlay() {
-    // Draw changed controls with the next video frame. An extra swap of
-    // the previous image queues a full refresh ahead of the game response.
-    if (!paused_ && !frame_.isNull() && shaderView_ && shaderView_->isVisible() &&
+    // The timer and other OSD signals can arrive just before their video.
+    // A queued QWidget update would swap the same frame again after direct
+    // presentation, blocking the GUI thread for another refresh interval.
+    if (!paused_ && !loading_ && !frame_.isNull() && shaderView_ && shaderView_->isVisible() &&
         !(gamepadOverlay_ && gamepadOverlay_->isVisible())) {
         if (!overlayFallback_.isActive()) overlayFallback_.start();
         return;
@@ -1741,6 +1742,7 @@ void GameView::refreshOverlay() {
 }
 
 void GameView::repaintView() {
+    overlayFallback_.stop();
     // The GL child draws video and OSD. Updating its parent as well forces
     // Qt to repaint and upload the raster backing store on every frame.
     if (shaderView_ && shaderView_->isVisible())

@@ -11,9 +11,11 @@
 #include <QImageReader>
 #include <QImageWriter>
 #include <QMouseEvent>
+#include <QOpenGLWidget>
 #include <QVector>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <QWindow>
 
 #include <array>
 #include <cmath>
@@ -124,6 +126,51 @@ void testEmulationFpsOverlay() {
     view.setRunTimer(60,1000000); // The session refreshes time when OSD returns.
     require(changedBounds(baseline, render(view)) == stacked,
             "global OSD toggle lost the selected game timer mode");
+}
+
+// Exercise the real GL widget. A grab() alone forces a repaint and hides
+// the redundant queued update that used to follow a direct video swap.
+void testOverlayPacing() {
+    QWidget window;
+    GameView view(&window);
+    prepare(view);
+    view.setRunTimerMode(GameView::RunTimerMode::Time);
+    view.setEmulationFpsEnabled(true);
+    window.resize(view.size());
+    window.show();
+    window.activateWindow();
+    waitMs(250);
+    require(window.windowHandle() && window.windowHandle()->isExposed(),
+            "overlay pacing test requires a visible, exposed window");
+    auto* gl = view.findChild<QOpenGLWidget*>("gpuVideo");
+    require(gl && gl->isValid(), "overlay pacing test needs a working GL display");
+    int swaps = 0;
+    QObject::connect(gl, &QOpenGLWidget::frameSwapped, &view, [&] { ++swaps; });
+    auto flush = [] {
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::UpdateRequest);
+    };
+    flush();
+    swaps = 0;
+    QImage frame(8, 8, QImage::Format_RGB32);
+    for (int n = 1; n <= 6; ++n) {
+        view.setRunTimer(n, n * 16667);
+        view.setEmulationFps(59.0 + n / 10.0);
+        view.setMovieStatus(2, n, 600, 60.0);
+        flush();
+        require(swaps == n - 1, "OSD presented a stale frame before the video");
+        frame.fill(QColor(30 + n, 58, 81));
+        view.setFrame(frame, 4.0 / 3.0);
+        waitMs(16);
+        if (swaps != n) std::fprintf(stderr, "Frame %d, swaps %d, active %d, visible %d\n",
+                                    n, swaps, int(view.isActiveWindow()), int(view.isVisible()));
+        require(swaps == n, "expected one presentation per video frame with counters");
+    }
+    view.setRunTimer(7, 116669);
+    waitMs(100);
+    require(swaps == 7, "OSD must update once when video stalls");
+    view.setPausedStatus(true);
+    waitMs(50);
+    require(swaps == 8, "pause must update without waiting for another frame");
 }
 
 void testGameBorders() {
@@ -1113,6 +1160,10 @@ void testOverlayScaling() {
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
     try {
+        if (app.arguments().contains(QStringLiteral("--overlay-pacing"))) {
+            testOverlayPacing();
+            std::puts("OSD pacing, stalled video and pause passed"); return 0;
+        }
         if (app.arguments().contains(QStringLiteral("--pointer-only"))) {
             testAnalogPointerEvents();
             testCapturedPointerEvents();
