@@ -152,25 +152,78 @@ void testOverlayPacing() {
     flush();
     swaps = 0;
     QImage frame(8, 8, QImage::Format_RGB32);
+    frame.fill(Qt::darkBlue);
+    int expected = 0;
+    auto expectSwap = [&](const char* message) {
+        ++expected;
+        QElapsedTimer timer;
+        timer.start();
+        while (swaps < expected && timer.elapsed() < 500) waitMs(1);
+        flush();
+        require(swaps == expected, message);
+    };
+    auto present = [&] {
+        flush();
+        require(swaps == expected, "OSD presented a stale frame before the video");
+        frame.fill(QColor(30 + expected, 58, 81));
+        view.setFrame(frame, 4.0 / 3.0);
+        expectSwap("expected one presentation per video frame with overlays");
+    };
     for (int n = 1; n <= 6; ++n) {
         view.setRunTimer(n, n * 16667);
         view.setEmulationFps(59.0 + n / 10.0);
         view.setMovieStatus(2, n, 600, 60.0);
-        flush();
-        require(swaps == n - 1, "OSD presented a stale frame before the video");
-        frame.fill(QColor(30 + n, 58, 81));
-        view.setFrame(frame, 4.0 / 3.0);
-        waitMs(16);
-        if (swaps != n) std::fprintf(stderr, "Frame %d, swaps %d, active %d, visible %d\n",
-                                    n, swaps, int(view.isActiveWindow()), int(view.isVisible()));
-        require(swaps == n, "expected one presentation per video frame with counters");
+        present();
     }
-    view.setRunTimer(7, 116669);
+    view.setRunTimerMode(GameView::RunTimerMode::Frames);
+    view.setMovieCounterAsTime(true);
+    view.setMovieStatus(1, 7, 0, 60.0);
+    view.setVideoRecordingStatus(true);
+    view.setMutedStatus(true);
+    present();
+    InputDisplayState input;
+    input.players[0].device = InputDisplayDevice::MegaDrive6;
+    view.setInputDisplayEnabled(true);
+    for (int i = 0; i < 4; ++i) {
+        input.players[0].buttons = 1u << i;
+        view.setInputDisplay(input);
+        view.setLightgunEnabled(0, true);
+        view.setLightgunAim(0, QPointF(0.1 * i, 0.5));
+        view.setCrosshairVisible(0, i % 2);
+        present();
+    }
+    view.setFastForwardStatus(true);
+    view.setFastForwardFactor(4);
+    present();
+    view.setFastForwardStatus(false);
+    view.setRewindStatus(true);
+    view.setRewindProgress(200, 500);
+    present();
+    view.setRewindStatus(false);
+    view.showOsd("Quick save");
+    view.showStateSlots(1, 2);
+    present();
+    view.showAchievementNotice("Unlocked", "Test", "Description", "badge");
+    view.setAchievementBadge("badge", frame);
+    view.setAchievementPosition(4);
+    present();
+    view.clearAchievementNotices();
+    view.setConnectionWaiting(true);
+    present();
+    view.setConnectionWaiting(false);
+    view.setReadinessWaiting(true);
+    present();
+    view.setReadinessWaiting(false);
+    view.setOsdEnabled(false);
+    present();
+    view.setOsdEnabled(true);
+    present();
+    view.setRunTimer(60, 1000000);
     waitMs(100);
-    require(swaps == 7, "OSD must update once when video stalls");
+    ++expected;
+    require(swaps == expected, "OSD must update once when video stalls");
     view.setPausedStatus(true);
-    waitMs(50);
-    require(swaps == 8, "pause must update without waiting for another frame");
+    expectSwap("pause must update without waiting for another frame");
 }
 
 void testGameBorders() {

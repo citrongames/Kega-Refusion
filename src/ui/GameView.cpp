@@ -5,6 +5,9 @@
 #include "android/AndroidPresentation.h"
 #endif
 #include "GamepadMenu.h"
+#ifdef Q_OS_WIN
+#include "WindowsFrameSwap.h"
+#endif
 #include <QOpenGLPaintDevice>
 #include <QWindow>
 #include "OsdPalette.h"
@@ -126,6 +129,25 @@ public:
         // previous callback inside swapBuffers also stalls Qt input dispatch.
         format.setSwapInterval(QGuiApplication::platformName() == QLatin1String("wayland") ? 0 : 1);
         setFormat(format);
+#ifdef Q_OS_WIN
+        // A new frame may arrive while the driver waits for vertical blank.
+        // Leave it in GameView and keep dispatching input until the DC is free.
+        swap_.completed = [this](bool ok) {
+            if (!ok) {
+                deferred_ = false;
+                update(); // Fall back to Qt composition on a driver error.
+                return;
+            }
+            emit frameSwapped();
+            if (deferred_ && !presentGame()) update();
+        };
+        auto compose = [this] {
+            deferred_ = false;
+            swap_.drain();
+        };
+        connect(this, &QOpenGLWidget::aboutToCompose, this, compose);
+        connect(this, &QOpenGLWidget::aboutToResize, this, compose);
+#endif
         setFocusPolicy(Qt::NoFocus);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setMouseTracking(true);
@@ -151,6 +173,7 @@ public:
     bool presentGame() {
         auto* ctx = context();
 #ifdef Q_OS_WIN
+        deferred_ = false;
         auto* win = owner_->windowHandle(); // Native child below the menu bar.
 #else
         auto* win = window()->windowHandle();
@@ -169,6 +192,11 @@ public:
             return false;
 #ifndef Q_OS_WIN
         if (!mapTo(window(), QPoint()).isNull()) return false;
+#else
+        if (swap_.busy()) {
+            deferred_ = true;
+            return true;
+        }
 #endif
         if (!ctx->makeCurrent(win)) {
 #ifndef Q_OS_ANDROID
@@ -203,6 +231,14 @@ public:
 #ifdef Q_OS_ANDROID
             presentation_.beforeSwap();
 #endif
+#ifdef Q_OS_WIN
+            // In fullscreen the driver can present directly. Forcing a GPU
+            // fence there adds work and can miss the current refresh.
+            if (!window()->isFullScreen() && swap_.attach(win)) {
+                swap_.submit();
+                return true;
+            }
+#endif
             ctx->swapBuffers(win);
 #ifndef Q_OS_ANDROID
             // Direct swaps bypass Qt's backing store and its performance counter.
@@ -213,6 +249,9 @@ public:
         return !failurePending_;
     }
     ~ShaderView() override {
+#ifdef Q_OS_WIN
+        swap_.detach();
+#endif
         if (context()) {
             disconnect(context(), nullptr, this, nullptr);
             makeCurrent();
@@ -273,6 +312,9 @@ protected:
 #endif
         initializeOpenGLFunctions();
         connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] {
+#ifdef Q_OS_WIN
+            swap_.detach();
+#endif
             makeCurrent();
             pipeline_.reset();
             initialized_ = false;
@@ -345,6 +387,10 @@ private:
                 owner_->gpuFailed(error);
         });
     }
+#ifdef Q_OS_WIN
+    WindowsFrameSwap swap_{this};
+    bool deferred_ = false;
+#endif
     GameView* owner_;
     std::unique_ptr<ShaderPipeline> pipeline_;
 #ifdef Q_OS_ANDROID
@@ -1235,13 +1281,13 @@ void GameView::setLightgunEnabled(unsigned player, bool enabled, unsigned gunNum
     gun.enabled = enabled;
     gun.number = gunNumber;
     if (!enabled) gun.hasAim = false;
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::setCrosshairVisible(unsigned player, bool visible) {
     if (player >= kGunSlots || guns_[player].crosshairVisible == visible) return;
     guns_[player].crosshairVisible = visible;
-    repaintView();
+    refreshOverlay();
 }
 
 void GameView::setLightgunAim(unsigned player, QPointF normalized, bool offscreen) {
@@ -1340,7 +1386,7 @@ bool GameView::releaseMouseCapture() {
     notices_.erase(std::remove_if(notices_.begin(), notices_.end(), [](const Notice& notice) {
         return notice.category == QLatin1String("mouse-capture");
     }), notices_.end());
-    repaintView();
+    refreshOverlay();
     resetIdleCursor();
     return true;
 }
