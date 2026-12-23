@@ -136,12 +136,19 @@ void testOverlayPacing() {
     prepare(view);
     view.setRunTimerMode(GameView::RunTimerMode::Time);
     view.setEmulationFpsEnabled(true);
-    window.resize(view.size());
+    // Exercise the nonzero game-area offset of an ordinary desktop window.
+    const bool wayland = QGuiApplication::platformName() == QLatin1String("wayland");
+    const int menuHeight = wayland ? 24 : 0;
+    view.move(0, menuHeight);
+    window.resize(view.width(), view.height() + menuHeight);
     window.show();
     window.activateWindow();
     waitMs(250);
     require(window.windowHandle() && window.windowHandle()->isExposed(),
             "overlay pacing test requires a visible, exposed window");
+    if (wayland)
+        require(window.windowHandle()->requestedFormat().swapInterval() == 0,
+                "Wayland composition must not wait for the previous frame");
     auto* gl = view.findChild<QOpenGLWidget*>("gpuVideo");
     require(gl && gl->isValid(), "overlay pacing test needs a working GL display");
     int swaps = 0;
@@ -1212,6 +1219,7 @@ void testOverlayScaling() {
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
+    GameView::configureSurfaceFormat();
     try {
         if (app.arguments().contains(QStringLiteral("--overlay-pacing"))) {
             testOverlayPacing();

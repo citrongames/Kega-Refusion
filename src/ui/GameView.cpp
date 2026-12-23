@@ -108,12 +108,9 @@ QStringList wrapOsd(const QString& text, const QFontMetrics& metrics,
 class ShaderView final : public QOpenGLWidget, protected QOpenGLFunctions {
 public:
     explicit ShaderView(GameView* owner) : QOpenGLWidget(owner), owner_(owner) {
-#ifdef Q_OS_WIN
-        // WGL requires the widget and the native window to use a matching
-        // pixel format. In particular, don't force a depth-less format here.
+        // Inherit the window's swap interval and keep WGL's native pixel format.
         QSurfaceFormat format = QSurfaceFormat::defaultFormat();
-#else
-        QSurfaceFormat format;
+#ifndef Q_OS_WIN
 #ifdef Q_OS_ANDROID
         format.setRenderableType(QSurfaceFormat::OpenGLES);
         format.setVersion(3, 0);
@@ -125,9 +122,6 @@ public:
         format.setDepthBufferSize(0);
         format.setStencilBufferSize(0);
 #endif
-        // The Wayland compositor schedules presentation. Waiting for its
-        // previous callback inside swapBuffers also stalls Qt input dispatch.
-        format.setSwapInterval(QGuiApplication::platformName() == QLatin1String("wayland") ? 0 : 1);
         setFormat(format);
 #ifdef Q_OS_WIN
         // A new frame may arrive while the driver waits for vertical blank.
@@ -401,6 +395,16 @@ private:
     bool initialized_ = false;
     bool failurePending_ = false;
 };
+
+void GameView::configureSurfaceFormat() {
+    if (!QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) return;
+    // Wayland schedules presentation. With the menu bar visible Qt swaps
+    // the composed window, so setting only the video widget's interval
+    // leaves input waiting for the previous frame on the GUI thread.
+    auto format = QSurfaceFormat::defaultFormat();
+    format.setSwapInterval(0);
+    QSurfaceFormat::setDefaultFormat(format);
+}
 
 GameView::GameView(QWidget* parent) : QWidget(parent) {
     // Allow one PAL or NTSC frame plus scheduling jitter. Repaint even
