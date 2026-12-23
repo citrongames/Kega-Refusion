@@ -3,6 +3,7 @@
 #include "GameView.h"
 #ifdef Q_OS_ANDROID
 #include "GamepadMenu.h"
+#include "android/AndroidPresentation.h"
 #endif
 #include "OsdPalette.h"
 #include "BlarggKernel.h"
@@ -127,6 +128,9 @@ public:
         // Composition is finished here: keep the existing owning context current
         // for deferred resource cleanup, without creating/painting another surface.
         connect(this, &QOpenGLWidget::frameSwapped, this, [this] {
+#ifdef Q_OS_ANDROID
+            presentation_.afterSwap();
+#endif
             if (initialized_ && context() && context()->isValid() &&
                 QOpenGLContext::currentContext() != context())
                 makeCurrent();
@@ -259,6 +263,9 @@ private:
     }
     GameView* owner_;
     std::unique_ptr<ShaderPipeline> pipeline_;
+#ifdef Q_OS_ANDROID
+    AndroidVideo::Presentation presentation_;
+#endif
     bool initialized_ = false;
     bool failurePending_ = false;
 };
@@ -384,6 +391,11 @@ void GameView::setFrame(const QImage& frame, double aspectRatio, const QImage& s
 
 void GameView::clearGame() {
     inputDisplay_ = {};
+#ifdef Q_OS_ANDROID
+    recentInputRows_.clear();
+    inputDisplayRaster_ = {};
+    inputDisplayRasterValid_ = false;
+#endif
     setLightgunInputEnabled(false);
     setAnalogMousePlayer(-1, ControllerType::Pad);
     for (unsigned slot = 0; slot < kGunSlots; ++slot) setLightgunEnabled(slot, false);
@@ -635,6 +647,9 @@ void GameView::setInputDisplayEnabled(bool enabled) {
     if (inputDisplayEnabled_ == enabled) return;
     inputDisplayEnabled_ = enabled;
     if (!enabled) {
+#ifdef Q_OS_ANDROID
+        recentInputRows_.clear();
+#endif
         inputDisplayRaster_ = {};
         inputDisplayRasterValid_ = false;
     }
@@ -900,12 +915,38 @@ void GameView::paintInputDisplay(QPainter& painter, const QSize& canvas) {
     if (!inputDisplayRasterValid_ || !(inputDisplayRasterState_ == visual) ||
         inputDisplayRasterPixels_ != pixels || inputDisplayRasterScale_ != row.scale ||
         inputDisplayRasterDpr_ != dpr) {
-        QImage raster(pixels, QImage::Format_ARGB32_Premultiplied);
-        raster.fill(Qt::transparent);
-        QPainter rowPainter(&raster);
-        InputDisplayPainter::paintRow(rowPainter, visual, row.scale * dpr);
-        rowPainter.end();
-        inputDisplayRaster_ = std::move(raster);
+        auto renderRow = [&] {
+            QImage raster(pixels, QImage::Format_ARGB32_Premultiplied);
+            raster.fill(Qt::transparent);
+            QPainter rowPainter(&raster);
+            InputDisplayPainter::paintRow(rowPainter, visual, row.scale * dpr);
+            rowPainter.end();
+            return raster;
+        };
+#ifdef Q_OS_ANDROID
+        // Repainting every path of the indicator can consume most of a frame
+        // on mobile. Reuse recent rows at this exact scale, including releases.
+        if (inputDisplayRasterPixels_ != pixels || inputDisplayRasterScale_ != row.scale ||
+            inputDisplayRasterDpr_ != dpr)
+            recentInputRows_.clear();
+        const auto hit = std::find_if(recentInputRows_.begin(), recentInputRows_.end(),
+            [&](const auto& entry) { return entry.first == visual; });
+        if (hit != recentInputRows_.end()) {
+            std::rotate(recentInputRows_.begin(), hit, hit + 1);
+            inputDisplayRaster_ = recentInputRows_.front().second;
+        } else {
+            inputDisplayRaster_ = renderRow();
+            const auto bytes = inputDisplayRaster_.sizeInBytes();
+            constexpr qsizetype budget = 2 * 1024 * 1024;
+            if (bytes > 0 && bytes <= budget / 2) {
+                if (recentInputRows_.size() >= qMin<qsizetype>(16, budget / bytes))
+                    recentInputRows_.removeLast();
+                recentInputRows_.prepend({visual, inputDisplayRaster_});
+            }
+        }
+#else
+        inputDisplayRaster_ = renderRow();
+#endif
         inputDisplayRasterState_ = visual;
         inputDisplayRasterPixels_ = pixels;
         inputDisplayRasterScale_ = row.scale;

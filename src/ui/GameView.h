@@ -20,6 +20,7 @@
 #include <QWidget>
 #ifdef Q_OS_ANDROID
 #include <QPointer>
+#include <utility>
 class GamepadMenu;
 #endif
 
@@ -283,6 +284,7 @@ private:
     QTimer osdTimer_;
 #ifdef Q_OS_ANDROID
     QTimer overlayFallback_;
+    QVector<std::pair<InputDisplayState, QImage>> recentInputRows_;
 #endif
     QString osdFamily_;
 };

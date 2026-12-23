@@ -55,6 +55,20 @@ testing. The desktop updater does not install it.
   pause menu. No automatic save state is made. If Android terminates the
   process, start again in the library. Manually save progress before leaving.
 
+## Frame presentation
+
+On supported Android displays, Kega uses
+[EGL compositor timing](https://registry.khronos.org/EGL/extensions/ANDROID/EGL_ANDROID_get_frame_timestamps.txt)
+to [request a presentation time](https://registry.khronos.org/EGL/extensions/ANDROID/EGL_ANDROID_presentation_time.txt)
+for the next video buffer. This leaves swap synchronization enabled and keeps
+emulation and audio on their existing clocks. Displays without the required
+extensions use the default Qt presentation path.
+
+To check latency on a device, match the first frame that sampled a changed
+input to its actual display timestamp. Check for missed refreshes during
+repeated presses with the input overlay visible. The emulation FPS counter
+alone cannot show how long completed frames spend in the display queue.
+
 ## Building the test APK on Linux or WSL
 
 Install the native build prerequisites (Git, CMake, Ninja, GNU Make, Python 3,

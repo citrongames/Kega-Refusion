@@ -1,3 +1,4 @@
+#include "android/FramePresentation.h"
 #include "android/ResourcePolicy.h"
 #include "android/FrameCpuPolicy.h"
 #include "android/TouchLayout.h"
@@ -12,6 +13,34 @@ static void check(bool valid,const char* why) {
 }
 
 int main() {
+    {
+        using Clock = AndroidVideo::PresentationClock;
+        constexpr Clock::Time t = 5000000000LL;
+        Clock clock;
+        check(!clock.next(t, t, 0, 0), "invalid compositor interval");
+        check(!clock.next(t, t - 50000000, 16666667, 5000000), "stale compositor timing");
+        check(!clock.next(t, t, 16666667, -1), "unknown compositor latency");
+        for (const int hz : {50, 60, 90, 120, 144}) {
+            const Clock::Time period = 1000000000 / hz;
+            const auto latency = period / 2;
+            auto deadline = t + period / 2;
+            auto now = t + period / 20;
+            Clock fresh;
+            auto target = fresh.next(now, deadline, period, latency);
+            check(target + period / 4 == deadline + latency + 2 * period, "first display slot");
+            for (int i = 1; i < 180; ++i) {
+                deadline += period;
+                now = t + i * period + (i % 2 ? -period : period) / 20;
+                const auto next = fresh.next(now, deadline, period, latency);
+                check(next == target + period, "swap jitter must not repeat or skip a refresh");
+                target = next;
+            }
+            now += 10 * period;
+            const auto resumed = fresh.next(now, now + period / 8, period, latency);
+            check(resumed > now && resumed < now + 3 * period + latency, "return after stall");
+        }
+    }
+
     {
         using Scores = std::array<unsigned,8>;
         const unsigned split = FrameCpuPolicy::threshold(Scores{1843,1843,1843,1843,2208,2208,2208,2208});
