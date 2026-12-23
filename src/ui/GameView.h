@@ -107,6 +107,9 @@ signals:
     // Synchronous paint hook on the GUI thread, independent of the OSD switch.
     void paintTouchControls(QPainter& painter);
 #endif
+#ifdef Q_OS_WIN
+    void displayClockChanged(qint64 blankNs, qint64 refreshNs);
+#endif
     void shaderFailed(const QString& error);
     void spriteOwnershipRequested(bool enabled);
     void openGameRequested();

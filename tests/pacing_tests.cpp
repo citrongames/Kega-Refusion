@@ -1,4 +1,5 @@
 #include "core/FramePacer.h"
+#include "core/DisplayPacer.h"
 #include <cstdio>
 #include <cstdlib>
 #include <cmath>
@@ -24,6 +25,50 @@ int main(){
    require(queued>10000 && queued<60000,"audio-clock drift escaped bounded queue");
   }
   require(std::abs(queued-35000)<5000,"clock drift failed to settle");
+ }
+ // Display phase must never replace the console clock or release two
+ // consecutive inputs into the same scanout slot.
+ for(double fps:{49.70,59.9227}) for(double hz:{50.,59.94,60.,75.,100.,120.,144.104,165.,240.})
+ for(int phase=0;phase<16;++phase)
+ for(double drift:{-.002,0.,.002}) {
+  FramePacer clock;DisplayPacer display;
+  const auto refresh=qRound64(1e9/hz);
+  qint64 now=start;
+  clock.reset(now);
+  double queued=35000;
+  int adjusted=0;
+  const int count=int(fps*180);
+  for(int i=0;i<count;++i) {
+   const auto ready=now+1200000;
+   const auto scale=clock.audioPeriodScale(ready,ready,qint64(queued),35000,true);
+   const auto frame=qRound64(1e9*scale/fps);
+   const auto deadline=clock.next(ready,frame);
+   const auto offset=phase*refresh/16;
+   const auto blank=(now-offset)/refresh*refresh+offset;
+   const auto wake=display.schedule(clock,ready,deadline,frame,blank,refresh,qint64(queued));
+   if(wake!=deadline)++adjusted;
+   if(hz<fps*.99) require(wake==deadline,"slower display throttled emulation");
+   if(i>0) require(wake-now>frame/3 && wake-now<frame*22/10,"display feedback caused a burst or stall");
+   queued+=1e6/fps-(wake-now)*.001*(1+drift);
+   require(queued>0 && queued<65000,"display correction exhausted audio headroom");
+   now=wake;
+  }
+  if(hz>fps && drift==0.) require(adjusted>count/2,"display corrections missing");
+  require(std::abs((now-start)*1.e-9*(1+drift)-count/fps)<.04,"display changed game speed");
+ }
+ {
+  FramePacer clock;DisplayPacer display;
+  const qint64 frame=16688000;
+  clock.reset(start);
+  auto deadline=clock.next(start,frame);
+  require(display.schedule(clock,start,deadline,frame,0,0,0)==deadline,"unsupported display affected timing");
+  require(display.schedule(clock,start,deadline,frame,start-5*frame,period,35000)==deadline,"stale display after pause");
+  require(display.schedule(clock,start,deadline,frame,start+5*frame,period,35000)==deadline,"invalid display time");
+  const auto first=display.schedule(clock,start,deadline,frame,start,period,0);
+  require(first<=deadline+period/2,"low audio forced startup wait");
+  deadline=clock.next(first,frame);
+  const auto moved=display.schedule(clock,first,deadline,frame,first,6944444,35000);
+  require(std::abs(moved-deadline)<=3472222,"monitor change kept old timing");
  }
  std::puts("Frame pacing: jitter, stall recovery, PAL/NTSC device drift and feedback fallback passed");
 }

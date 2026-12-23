@@ -7,6 +7,7 @@
 #include "GamepadMenu.h"
 #ifdef Q_OS_WIN
 #include "WindowsFrameSwap.h"
+#include "WindowsScanout.h"
 #include <QElapsedTimer>
 #endif
 #include <QOpenGLPaintDevice>
@@ -186,6 +187,13 @@ public:
 #ifdef Q_OS_WIN
         deferred_ = false;
         auto* win = owner_->windowHandle(); // Native child below the menu bar.
+        const bool foreground = window()->isFullScreen() && !owner_->fastForward_ &&
+            !owner_->rewinding_ && GetForegroundWindow() == reinterpret_cast<HWND>(window()->winId());
+        if (foreground != foreground_) {
+            foreground_ = foreground;
+            blockedSwaps_ = 0;
+            if (!foreground) emit owner_->displayClockChanged(0, 0);
+        }
 #else
         auto* win = window()->windowHandle();
 #endif
@@ -234,6 +242,12 @@ public:
             makeCurrent();
             return false;
         }
+#ifdef Q_OS_WIN
+        if (foreground_ && blockedSwaps_ < blockingLimit && !ctx->isOpenGLES() && !customGL_) {
+            const auto blank = scanout_.sample(win);
+            if (blank) emit owner_->displayClockChanged(blank, scanout_.period());
+        }
+#endif
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         QOpenGLPaintDevice target(pixels);
         target.setDevicePixelRatio(dpr);
@@ -267,7 +281,9 @@ public:
             // instead of inside SwapBuffers. Ignore isolated slow frames.
             const auto* screen = win->screen();
             const auto hz = screen ? screen->refreshRate() : 60.0;
-            if (swapWait.nsecsElapsed() * hz > 500000000.0) ++blockedSwaps_;
+            if (swapWait.nsecsElapsed() * hz > 500000000.0) {
+                if (++blockedSwaps_ == blockingLimit) emit owner_->displayClockChanged(0, 0);
+            }
             else if (blockedSwaps_) --blockedSwaps_;
         }
 #endif
@@ -339,6 +355,7 @@ protected:
         connect(context(), &QOpenGLContext::aboutToBeDestroyed, this, [this] {
 #ifdef Q_OS_WIN
             blockedSwaps_ = 0;
+            scanout_.close();
             swap_.detach();
 #endif
             makeCurrent();
@@ -416,6 +433,9 @@ private:
 #ifdef Q_OS_WIN
     static constexpr int blockingLimit = 3;
     int blockedSwaps_ = 0;
+    WindowsScanout scanout_;
+    bool foreground_ = false;
+    const bool customGL_ = qEnvironmentVariableIsSet("QT_OPENGL_DLL");
     WindowsFrameSwap swap_{this};
     bool deferred_ = false;
 #endif

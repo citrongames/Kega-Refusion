@@ -838,6 +838,9 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::scriptsContextChanged, this, [this] {
         if (luaScriptsDialog_) luaScriptsDialog_->discardPendingStarts();
     });
+#ifdef Q_OS_WIN
+    connect(view_, &GameView::displayClockChanged, &session_, &EmulationSession::updateDisplayClock);
+#endif
     connect(&session_, &EmulationSession::videoFrameReady, view_, [this] {
         QImage image, spriteOwnership; double ratio = 4.0 / 3.0;
         QRectF inputViewport;

@@ -20,6 +20,9 @@
 #include "RewindAudio.h"
 #include "ScriptStateEnvelope.h"
 #include "FramePacer.h"
+#ifdef Q_OS_WIN
+#include "DisplayPacer.h"
+#endif
 #ifdef Q_OS_ANDROID
 #include "android/FrameCpus.h"
 #endif
@@ -519,11 +522,20 @@ ScriptUiSnapshot EmulationSession::takeScriptUiSnapshot() {
     scriptUiSnapshotPending_=false;
     return scriptUiSnapshot_;
 }
+#ifdef Q_OS_WIN
+void EmulationSession::updateDisplayClock(qint64 blankNs, qint64 refreshNs) {
+    std::lock_guard<std::mutex> lock(videoMutex_);
+    displaySample_ = {blankNs, refreshNs};
+}
+#endif
 void EmulationSession::publishVideo(const QImage& frame, double aspectRatio, const QImage& spriteOwnership,
                                     const QRectF& inputViewport, ScriptOverlayPtr scriptOverlay) {
     bool notify = false;
     {
         std::lock_guard<std::mutex> lock(videoMutex_);
+#ifdef Q_OS_WIN
+        frameDisplay_ = displaySample_;
+#endif
         latestFrame_ = frame; latestAspect_ = aspectRatio;
         latestSpriteOwnership_ = spriteOwnership;
         latestInputViewport_ = inputViewport;
@@ -1165,6 +1177,9 @@ void EmulationSession::run() {
         if (emulationFpsEnabled) emit emulationFpsChanged(0.0);
     };
     FramePacer pacer;
+#ifdef Q_OS_WIN
+    DisplayPacer displayPacer;
+#endif
     FrameWaiter waiter;
     pacer.reset(nowNs());
     PlaybackResampler resampler;
@@ -1802,7 +1817,15 @@ void EmulationSession::run() {
         if (factor != 0) {
             const auto period = qint64(100000000000.0 * clockScale / (host.fps() * factor * speedPercent));
             const auto ready = nowNs();
-            const auto deadline = pacer.next(ready,period);
+            auto deadline = pacer.next(ready,period);
+#ifdef Q_OS_WIN
+            if (!fast && speedPercent == 100 && !networkMode && !videoExport && !tas.active() && !paused &&
+                frameDisplay_.refresh && factor == 1) {
+                deadline = displayPacer.schedule(pacer, ready, deadline, period, frameDisplay_.blank,
+                                                 frameDisplay_.refresh, audioClockAvailable_.load() &&
+                                                 ready - audioFeedbackNs_.load() < 250000000 ? audioQueueUs_.load() : 0);
+            } else displayPacer.reset();
+#endif
 #ifdef Q_OS_ANDROID
             if (!fast && speedPercent == 100 && host.has32x())
                 frameCpus.frame(deadline-ready,period);

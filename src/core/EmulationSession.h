@@ -78,6 +78,9 @@ public:
     void setFirecoreDmcPcm(bool enabled);
     void setNukedYm2612(bool enabled);
     void setAudioLowPass(bool enabled);
+#ifdef Q_OS_WIN
+    void updateDisplayClock(qint64 blankNs, qint64 refreshNs);
+#endif
     void updateAudioClock(qint64 queuedUsecs, qint64 targetUsecs, bool available);
     bool takeVideoFrame(QImage& frame, double& aspectRatio, QImage* spriteOwnership = nullptr,
                         QRectF* inputViewport = nullptr, ScriptOverlayPtr* scriptOverlay = nullptr);
@@ -313,6 +316,11 @@ private:
     QRectF latestInputViewport_;
     std::atomic_bool spriteOwnershipEnabled_{false};
     double latestAspect_ = 4.0 / 3.0;
+#ifdef Q_OS_WIN
+    struct DisplaySample { qint64 blank = 0, refresh = 0; };
+    DisplaySample displaySample_; // Protected by videoMutex_.
+    DisplaySample frameDisplay_;  // Emulation thread only.
+#endif
     bool videoPending_ = false, inputDisplayPending_ = false;
     InputDisplayState latestInputDisplay_;
     std::atomic<qint64> audioQueueUs_{0}, audioTargetUs_{0}, audioFeedbackNs_{0};
