@@ -1,9 +1,12 @@
-# Android ARM64 test build
+# Android ARM64
 
 Kega Refusion uses the same emulation core, gamepad interface, input mappings,
 audio thread, video renderer and game library as the desktop builds. The APK
-requires Android 9 (API 28) or later, ARM64 and OpenGL ES 3.0. It is for device
-testing. The desktop updater does not install it.
+requires Android 9 (API 28) or later, ARM64 and OpenGL ES 3.0. Download the signed APK from [GitHub Releases](https://github.com/citrongames/Kega-Refusion/releases/latest).
+Install subsequent release APKs over the existing installation. The desktop updater does not install them.
+
+Test builds use a different signature. Before uninstalling a test build, export any
+saves you need and verify the copies. Uninstalling clears private app storage.
 
 ## Using the application
 

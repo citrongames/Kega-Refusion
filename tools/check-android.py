@@ -12,6 +12,7 @@ import zipfile
 root = Path(__file__).resolve().parents[1]
 tools = Path(os.environ["ANDROID_HOME"]) / "build-tools/36.0.0"
 apk = Path(sys.argv[1]).resolve()
+release = "--release" in sys.argv[2:]
 
 def require(ok, message):
     if not ok:
@@ -20,6 +21,19 @@ def require(ok, message):
 subprocess.run([tools / "apksigner", "verify", "--verbose", apk], check=True)
 subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", apk], check=True)
 badging = subprocess.check_output([tools / "aapt", "dump", "badging", apk], text=True)
+if release:
+    # Public SHA-256 fingerprint of the original APK signing certificate.
+    expected = "1f9e363e7ba45bcb2cec3abc4fa0f4a587e28177a1af866902eec20d62953f2e"
+    certs = subprocess.check_output([tools / "apksigner", "verify", "--print-certs", apk], text=True)
+    require(re.findall(r"^Signer #\d+ certificate SHA-256 digest: (\w+)$", certs, re.M) == [expected],
+            "Unexpected Android release certificate")
+    version = re.search(r"project\(KegaRefusion VERSION ([0-9.]+)", (root / "CMakeLists.txt").read_text())[1]
+    major, minor, patch = map(int, version.split("."))
+    code = major * 10000 + minor * 100 + patch
+    require(f"package: name='io.github.citrongames.kegarefusion' versionCode='{code}' versionName='{version}'"
+            in badging, "Wrong release app ID or version")
+    require("application-debuggable" not in badging and "application-testOnly" not in badging,
+            "Debug or test-only manifest")
 for field in ("native-code: 'arm64-v8a'", "sdkVersion:'28'", "targetSdkVersion:'36'",
               "launchable-activity: name='io.github.citrongames.kegarefusion.KegaActivity'"):
     require(field in badging, f"Missing {field}")
@@ -59,6 +73,10 @@ def check_imports(ndk, work, libraries):
 
 with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as work:
     names = set(archive.namelist())
+    if release:
+        for name in names:
+            require(not name.lower().endswith((".log", ".p12", ".keystore", ".jks", ".dbg", ".pdb",
+                                               ".sym", ".debug", "debugprobeskt.bin")), f"Release artifact: {name}")
     # Release builds shorten resource file names. Resolve the real launcher
     # entry from the installed manifest and check the compiled layers.
     icon = next((line.split("'")[1] for line in badging.splitlines() if line.startswith("application-icon-")), "")
@@ -96,6 +114,9 @@ with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as work:
                 require(struct.unpack_from("<Q",blob,entry+48)[0]>=16384, f"Not 16 KB aligned: {lib}")
         path=Path(work)/lib
         path.write_bytes(blob)
+        if release:
+            sections = subprocess.check_output([ndk / "bin/llvm-readelf", "-SW", path], text=True)
+            require(not re.search(r"\s\.(?:z?debug_|symtab\s)", sections), f"Unstripped library: {lib}")
         if lib.startswith("libKegaRefusion"):
             exported = subprocess.check_output([ndk / "bin/llvm-nm", "-D", path], text=True)
             require(" T main\n" in exported, "Missing Qt entry point")

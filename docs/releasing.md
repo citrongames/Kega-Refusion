@@ -16,11 +16,12 @@ Attach these exact filenames, replacing `X.Y.Z` with the version:
 
 - `KegaRefusion-X.Y.Z-windows-x86_64.zip`
 - `KegaRefusion-X.Y.Z-linux-x86_64.tar.gz`
+- `KegaRefusion-X.Y.Z-android-arm64-v8a.apk`
 - `KegaRefusion-X.Y.Z-source.tar.gz`
 - `SHA256SUMS.txt`
-- `update.json` (generated after the other four uploads)
+- `update.json` (generated after the other five uploads)
 
-The source archive includes the corresponding integrated-core and dependency sources and their build instructions. GitHub's automatically generated checkout archives do not replace it. `SHA256SUMS.txt` lists the SHA-256 and filename of each of the three attached archives in `sha256sum` format.
+The source archive includes the corresponding integrated-core and dependency sources and their build instructions. GitHub's automatically generated checkout archives do not replace it. `SHA256SUMS.txt` lists the SHA-256 and filename of each of the three attached archives and the APK in `sha256sum` format.
 
 Build the binary archives from Release configurations using the [build guide](building.md). For Linux, use the Debian 12 build environment and pass `--max-glibc 2.36` to the packager. Verify the actual packaged application's version against the release tag on both platforms, then calculate checksums from those final archives. Preserve the user's `data/`, games and BIOS files when testing upgrades.
 
@@ -42,6 +43,15 @@ Pico zone files in `pico-zones/` are supported by the updater from 0.50.0.
 The 0.40.1 installer rejects that new directory, so the first upgrade to 0.50.0
 requires manual extraction as stated in its release notes.
 
+## Android release
+
+Use `bash tools/build-android.sh --release` in the [Android build environment](android.md).
+Set `KEGA_ANDROID_KEYSTORE`, `KEGA_ANDROID_KEY_ALIAS` and `KEGA_ANDROID_PASSWORD_FILE`
+outside the checkout. The password file contains the keystore password on its first line.
+Keep the signing key and password out of all packages and source archives.
+The release check verifies the signing certificate, version, manifest and stripped
+libraries. The desktop updater still lists only Windows and Linux.
+
 ## Optional Pico page archive
 
 Page images are separate release assets, never part of Git, the platform binaries
@@ -51,7 +61,7 @@ manifests plus short English/Russian installation notes; exclude ROMs, BIOS file
 and working reports. Validate manifest hashes/paths and compare every extracted
 file with its source. List optional archives in `SHA256SUMS.txt` as well.
 
-An optional asset does not replace any of the five required release assets. When
+An optional asset does not replace any of the six required release assets. When
 adding it to an already published release, preserve the existing binary/source
 archives and their digests. Update the authored release notes and regenerate
 `update.json` if the body changes; the metadata generator still lists only the two
@@ -59,14 +69,14 @@ platform archives. Link the page archive and authoring guides from the Pico docs
 
 ## Generate update metadata
 
-Prepare a **draft**, non-prerelease GitHub release with its final tag and authored body, then upload the two binary packages, corresponding-source archive and `SHA256SUMS.txt`. With `gh` authenticated, find the draft's numeric API ID:
+Prepare a **draft**, non-prerelease GitHub release with its final tag and authored body, then upload the two desktop packages, signed APK, corresponding-source archive and `SHA256SUMS.txt`. With `gh` authenticated, find the draft's numeric API ID:
 
 ```sh
 gh api repos/citrongames/Kega-Refusion/releases \
   --jq '.[] | select(.draft) | {id,tag_name}'
 ```
 
-Use that ID to generate the fifth asset (replace the example ID and version):
+Use that ID to generate the sixth asset (replace the example ID and version):
 
 ```sh
 python3 tools/release-update-metadata.py \
@@ -77,7 +87,7 @@ gh release upload vX.Y.Z build/release-X.Y.Z/update.json \
 
 The generator reads the authenticated draft by ID. It validates the numeric tag, stable status, exact uploaded filenames, binary sizes, download URLs and GitHub SHA-256 digests. If a digest is missing, wait for GitHub to expose it and retry; do not invent a digest or bypass the check. It copies the authored `body` exactly, includes only the two platform archives in `assets`, and records the eventual `draft:false` and `prerelease:false` state as compact UTF-8 JSON. A draft asset may have a temporary same-repository `untagged-...` download URL; the generator accepts that draft-only placeholder and always writes the canonical URL for the validated final numeric tag.
 
-Regenerate and replace `update.json` on the draft after any body or binary change. Publish only after all five assets and the approved final body have been reviewed **and the user separately commands publication**. Keep the exact filenames and a stable, non-draft final release. After publication, check the latest-tag redirect and public `update.json`, confirm the body and package metadata match, and verify the binary downloads and archive checksums.
+Regenerate and replace `update.json` on the draft after any body or binary change. Publish only after all six assets and the approved final body have been reviewed **and the user separately commands publication**. Keep the exact filenames and a stable, non-draft final release. After publication, check the latest-tag redirect and public `update.json`, confirm the body and package metadata match, and verify the binary downloads and archive checksums.
 
 ## Release body
 

@@ -2,7 +2,7 @@
 
 # Kega Refusion
 
-A Sega emulator for **Windows and Linux**, built with C++17 and Qt 6. Inspired by Kega Fusion, with a compact interface, modern input support, rewind, direct netplay and video recording.
+A Sega emulator for **Windows, Linux and Android**, built with C++17 and Qt 6. Inspired by Kega Fusion, with a compact interface, modern input support, rewind, direct netplay and video recording.
 
 Emulation is based on a modified **Genesis Plus GX** core, with integrated 32X support. This is an independent project, not an official Kega Fusion update.
 
@@ -50,7 +50,9 @@ Supply your own games and Sega CD BIOS files. **Emulator settings → BIOS** lis
 
 ## Getting started
 
-Extract the entire package into a writable folder. On Windows, run `KegaRefusion.exe`; on Linux, run `./run.sh` from the extracted folder. Keep the bundled libraries, `cores` and `plugins` alongside the executable.
+On Android, use the [ARM64 APK and Android guide](docs/android.md).
+
+On desktop, extract the entire package into a writable folder. On Windows, run `KegaRefusion.exe`; on Linux, run `./run.sh` from the extracted folder. Keep the bundled libraries, `cores` and `plugins` alongside the executable.
 
 Open a game with **Ctrl+O**, drag it onto the window, or click the central **+** area. ZIP/7z cartridge archives can be opened directly. Configure BIOS files, controllers, audio and other preferences in **Settings → Emulator settings**.
 
@@ -95,6 +97,7 @@ The default port is **33445 TCP and UDP**. Internet play requires a reachable ho
 
 - **Windows:** x86-64, Windows 10 1809+ or Windows 11 for the current Qt 6.10 package.
 - **Linux:** x86-64, X11 or Wayland. The portable release requires glibc 2.36 or later (Debian 12 baseline) and includes Qt.
+- **Android:** ARM64, Android 9 or later, OpenGL ES 3.0.
 - **Graphics:** desktop OpenGL 2.1 with a working driver. Emulation runs on the CPU; external shader requirements can vary.
 
 Linux builds from source with Qt 6.4 or later. Windows is cross-compiled with MinGW-w64 and Qt 6.10.2. Both packages use a minimal FFmpeg for PNG/AAC recording in MOV.

@@ -12,7 +12,7 @@ Start with the overview for current features and basic use, or the build guide f
 - [TODO — deferred ideas](todo.md)
 - [Lua scripting implementation plan and progress](lua-scripting-plan.md)
 - [Gamepad interface plan and implementation progress](gamepad-ui-plan.md)
-- [Android ARM64 port plan — implementation not started](android-port-plan.md)
+- [Android ARM64](android.md) · [Port plan](android-port-plan.md)
 - [Verification record](verification.md)
 - [Adding an interface translation](../languages/README.md)
 - [Project licensing and core exception](../LICENSING.md)

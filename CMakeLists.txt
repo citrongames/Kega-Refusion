@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.22)
-project(KegaRefusion VERSION 0.61.0 LANGUAGES C CXX)
+project(KegaRefusion VERSION 0.67.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
@@ -217,7 +217,7 @@ if(ANDROID)
     # QLibrary opens independent cores in nativeLibraryDir. Let Android install
     # the libraries there instead of leaving them mapped inside the APK.
     file(READ "${Qt6_DIR}/../../../src/android/templates/build.gradle" _gradle)
-    string(REPLACE "    sourceSets {" "    packagingOptions { jniLibs { useLegacyPackaging = true } }\n    sourceSets {" _gradle "${_gradle}")
+    string(REPLACE "    sourceSets {" "    packagingOptions {\n        jniLibs { useLegacyPackaging = true }\n        resources.excludes += 'DebugProbesKt.bin'\n    }\n    sourceSets {" _gradle "${_gradle}")
     file(WRITE "${_package}/build.gradle" "${_gradle}")
     foreach(asset_dir pico-zones assets/scripts assets/shaders/examples)
         file(GLOB_RECURSE files CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/${asset_dir}"
@@ -227,6 +227,8 @@ if(ANDROID)
             configure_file("${asset_dir}/${item}" "${_package}/assets/${destination}/${item}" COPYONLY)
         endforeach()
     endforeach()
+    math(EXPR android_version_code
+        "${PROJECT_VERSION_MAJOR} * 10000 + ${PROJECT_VERSION_MINOR} * 100 + ${PROJECT_VERSION_PATCH}")
     set_target_properties(KegaRefusion PROPERTIES
         QT_ANDROID_EXTRA_LIBS "${CMAKE_SOURCE_DIR}/build/deps/android/prefix/lib/libcrypto_3.so;${CMAKE_SOURCE_DIR}/build/deps/android/prefix/lib/libssl_3.so"
         QT_ANDROID_PACKAGE_SOURCE_DIR "${_package}"
@@ -235,7 +237,7 @@ if(ANDROID)
         QT_ANDROID_MIN_SDK_VERSION 28
         QT_ANDROID_TARGET_SDK_VERSION 36
         QT_ANDROID_VERSION_NAME "${PROJECT_VERSION}"
-        QT_ANDROID_VERSION_CODE 6100)
+        QT_ANDROID_VERSION_CODE "${android_version_code}")
     foreach(core genesis_plus_gx_libretro genesis_plus_gx_libretro_linkpeer)
         set_property(TARGET KegaRefusion APPEND PROPERTY LINK_DEPENDS "${CMAKE_BINARY_DIR}/core/${core}.so")
         add_custom_command(TARGET KegaRefusion POST_BUILD
