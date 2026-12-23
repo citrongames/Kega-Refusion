@@ -84,6 +84,50 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
     }
     {
         GamepadMenu ui;
+        ui.setGameTitle("Desktop");ui.resize(1100,750);
+        QAction resume("Resume",&ui),slot("Slot",&ui),console("Console",&ui),exit("Exit",&ui);
+        console.setProperty("gamepadOpensPage",true);
+        exit.setProperty("gamepadBottom",true);
+        ui.addEntry(&resume);ui.addEntry(&slot,0,true);ui.addEntry(&console);
+        for(int i=3;i<11;++i)ui.addEntry(new QAction(QString::number(i),&ui));
+        ui.addEntry(&exit);
+        int steps=0;
+        QAction* activated=nullptr;
+        QObject::connect(&ui,&GamepadMenu::adjusted,&ui,[&](QAction* a,int n){
+            check(a==&slot,"adjusted wrong desktop row");steps+=n;
+        });
+        QObject::connect(&ui,&GamepadMenu::activated,&ui,[&](QAction* a){activated=a;});
+        ui.show();ui.resetSelection();QApplication::processEvents();
+        const auto frame=ui.grab().toImage();
+        if(const auto path=qEnvironmentVariable("KEGA_DESKTOP_MENU_SCREENSHOT");!path.isEmpty())
+            check(frame.save(path),"desktop screenshot failed");
+        auto arrow=[&](int y){
+            const auto dpr=frame.devicePixelRatio();
+            return frame.copy(qRound(472*dpr),qRound(y*dpr),qRound(32*dpr),qRound(32*dpr));
+        };
+        if(qFuzzyCompare(frame.devicePixelRatio(),1.)){
+            check(arrow(231)==arrow(283) && arrow(231)!=arrow(335),"desktop submenu and value arrows differ");
+        }
+        auto click=[&](int x,int y){ui.touchTap({x,y},{x,y});};
+        click(441,247);check(steps==-1,"desktop previous arrow");
+        click(489,247);check(!steps,"desktop next arrow");
+        click(60,247);check(activated==&slot,"desktop caption did not confirm");
+        // Seven full rows and 34 pixels of the eighth fit above the pinned Exit.
+        const auto visible=ui.visiblePageActions(nullptr);
+        check(visible.size()==9 && visible.at(7)->text()=="7","desktop partial row omitted");
+        ui.touchTap({80,555},{80,576});
+        check(activated==&slot,"release outside the viewport activated a clipped item");
+        click(80,555);check(activated && activated->text()=="7","desktop partial row click");
+        for(int i=0;i<3;++i)ui.navigate(MenuNavigation::Down);
+        check(ui.selectedAction()->text()=="10","desktop page did not reach last item");
+        check(ui.visiblePageActions(nullptr).first()->text()=="3","desktop last page gap");
+        click(80,181);check(activated->text()=="3","desktop top partial row click");
+        activated=nullptr;click(80,576);check(!activated,"row escaped scroll clip");
+        click(80,607);check(activated==&exit,"pinned Exit was clipped");
+        ui.hide();
+    }
+    {
+        GamepadMenu ui;
         ui.setTouchInterface();ui.setGameTitle("Mobile");ui.resize(1100,720);
         QAction volume("Volume", &ui),slot("Slot",&ui);
         ui.addEntry(&volume,0,true);ui.addEntry(&slot,0,true);
@@ -175,11 +219,20 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
         for(const auto size:{QSize(640,360),QSize(892,411),QSize(960,432)}){
             shelf.resize(size);
             for(auto page:{GamepadLibrary::Page::Recent,GamepadLibrary::Page::Favorites}){
-                browser->selectPage(page);shelf.grab();
+                browser->selectPage(page);
+                const auto screen=shelf.grab().toImage();
                 check(browser->touchShelf({70,size.height()/2}),"phone shelf lost cover row");
                 check(!browser->touchShelf({70,size.height()-20}),"phone filename overlaps cover row");
                 const qreal scale=std::min({0.8,size.height()/510.0,size.width()/1020.0});
-                const QPoint folders(int(914*scale),int(102*scale));
+                // Toolbar widths vary with the platform font. Locate the right
+                // border of the last rendered button and click just inside it.
+                const int y=int(102*scale);
+                const int line=qRound(y*screen.devicePixelRatio());
+                int x=screen.width()-1;
+                const auto background=screen.pixel(x,line);
+                while(x>0 && screen.pixel(x,line)==background)--x;
+                const QPoint folders(qRound(x/screen.devicePixelRatio())-12,y);
+                check(folders.x()>size.width()/2,"phone toolbar missing");
                 browser->beginTouch(folders);browser->tapTouch(folders);
                 check(browser->page()==GamepadLibrary::Page::Folders,"last phone toolbar button is not Folders");
                 browser->navigate(MenuNavigation::Back);

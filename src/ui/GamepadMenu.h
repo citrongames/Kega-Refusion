@@ -174,7 +174,10 @@ private:
     int bottomEntry(int depth) const;
     QRect entryRect(int depth, int row) const;
     int rowHeight(int depth=-1) const;
-    int visibleRowCount(int depth,int viewportHeight) const;
+    struct RowViewport { int offset, first, end; };
+    RowViewport rowViewport(int depth,int height,int ordinary) const;
+    QRect rowBounds(const QRect& area,int step,int offset,int row,bool pinned) const;
+    int arrowWidth(const QRect& row) const;
     void openActionPage(QAction* action);
     QPointer<QMenu> viewportMenu_;
     int viewportFirst_=-1, viewportCount_=-1;

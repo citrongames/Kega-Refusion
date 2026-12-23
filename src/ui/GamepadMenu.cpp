@@ -40,7 +40,6 @@ struct TouchRange {
         return std::clamp(low+std::round(t*(high-low)/step)*step,low,high);
     }
 };
-int touchArrowWidth(const QRect& row) { return std::min(row.width()/4,std::max(48,row.height())); }
 }
 
 
@@ -164,11 +163,13 @@ int GamepadMenu::rowAt(const QPoint& point,int depth) const {
     if(bottom>=0&&entryRect(depth,bottom).contains(point))return bottom;
     const auto area=rowsRect(depth);
     if(!area.contains(point))return -1;
-    const int offset=point.y()-area.top()+(touchDepth_==depth?touchOffset_:0);
-    if(offset%rowHeight(depth)>=rowHeight(depth)-int(5*scale()))return -1;
-    const int row=firstAt(depth)+offset/rowHeight(depth);
-    const int count=visibleRowCount(depth,area.height());
-    return row<visibleEntries(depth).size() && row!=bottom && row<firstAt(depth)+count?row:-1;
+    const int ordinary=visibleEntries(depth).size()-(bottom>=0);
+    const auto viewport=rowViewport(depth,area.height(),ordinary);
+    const int offset=point.y()-area.top()+viewport.offset;
+    const int step=rowHeight(depth);
+    if(offset%step>=step-int(5*scale()))return -1;
+    const int row=offset/step;
+    return row<viewport.end?row:-1;
 }
 void GamepadMenu::mouseMoveEvent(QMouseEvent* event) {
     if(!pointerMoved(event->globalPosition().toPoint()))return;
@@ -307,14 +308,21 @@ int GamepadMenu::rowHeight(int depth) const {
     const int height=int((page&&page->property("gamepadRichList").toBool()?76:52)*scale());
     return touchInterface_?std::max(50,height):height;
 }
-int GamepadMenu::visibleRowCount(int depth,int viewportHeight) const {
-    const int h=rowHeight(depth);
-    // Touch scrolling can expose a partial row at both ends of the viewport.
-    if(touchInterface_ || touchDepth_==depth) {
-        const int offset=touchDepth_==depth?touchOffset_:0;
-        return std::max(0,(viewportHeight+offset+h-1)/h);
-    }
-    return std::max(1,viewportHeight/h);
+GamepadMenu::RowViewport GamepadMenu::rowViewport(int depth,int height,int ordinary) const {
+    // Navigation keeps the selected item fully visible. Paint and hit-test
+    // both clipped edges, filling the last page up to the bottom of the list.
+    const int step=rowHeight(depth);
+    const int requested=firstAt(depth)*step+(touchDepth_==depth?touchOffset_:0);
+    const int offset=std::min(requested,std::max(0,ordinary*step-height));
+    return {offset,offset/step,std::min(ordinary,(offset+std::max(0,height)+step-1)/step)};
+}
+QRect GamepadMenu::rowBounds(const QRect& area,int step,int offset,int row,bool pinned) const {
+    const int top=pinned?height()-int(114*scale())-step:area.y()+row*step-offset;
+    return QRect(area.x(),top,area.width(),step-int(5*scale()));
+}
+int GamepadMenu::arrowWidth(const QRect& row) const {
+    const int side=touchInterface_?std::max(48,row.height()):qRound(48*scale());
+    return std::min(row.width()/4,side);
 }
 int GamepadMenu::bottomEntry(int depth) const {
     if(depth<0)depth=pages_.size();
@@ -332,8 +340,10 @@ QRect GamepadMenu::rowsRect(int depth) const {
 }
 QRect GamepadMenu::entryRect(int depth,int row) const {
     const auto area=rowsRect(depth);
-    const int y=row==bottomEntry(depth)?height()-int(114*scale())-rowHeight(depth):area.y()+(row-firstAt(depth))*rowHeight(depth)-(touchDepth_==depth?touchOffset_:0);
-    return QRect(area.x(),y,area.width(),rowHeight(depth)-int(5*scale()));
+    const int bottom=bottomEntry(depth), step=rowHeight(depth);
+    const int ordinary=visibleEntries(depth).size()-(bottom>=0);
+    const auto bounds=rowBounds(area,step,rowViewport(depth,area.height(),ordinary).offset,row,row==bottom);
+    return row==bottom || touchInterface_?bounds:bounds.intersected(area);
 }
 QVector<GamepadMenu::Entry> GamepadMenu::visibleEntries(int depth) const {
     if(depth<0)depth=pages_.size();
@@ -428,8 +438,11 @@ void GamepadMenu::openActionPage(QAction* action) {
 QList<QAction*> GamepadMenu::visiblePageActions(QMenu* menu) const {
     QList<QAction*> result;
     if(activePage()!=menu)return result;
-    const auto rows=visibleEntries();const int count=visibleRowCount(pages_.size(),rowsRect().height());
-    for(int i=first_;i<std::min(int(rows.size()),first_+count);++i)if(rows[i].action)result<<rows[i].action;
+    const auto rows=visibleEntries();
+    const int bottom=bottomEntry(pages_.size());
+    const auto viewport=rowViewport(pages_.size(),rowsRect().height(),rows.size()-(bottom>=0));
+    for(int i=viewport.first;i<viewport.end;++i)if(rows[i].action)result<<rows[i].action;
+    if(bottom>=0)result<<rows[bottom].action;
     return result;
 }
 void GamepadMenu::activateAction(QAction* action) {
@@ -439,18 +452,21 @@ void GamepadMenu::activateAction(QAction* action) {
     if(action->menu()&&!action->property("gamepadToggleOnConfirm").toBool())openActionPage(action);else emit activated(action);
 }
 void GamepadMenu::ensureSelection() {
+    RowViewport viewport{};
     for(int depth=0;depth<=pages_.size();++depth){
         const auto rows=visibleEntries(depth);
         int& selected=depth<pages_.size()?pages_[depth].parentSelection:selected_;
         int& first=depth<pages_.size()?pages_[depth].parentFirst:first_;
         selected=std::clamp(selected,0,std::max(0,int(rows.size())-1));
-        const int count=std::max(1,rowsRect(depth).height()/rowHeight(depth));
+        const int height=rowsRect(depth).height();
+        const int count=std::max(1,height/rowHeight(depth));
         const int bottom=bottomEntry(depth),ordinary=rows.size()-(bottom>=0?1:0);
         first=std::clamp(first,0,std::max(0,ordinary-count));
         if(selected!=bottom && depth!=touchDepth_){
             if(selected<first)first=selected;
             if(selected>=first+count)first=selected-count+1;
         }
+        if(depth==pages_.size())viewport=rowViewport(depth,height,ordinary);
     }
     // Background text/icon changes do not cancel a press. Cancel only when its
     // actual target becomes unavailable or moves, never activate a replacement.
@@ -461,9 +477,9 @@ void GamepadMenu::ensureSelection() {
            (pressSource_==PressSource::Mouse && entryRect(pages_.size(),pressedRow_)!=pressedBounds_))clearMousePress();
     }
     textScroll_.resetIfDifferent(reinterpret_cast<quintptr>(selectedAction()));
-    const int count=visibleRowCount(pages_.size(),rowsRect().height());
-    if(viewportMenu_!=activePage()||viewportFirst_!=first_||viewportCount_!=count){
-        viewportMenu_=activePage();viewportFirst_=first_;viewportCount_=count;
+    const int count=viewport.end-viewport.first;
+    if(viewportMenu_!=activePage()||viewportFirst_!=viewport.first||viewportCount_!=count){
+        viewportMenu_=activePage();viewportFirst_=viewport.first;viewportCount_=count;
         if(viewportMenu_)emit pageViewportChanged(viewportMenu_);
     }
 }
@@ -616,13 +632,13 @@ bool GamepadMenu::touchScroll(QPoint origin,int pixels) {
     if(depth<0) return false;
     if(touchDepth_!=depth) endTouchScroll();
     const int h=rowHeight(depth);
-    const int count=std::max(1,rowsRect(depth).height()/h);
+    const int height=rowsRect(depth).height();
     const int ordinary=visibleEntries(depth).size()-(bottomEntry(depth)>=0?1:0);
-    if(ordinary<=count)return false;
+    if(ordinary<=std::max(1,height/h))return false;
     int& first=depth<pages_.size()?pages_[depth].parentFirst:first_;
-    const int limit=touchInterface_?ordinary*h-rowsRect(depth).height():(ordinary-count)*h;
-    const int offset=std::clamp(first*h+touchOffset_+pixels,0,limit);
-    if(offset==first*h+touchOffset_)return false;
+    const int current=rowViewport(depth,height,ordinary).offset;
+    const int offset=std::clamp(current+pixels,0,ordinary*h-height);
+    if(offset==current)return false;
     clearMousePress();
     hoveredTab_=hoveredDepth_=hoveredRow_=-1;
     touchDepth_=depth;
@@ -644,7 +660,9 @@ void GamepadMenu::mousePressEvent(QMouseEvent* event) {
     const QRect bounds=entryRect(depth,row);
     endTouchScroll();
     while(pages_.size()>depth)backPage();
-    finishSlide();selected_=row;ensureSelection();
+    finishSlide();selected_=row;
+    // Keep a clipped row under the mouse until the click is complete.
+    if(touchInterface_)ensureSelection();
     auto* action=selectedAction();
     if(action && action->isEnabled()) {pressedRow_=row;pressedBounds_=bounds;pressedAction_=action;pressedInside_=true;pressSource_=PressSource::Mouse;}
     update();
@@ -662,17 +680,16 @@ void GamepadMenu::mouseReleaseEvent(QMouseEvent* event) {
     const auto rows=visibleEntries();
     if(row>=rows.size() || rows[row].action!=action)return;
     selected_=row;
-    if(touchInterface_ && rows[row].adjustable) {
-        const int side=touchArrowWidth(bounds);
-        const auto range=action->property("touchRange").value<TouchRange>();
+    if(!touchInterface_)ensureSelection();
+    if(rows[row].adjustable) {
+        const int side=arrowWidth(bounds);
+        const auto range=touchInterface_?action->property("touchRange").value<TouchRange>():TouchRange{};
         if(range.valid())emit touchValueChanged(action,range.at(bounds,point.x()));
         else if(point.x()>bounds.right()-side)navigate(MenuNavigation::Right,true);
         else if(point.x()>bounds.right()-2*side)navigate(MenuNavigation::Left,true);
         else navigate(MenuNavigation::Confirm,true);
-    } else if(touchInterface_ && action->property("gamepadToggleOnConfirm").toBool() &&
-              point.x()>bounds.right()-touchArrowWidth(bounds))navigate(MenuNavigation::Right,true);
-    else if(rows[row].adjustable && point.x()>rowsRect().right()-int(48*scale()))
-        navigate(point.x()<rowsRect().right()-int(25*scale())?MenuNavigation::Left:MenuNavigation::Right, true);
+    } else if(action->property("gamepadToggleOnConfirm").toBool() &&
+              point.x()>bounds.right()-arrowWidth(bounds))navigate(MenuNavigation::Right,true);
     else navigate(MenuNavigation::Confirm, true);
 }
 void GamepadMenu::wheelEvent(QWheelEvent* event) {
@@ -765,17 +782,16 @@ void GamepadMenu::paintMenu(QPainter& p) {
             if(!body.isEmpty()){fontSize(18);p.setPen(text);p.drawText(QRect(column.x()+margin,int(235*s),column.width()-2*margin,height()-int(350*s)),Qt::TextWordWrap|Qt::AlignTop,body);}
         }
         const auto rows=visibleEntries(depth); const auto area=rowsRect(depth);
-        const int first=firstAt(depth),selected=selectionAt(depth); const int count=std::max(1,area.height()/rowHeight(depth));
-        const int bottom=bottomEntry(depth),ordinary=rows.size()-(bottom>=0?1:0);
+        const int selected=selectionAt(depth),step=rowHeight(depth);
+        const int bottom=bottomEntry(depth),ordinary=rows.size()-(bottom>=0);
         const bool dragging=touchDepth_==depth;
-        const int end=std::min(ordinary,first+visibleRowCount(depth,area.height()));
-        const bool clipRows=touchInterface_ || dragging;
-        if(clipRows){p.save();p.setClipRect(area,Qt::IntersectClip);}
-        for(int index=first;index<end+(bottom>=0?1:0);++index) {
-            if(index==end && clipRows)p.restore(); // The pinned action is outside the scroll area.
-            const int n=index==end?bottom:index;
+        const auto viewport=rowViewport(depth,area.height(),ordinary);
+        p.save();p.setClipRect(area,Qt::IntersectClip);
+        for(int index=viewport.first;index<viewport.end+(bottom>=0);++index) {
+            if(index==viewport.end)p.restore(); // The pinned action is outside the scroll area.
+            const int n=index==viewport.end?bottom:index;
             const auto& entry=rows[n]; auto* action=entry.action.data(); if(!action)continue;
-            QRect row=entryRect(depth,n);
+            const QRect row=rowBounds(area,step,viewport.offset,n,n==bottom);
             const bool current=!dragging && n==selected;
             const bool hover=hoveredDepth_==depth && hoveredRow_==n;
             if(current || hover) {
@@ -796,8 +812,8 @@ void GamepadMenu::paintMenu(QPainter& p) {
             }
             const auto range=touchInterface_ && entry.adjustable ? action->property("touchRange").value<TouchRange>() : TouchRange{};
             const bool slider=range.valid();
-            const bool arrows=touchInterface_ && entry.adjustable && !slider;
-            const int side=touchArrowWidth(row);
+            const bool arrows=entry.adjustable && !slider;
+            const int side=arrowWidth(row);
             if(slider) {
                 // Clip one full-size rounded fill so the moving edge stays flat.
                 const QRectF face=row.adjusted(1,1,-1,-1);
@@ -817,9 +833,9 @@ void GamepadMenu::paintMenu(QPainter& p) {
                 p.drawRoundedRect(face,radius,radius);
                 p.restore();
             }
-            const bool touchSubmenu=touchInterface_ && submenu && !entry.adjustable;
+            const bool submenuArrow=submenu && !entry.adjustable;
             const int trailing=slider?inset:arrows?2*side+4:
-                touchSubmenu?side+int((action->isCheckable()?28:0)*s):int((submenu && action->isCheckable()?78:48)*s);
+                submenuArrow?side+int((action->isCheckable()?28:0)*s):int(48*s);
             QRect caption=row.adjusted(inset,0,-trailing,0);
             if(!subtitle.isEmpty())caption.setHeight(int(35*s));
             const bool scrollCaption=current && active && !activeBrowser() && hoveredTab_<0 &&
@@ -845,16 +861,13 @@ void GamepadMenu::paintMenu(QPainter& p) {
                 p.drawLine(c+QPointF(-6*s,0),c+QPointF(0,6*s));
             }
             p.setPen(QPen(available?accent:muted,2*s)); p.setBrush(Qt::NoBrush);
-            const qreal x=row.right()-(touchSubmenu?side/2.:25*s), y=row.center().y();
+            const qreal x=row.right()-(submenuArrow?side/2.:25*s), y=row.center().y();
             if(action->isCheckable()) {
                 const qreal checkX=x-(submenu?28*s:0);
                 p.drawRoundedRect(QRectF(checkX-9*s,y-9*s,18*s,18*s),3*s,3*s);
                 if(action->isChecked()) { QPainterPath tick; tick.moveTo(checkX-5*s,y);tick.lineTo(checkX-1*s,y+4*s);tick.lineTo(checkX+6*s,y-5*s);p.drawPath(tick); }
-            } else if(!touchInterface_ && entry.adjustable && !slider) {
-                p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y-5*s));p.drawLine(QPointF(x-11*s,y),QPointF(x-6*s,y+5*s));
-                p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y-5*s));p.drawLine(QPointF(x+11*s,y),QPointF(x+6*s,y+5*s));
             }
-            if(touchSubmenu || (arrows && !action->isCheckable())) {
+            if(submenuArrow || (arrows && !action->isCheckable())) {
                 p.setPen(QPen(available?accent:muted,std::max(2.,2.5*s),Qt::SolidLine,Qt::RoundCap,Qt::RoundJoin));
                 const qreal d=std::max(6.,8*s);
                 auto chevron=[&](qreal cx,int sign) {
@@ -862,19 +875,14 @@ void GamepadMenu::paintMenu(QPainter& p) {
                 };
                 if(arrows)chevron(row.right()-1.5*side,-1);
                 chevron(row.right()-0.5*side,1);
-            } else if(submenu && !entry.adjustable) {
-                p.drawLine(QPointF(x-3*s,y-6*s),QPointF(x+3*s,y));p.drawLine(QPointF(x+3*s,y),QPointF(x-3*s,y+6*s));
             }
         }
-        if(clipRows && bottom<0)p.restore();
-        if(ordinary>count) {
-            const int h=area.height(); p.fillRect(QRect(column.right()-8,area.y(),3,h),muted);
-            const int step=rowHeight(depth);
-            const int extent=ordinary*step;
-            const int offset=first*step+(dragging?touchOffset_:0);
-            const int viewport=touchInterface_?h:count*step;
-            const int thumb=std::max(6,h*viewport/extent);
-            const int top=std::clamp(offset,0,extent-viewport)*(h-thumb)/(extent-viewport);
+        if(bottom<0)p.restore();
+        const int h=area.height(), extent=ordinary*step;
+        if(h>0 && extent>h) {
+            p.fillRect(QRect(column.right()-8,area.y(),3,h),muted);
+            const int thumb=std::min(h,std::max(6,h*h/extent));
+            const int top=viewport.offset*(h-thumb)/(extent-h);
             p.fillRect(QRect(column.right()-8,area.y()+top,3,thumb),accent);
         }
         p.restore();
