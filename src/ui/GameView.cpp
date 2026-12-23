@@ -150,7 +150,10 @@ public:
                 return;
             }
             emit frameSwapped();
-            if (deferred_ && !presentGame()) update();
+            swap_.retryDeferred();
+        };
+        swap_.retryDeferred = [this] {
+            if (deferred_ && !swap_.busy() && !presentGame()) update();
         };
         connect(this, &QOpenGLWidget::aboutToResize, this, [this] { blockedSwaps_ = 0; });
         auto compose = [this] {
@@ -192,6 +195,7 @@ public:
         if (foreground != foreground_ || fullscreen_ != window()->isFullScreen()) {
             fullscreen_ = window()->isFullScreen();
             foreground_ = foreground;
+            swap_.modeChanged(foreground && fullscreen_);
             blockedSwaps_ = 0;
             if (!foreground) emit owner_->displayClockChanged(0, 0, false);
         }
@@ -246,7 +250,12 @@ public:
 #ifdef Q_OS_WIN
         if (foreground_ && blockedSwaps_ < blockingLimit && !ctx->isOpenGLES() && !customGL_) {
             const auto blank = scanout_.sample(win);
-            if (blank) emit owner_->displayClockChanged(blank, scanout_.period(), !window()->isFullScreen());
+            if (blank) emit owner_->displayClockChanged(blank, scanout_.period(), !fullscreen_);
+            if (swap_.deferDuringHandoff(ctx, blank ? scanout_.period() : 0)) {
+                makeCurrent();
+                deferred_ = true;
+                return true;
+            }
         }
 #endif
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -274,6 +283,7 @@ public:
             ctx->swapBuffers(win);
 #ifdef Q_OS_WIN
             swap_.endWindowSwap();
+            if (foreground_ && fullscreen_ && scanout_.period()) swap_.markFullscreenSwap(ctx);
 #endif
 #ifndef Q_OS_ANDROID
             // Direct swaps bypass Qt's backing store and its performance counter.

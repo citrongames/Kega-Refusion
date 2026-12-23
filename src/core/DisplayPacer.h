@@ -37,13 +37,7 @@ public:
         const auto lead = windowed ? refresh / 3 : std::min(frame * 2 / 3, refresh * 4 / 3);
         const auto origin = blank - lead;
         auto wake = origin + qRound64(double(deadline - origin) / refresh) * refresh;
-        if (start && !windowed && frame <= refresh + refresh / 100) {
-            // Let old buffers drain once on acquisition, within audio headroom.
-            const auto slack = std::min(2 * refresh, audioUs * 1000 - refresh / 2);
-            while (wake + refresh <= deadline + slack && wake + refresh < ready + frame * 3)
-                wake += refresh;
-            if (wake > deadline) clock.reset(wake);
-        } else if (last_ && wake < last_ + refresh / 2) {
+        if (last_ && wake < last_ + refresh / 2) {
             // The previous sample already used this refresh. If audio actually
             // needs a higher rate than the screen can show, release the lock.
             if (audioUs * 1000 < refresh / 2) unsuitable_ = true;

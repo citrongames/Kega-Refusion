@@ -66,6 +66,12 @@ int main(){
   require(display.schedule(clock,start,deadline,frame,0,0,0)==deadline,"unsupported display affected timing");
   require(display.schedule(clock,start,deadline,frame,start-5*frame,period,35000)==deadline,"stale display after pause");
   require(display.schedule(clock,start,deadline,frame,start+5*frame,period,35000)==deadline,"invalid display time");
+  // Switching to fullscreen must not consume the audio reserve to wait
+  // for old desktop buffers. The presentation path owns those buffers.
+  FramePacer other; DisplayPacer fullscreen;
+  other.reset(start);
+  const auto aligned=fullscreen.schedule(other,start,other.next(start,frame),frame,start,period,60000);
+  require(std::abs(aligned-deadline)<=period/2,"fullscreen added a fixed startup delay");
   const auto first=display.schedule(clock,start,deadline,frame,start,period,0);
   require(first<=deadline+period/2,"low audio forced startup wait");
   deadline=clock.next(first,frame);

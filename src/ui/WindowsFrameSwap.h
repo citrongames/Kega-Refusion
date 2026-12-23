@@ -17,12 +17,15 @@
 class WindowsFrameSwap final : public QObject {
 public:
     explicit WindowsFrameSwap(QOpenGLWidget* view) : view_(view) {
+        retry_.setSingleShot(true);
+        connect(&retry_, &QTimer::timeout, this, [this] { retryDeferred(); });
         poll_.setTimerType(Qt::PreciseTimer);
         poll_.setInterval(1);
         connect(&poll_, &QTimer::timeout, this, &WindowsFrameSwap::presentIfReady);
     }
 
     std::function<void(bool)> completed;
+    std::function<void()> retryDeferred;
 
     ~WindowsFrameSwap() override {
         detach();
@@ -36,6 +39,7 @@ public:
     // Avoid waiting for a second vertical blank in WGL. Limit this change to
     // the game swap: Qt and fullscreen may use the very same drawable.
     void initializeInterval(QOpenGLContext* ctx) {
+        canProbe_ = ctx->format().version() >= qMakePair(3, 2) || ctx->hasExtension("GL_ARB_sync");
         getInterval_ = reinterpret_cast<GetInterval>(ctx->getProcAddress("wglGetSwapIntervalEXT"));
         setInterval_ = reinterpret_cast<SetInterval>(ctx->getProcAddress("wglSwapIntervalEXT"));
     }
@@ -56,9 +60,52 @@ public:
         }
     }
 
+    // A mode change can leave multiple swaps queued even though the
+    // calls themselves return immediately. Inspect the GPU only during
+    // acquisition. Never block the GUI or delay the emulation clock.
+    void modeChanged(bool fullscreen) {
+        retry_.stop();
+        remaining_ = fullscreen && canProbe_ ? 24 : 0;
+        stable_ = pending_ = deferredCount_ = 0;
+    }
+
+    bool deferDuringHandoff(QOpenGLContext* ctx, qint64 refreshNs) {
+        if (retry_.isActive()) retry_.stop();
+        if (!probe_) return false;
+        auto* gl = ctx->extraFunctions();
+        const auto status = gl->glClientWaitSync(probe_, 0, 0);
+        gl->glDeleteSync(probe_);
+        probe_ = nullptr;
+        if (!remaining_) return false;
+        if (status == GL_TIMEOUT_EXPIRED) {
+            stable_ = 0;
+            if (++pending_ < 2 || !refreshNs) return false;
+            // Qt may deliver several updates in a burst while the driver
+            // switches to direct flips. Keep the latest image in GameView
+            // instead of filling the driver's queue. A new frame supersedes
+            // it, or retry if the game stops producing frames.
+            if (++deferredCount_ == 3) remaining_ = 0;
+            retry_.start(int(2 * refreshNs / 1000000));
+            return true;
+        }
+        pending_ = 0;
+        if (status == GL_WAIT_FAILED || ++stable_ >= 8) remaining_ = 0;
+        return false;
+    }
+
+    void markFullscreenSwap(QOpenGLContext* ctx) {
+        if (!remaining_ || probe_) return;
+        auto* gl = ctx->extraFunctions();
+        --remaining_;
+        probe_ = gl->glFenceSync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
+        if (probe_) gl->glFlush();
+        else remaining_ = 0;
+    }
+
     bool busy() const { return fence_ || !idle_.available(); }
 
     void drain() {
+        retry_.stop();
         // Qt will composite a fresh frame, so cancel an unfinished direct one.
         if (fence_) {
             poll_.stop();
@@ -113,6 +160,11 @@ public:
 
     void detach() {
         drain();
+        if (probe_) {
+            if (auto* gl = functions()) gl->glDeleteSync(probe_);
+            probe_ = nullptr;
+        }
+        remaining_ = 0;
         if (window_) window_->removeEventFilter(this);
         window_ = nullptr;
         if (dc_) ReleaseDC(hwnd_, dc_);
@@ -185,6 +237,10 @@ private:
     SetInterval setInterval_ = nullptr;
     int restoreInterval_ = 0;
     QOpenGLWidget* view_;
+    bool canProbe_ = false;
+    GLsync probe_ = nullptr;
+    int remaining_ = 0, stable_ = 0, pending_ = 0, deferredCount_ = 0;
+    QTimer retry_;
     GLsync fence_ = nullptr;
     QTimer poll_;
     QPointer<QWindow> window_;
