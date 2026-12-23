@@ -146,15 +146,12 @@ void testEmulationFpsOverlay() {
 
 // Exercise the real GL widget. A grab() alone forces a repaint and hides
 // the redundant queued update that used to follow a direct video swap.
-void testOverlayPacing() {
+void testOverlayPacing(int menuHeight) {
     QWidget window;
     GameView view(&window);
     prepare(view);
     view.setRunTimerMode(GameView::RunTimerMode::Time);
     view.setEmulationFpsEnabled(true);
-    // Exercise the nonzero game-area offset of an ordinary desktop window.
-    const bool wayland = QGuiApplication::platformName() == QLatin1String("wayland");
-    const int menuHeight = wayland ? 24 : 0;
     view.move(0, menuHeight);
     window.resize(view.width(), view.height() + menuHeight);
     window.show();
@@ -162,11 +159,11 @@ void testOverlayPacing() {
     waitMs(250);
     require(window.windowHandle() && window.windowHandle()->isExposed(),
             "overlay pacing test requires a visible, exposed window");
-    if (wayland)
-        require(window.windowHandle()->requestedFormat().swapInterval() == 0,
-                "Wayland composition must not wait for the previous frame");
     auto* gl = view.findChild<QOpenGLWidget*>("gpuVideo");
     require(gl && gl->isValid(), "overlay pacing test needs a working GL display");
+    require(window.windowHandle()->requestedFormat().swapInterval() == QSurfaceFormat::defaultFormat().swapInterval()
+            && gl->format().swapInterval() == QSurfaceFormat::defaultFormat().swapInterval(),
+            "Window and game video must inherit the same default swap interval");
     int swaps = 0;
     QObject::connect(gl, &QOpenGLWidget::frameSwapped, &view, [&] { ++swaps; });
     auto flush = [] {
@@ -1272,10 +1269,10 @@ void testOverlayScaling() {
 
 int main(int argc, char** argv) {
     QApplication app(argc, argv);
-    GameView::configureSurfaceFormat();
     try {
         if (app.arguments().contains(QStringLiteral("--overlay-pacing"))) {
-            testOverlayPacing();
+            testOverlayPacing(0);
+            testOverlayPacing(24); // Desktop window with a menu bar above the video.
             std::puts("OSD pacing, stalled video and pause passed"); return 0;
         }
         if (app.arguments().contains(QStringLiteral("--pointer-only"))) {

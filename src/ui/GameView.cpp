@@ -411,16 +411,6 @@ private:
     bool failurePending_ = false;
 };
 
-void GameView::configureSurfaceFormat() {
-    if (!QGuiApplication::platformName().startsWith(QLatin1String("wayland"))) return;
-    // Wayland schedules presentation. With the menu bar visible Qt swaps
-    // the composed window, so setting only the video widget's interval
-    // leaves input waiting for the previous frame on the GUI thread.
-    auto format = QSurfaceFormat::defaultFormat();
-    format.setSwapInterval(0);
-    QSurfaceFormat::setDefaultFormat(format);
-}
-
 GameView::GameView(QWidget* parent) : QWidget(parent) {
     // Allow one PAL or NTSC frame plus scheduling jitter. Repaint even
     // without video when emulation stalls or suspends between frames.

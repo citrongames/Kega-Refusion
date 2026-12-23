@@ -99,7 +99,6 @@ int main(int argc, char* argv[]) {
     qputenv("ANDROID_OPENSSL_SUFFIX","_3");
 #endif
     QApplication app(argc, argv);
-    GameView::configureSurfaceFormat();
 #if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
     QGuiApplication::setDesktopFileName(QStringLiteral("io.github.citrongames.KegaRefusion"));
 #endif

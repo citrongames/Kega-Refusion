@@ -35,8 +35,6 @@ public:
     enum class AspectMode { Console = 0, SquarePixels = 1, Stretch = 2, FourThree = 3 };
     enum class RunTimerMode { Off, Time, Frames };
 
-    // Call once after Qt selects its platform and before creating any windows.
-    static void configureSurfaceFormat();
     explicit GameView(QWidget* parent = nullptr);
     ~GameView() override;
     bool setShaderPreset(const QString& path, QString* error = nullptr, int blarggFilter = 0);
