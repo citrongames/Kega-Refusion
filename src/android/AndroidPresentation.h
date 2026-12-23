@@ -32,7 +32,8 @@ public:
         }
         return supported_;
     }
-    void beforeSwap() { schedule(true); }
+    struct ClockSample { EGLnsecsANDROID deadline = 0, period = 0; };
+    ClockSample beforeSwap() { return schedule(true); }
 
 private:
     struct Submission {
@@ -53,14 +54,14 @@ private:
         }
         frame = {id, now};
     }
-    void schedule(bool direct) {
+    ClockSample schedule(bool direct) {
         constexpr EGLint names[] = { EGL_COMPOSITE_DEADLINE_ANDROID, EGL_COMPOSITE_INTERVAL_ANDROID,
                                      EGL_COMPOSITE_TO_PRESENT_LATENCY_ANDROID };
         EGLnsecsANDROID timing[3]{};
         timespec ts{};
         if (!getTiming_(display_, surface_, 3, names, timing) || clock_gettime(CLOCK_MONOTONIC, &ts)) {
             available_ = false;
-            return;
+            return {};
         }
         const auto now = ts.tv_sec * 1000000000LL + ts.tv_nsec;
         if (direct) sample(now);
@@ -69,6 +70,7 @@ private:
         // A newly exposed surface may not have compositor timings yet.
         // Qt swaps keep probing that surface until a valid submission succeeds.
         if (target) available_ = present_(display_, surface_, target);
+        return target && available_ ? ClockSample{timing[0], timing[1]} : ClockSample{};
     }
     bool supported() {
         const auto extensions = QByteArray(eglQueryString(display_, EGL_EXTENSIONS)).split(' ');

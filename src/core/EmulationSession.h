@@ -78,7 +78,7 @@ public:
     void setFirecoreDmcPcm(bool enabled);
     void setNukedYm2612(bool enabled);
     void setAudioLowPass(bool enabled);
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     void updateDisplayClock(qint64 blankNs, qint64 refreshNs, bool windowed);
 #endif
     void updateAudioClock(qint64 queuedUsecs, qint64 targetUsecs, bool available);
@@ -316,7 +316,7 @@ private:
     QRectF latestInputViewport_;
     std::atomic_bool spriteOwnershipEnabled_{false};
     double latestAspect_ = 4.0 / 3.0;
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     struct DisplaySample { qint64 blank = 0, refresh = 0; bool windowed = false; };
     DisplaySample displaySample_; // Protected by videoMutex_.
     DisplaySample frameDisplay_;  // Emulation thread only.

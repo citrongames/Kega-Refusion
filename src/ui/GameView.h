@@ -107,7 +107,7 @@ signals:
     // Synchronous paint hook on the GUI thread, independent of the OSD switch.
     void paintTouchControls(QPainter& painter);
 #endif
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     void displayClockChanged(qint64 blankNs, qint64 refreshNs, bool windowed);
 #endif
     void shaderFailed(const QString& error);

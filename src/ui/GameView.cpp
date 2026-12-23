@@ -3,6 +3,8 @@
 #include "GameView.h"
 #ifdef Q_OS_ANDROID
 #include "android/AndroidPresentation.h"
+#include "android/CounterAtlas.h"
+#include "android/PadHighlights.h"
 #endif
 #include "GamepadMenu.h"
 #ifdef Q_OS_WIN
@@ -124,6 +126,10 @@ QStringList wrapOsd(const QString& text, const QFontMetrics& metrics,
 // machines without desktop OpenGL. Only emulated video enters the shader chain.
 class ShaderView final : public QOpenGLWidget, protected QOpenGLFunctions {
 public:
+#ifdef Q_OS_ANDROID
+    AndroidVideo::CounterAtlas counters;
+    AndroidVideo::PadHighlights highlights;
+#endif
     explicit ShaderView(GameView* owner) : QOpenGLWidget(owner), owner_(owner) {
         // Inherit the window's swap interval and keep WGL's native pixel format.
         QSurfaceFormat format = QSurfaceFormat::defaultFormat();
@@ -267,7 +273,8 @@ public:
 #endif
         if (!failurePending_) {
 #ifdef Q_OS_ANDROID
-            presentation_.beforeSwap();
+            const auto clock = presentation_.beforeSwap();
+            emit owner_->displayClockChanged(clock.deadline, clock.period, false);
 #endif
 #ifdef Q_OS_WIN
             // Windows can composite fullscreen OpenGL too. Keep fast direct
@@ -588,6 +595,9 @@ void GameView::setFrame(const QImage& frame, double aspectRatio, const QImage& s
 
 void GameView::clearGame() {
     inputDisplay_ = {};
+#ifdef Q_OS_ANDROID
+    if (shaderView_) shaderView_->highlights.clear();
+#endif
     recentInputRows_.clear();
     inputDisplayRaster_ = {};
     inputDisplayRasterValid_ = false;
@@ -812,6 +822,15 @@ void GameView::rebuildAchievementPixmap() {
 void GameView::setOsdEnabled(bool enabled) {
     osdEnabled_ = enabled;
     if (!enabled) {
+#ifdef Q_OS_ANDROID
+        if (shaderView_) {
+            shaderView_->highlights.clear();
+            shaderView_->counters = {};
+        }
+        recentInputRows_.clear();
+        inputDisplayRaster_ = {};
+        inputDisplayRasterValid_ = false;
+#endif
         runTimerReady_ = false;
         runTimerText_.clear();
     }
@@ -836,6 +855,9 @@ void GameView::setInputDisplayEnabled(bool enabled) {
     if (inputDisplayEnabled_ == enabled) return;
     inputDisplayEnabled_ = enabled;
     if (!enabled) {
+#ifdef Q_OS_ANDROID
+        if (shaderView_) shaderView_->highlights.clear();
+#endif
         recentInputRows_.clear();
         inputDisplayRaster_ = {};
         inputDisplayRasterValid_ = false;
@@ -1103,6 +1125,12 @@ void GameView::paintInputDisplay(QPainter& painter, const QSize& canvas) {
         inputDisplayRasterPixels_ != pixels || inputDisplayRasterScale_ != row.scale ||
         inputDisplayRasterDpr_ != dpr) {
         auto renderRow = [&] {
+#ifdef Q_OS_ANDROID
+            if (shaderView_) {
+                auto image = shaderView_->highlights.render(visual, pixels, row.scale * dpr);
+                if (!image.isNull()) return image;
+            }
+#endif
             QImage raster(pixels, QImage::Format_ARGB32_Premultiplied);
             raster.fill(Qt::transparent);
             QPainter rowPainter(&raster);
@@ -1122,7 +1150,12 @@ void GameView::paintInputDisplay(QPainter& painter, const QSize& canvas) {
         } else {
             inputDisplayRaster_ = renderRow();
             const auto bytes = inputDisplayRaster_.sizeInBytes();
+#ifdef Q_OS_ANDROID
+            // Reserve part of the existing budget for single-pad highlights.
+            constexpr qsizetype budget = 1536 * 1024;
+#else
             constexpr qsizetype budget = 2 * 1024 * 1024;
+#endif
             if (bytes > 0 && bytes <= budget / 2) {
                 if (recentInputRows_.size() >= qMin<qsizetype>(16, budget / bytes))
                     recentInputRows_.removeLast();
@@ -1158,6 +1191,11 @@ void GameView::paintOsd(QPainter& painter, const QSize& canvas) {
         const int panelHeight = lines.size() * lineHeight + 2 * pad;
         const int x = align == Qt::AlignRight ? canvas.width() - margin - panelWidth : margin;
         const QRect box(x, y, panelWidth, panelHeight);
+#ifdef Q_OS_ANDROID
+        if (align == Qt::AlignRight && accent && lines.size() == 1 && shaderView_ &&
+            shaderView_->counters.draw(painter, box, {x + pad, y + pad + fm.ascent()}, lines.first()))
+            return panelHeight;
+#endif
         painter.fillRect(box, QColor(0, 0, 0, 218));
         drawOsdBorder(painter, box, accent ? OsdPalette::accent() : OsdPalette::border());
         int baseline = y + pad + fm.ascent();

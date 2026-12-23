@@ -25,6 +25,7 @@
 #endif
 #ifdef Q_OS_ANDROID
 #include "android/FrameCpus.h"
+#include "android/FramePresentation.h"
 #endif
 #include "PerformanceMetrics.h"
 #include "VideoFrameGeometry.h"
@@ -522,7 +523,7 @@ ScriptUiSnapshot EmulationSession::takeScriptUiSnapshot() {
     scriptUiSnapshotPending_=false;
     return scriptUiSnapshot_;
 }
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
 void EmulationSession::updateDisplayClock(qint64 blankNs, qint64 refreshNs, bool windowed) {
     std::lock_guard<std::mutex> lock(videoMutex_);
     displaySample_ = {blankNs, refreshNs, windowed};
@@ -533,7 +534,7 @@ void EmulationSession::publishVideo(const QImage& frame, double aspectRatio, con
     bool notify = false;
     {
         std::lock_guard<std::mutex> lock(videoMutex_);
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
         frameDisplay_ = displaySample_;
 #endif
         latestFrame_ = frame; latestAspect_ = aspectRatio;
@@ -1818,9 +1819,12 @@ void EmulationSession::run() {
             const auto period = qint64(100000000000.0 * clockScale / (host.fps() * factor * speedPercent));
             const auto ready = nowNs();
             auto deadline = pacer.next(ready,period);
+#if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
+            const bool syncInput = !fast && speedPercent == 100 && !networkMode && !videoExport &&
+                                   !tas.active() && !paused && frameDisplay_.refresh && factor == 1;
+#endif
 #ifdef Q_OS_WIN
-            if (!fast && speedPercent == 100 && !networkMode && !videoExport && !tas.active() && !paused &&
-                frameDisplay_.refresh && factor == 1) {
+            if (syncInput) {
                 deadline = displayPacer.schedule(pacer, ready, deadline, period, frameDisplay_.blank,
                                                  frameDisplay_.refresh, audioClockAvailable_.load() &&
                                                  ready - audioFeedbackNs_.load() < 250000000 ? audioQueueUs_.load() : 0,
@@ -1828,6 +1832,9 @@ void EmulationSession::run() {
             } else displayPacer.reset();
 #endif
 #ifdef Q_OS_ANDROID
+            if (syncInput)
+                deadline = AndroidVideo::PresentationClock::inputDeadline(
+                    ready, deadline, period, frameDisplay_.blank, frameDisplay_.refresh);
             if (!fast && speedPercent == 100 && host.has32x())
                 frameCpus.frame(deadline-ready,period);
 #endif

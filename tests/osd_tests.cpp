@@ -1,4 +1,6 @@
 #include "ui/GameView.h"
+#include "android/CounterAtlas.h"
+#include "android/PadHighlights.h"
 #include "ui/OsdPalette.h"
 #include "core/VideoFrameGeometry.h"
 
@@ -107,7 +109,71 @@ void testReadinessWaiting() {
     require(render(view)==baseline,"readiness waiting OSD persisted after becoming ready");
 }
 
+void testAndroidPadHighlights() {
+    AndroidVideo::PadHighlights cache;
+    for (auto device : {InputDisplayDevice::MegaDrive3, InputDisplayDevice::MegaDrive6,
+                        InputDisplayDevice::MasterSystem, InputDisplayDevice::SG1000,
+                        InputDisplayDevice::GameGear}) {
+        for (qreal scale : {2., 4.5}) {
+            InputDisplayState state;
+            state.players[0].device = device;
+            const QSize size(qCeil(58 * scale), qCeil(30 * scale));
+            require(cache.render(state, size, scale).isNull(), "reused stale controller artwork");
+            require(QThreadPool::globalInstance()->waitForDone(5000), "controller artwork timed out");
+            for (unsigned mask : {0u, 1u, 0x100u, 0x402u, 0x81u, 0x141u, 0x888u}) {
+                state.players[0].buttons = mask;
+                auto actual = cache.render(state, size, scale);
+                // Adjacent B and C on the 3-button pad can share antialiased edge pixels.
+                if (device == InputDisplayDevice::MegaDrive3 && mask == 0x141 && actual.isNull()) continue;
+                require(!actual.isNull(), "no cached controller artwork");
+                QImage expected(size, QImage::Format_ARGB32_Premultiplied);
+                expected.fill(Qt::transparent);
+                QPainter painter(&expected);
+                InputDisplayPainter::paintRow(painter, state, scale);
+                painter.end();
+                require(actual == expected, "cached combination changed controller pixels");
+            }
+            state.players[1].device = device;
+            require(cache.render(state, size, scale).isNull(), "used single pad for multiplayer");
+        }
+    }
+}
+
+void testAndroidCounters() {
+    AndroidVideo::CounterAtlas atlas;
+    QFont font(QStringLiteral("Press Start 2P"));
+    font.setPixelSize(16);
+    font.setStyleStrategy(QFont::NoAntialias);
+    for (qreal scale : {1., 1.25, 2.75, 1.5}) {
+        auto renderText = [&](const QString& text) {
+            QImage image(840, 144, QImage::Format_ARGB32_Premultiplied);
+            image.fill(Qt::transparent);
+            QPainter p(&image);
+            p.scale(scale, scale);
+            p.setFont(font);
+            const QRect panel(5, 5, 265, 36);
+            require(!atlas.draw(p, panel, {12, 27}, QStringLiteral("—")), "initial FPS must fall back");
+            require(atlas.draw(p, panel, {12, 27}, text), "numeric OSD not drawn");
+            p.end();
+            const auto corner = QPointF(5 * scale, 5 * scale).toPoint();
+            const int right = qRound(270 * scale) - 1;
+            const int bottom = qRound(41 * scale) - 1;
+            for (int x : {corner.x(), right})
+                for (int y : {corner.y(), bottom})
+                    require(image.pixelColor(x, y) == OsdPalette::accent(), "counter corner lost");
+            require(image.pixelColor(right + 1, bottom).alpha() == 0, "counter border overflow");
+            require(image.pixelColor(right - 12, bottom - 10).alpha() == 218, "counter background lost");
+            return image;
+        };
+        const auto first = renderText(QStringLiteral("0:12:34.567"));
+        require(first != renderText(QStringLiteral("0:12:34.568")), "stale timer digit");
+        require(first == renderText(QStringLiteral("0:12:34.567")), "counter cache changed output");
+    }
+}
+
 void testEmulationFpsOverlay() {
+    testAndroidCounters();
+    testAndroidPadHighlights();
     GameView view;
     prepare(view);
     const auto baseline = render(view);

@@ -838,7 +838,7 @@ MainWindow::MainWindow(EmulationSession& session, const QString& dataPath,
     connect(&session_, &EmulationSession::scriptsContextChanged, this, [this] {
         if (luaScriptsDialog_) luaScriptsDialog_->discardPendingStarts();
     });
-#ifdef Q_OS_WIN
+#if defined(Q_OS_WIN) || defined(Q_OS_ANDROID)
     connect(view_, &GameView::displayClockChanged, &session_, &EmulationSession::updateDisplayClock);
 #endif
     connect(&session_, &EmulationSession::videoFrameReady, view_, [this] {

@@ -22,6 +22,25 @@ int main() {
         check(!clock.next(t, t, 16666667, -1), "unknown compositor latency");
         for (const int hz : {50, 60, 90, 120, 144}) {
             const Clock::Time period = 1000000000 / hz;
+            // Vary the phase through an entire beat of the audio and display
+            // clocks. Crossing the half-period must not move input by a frame.
+            const auto nominal = t + period;
+            const auto same = [&](Clock::Time frame, Clock::Time due) {
+                return Clock::inputDeadline(t, nominal, frame, due, period) == nominal;
+            };
+            check(same(2 * period, t) && same(period / 2, t), "different frame rate must bypass alignment");
+            check(same(period, t - 4 * period) && same(period, 0), "ignore stale display clock on resume");
+            check(Clock::inputDeadline(t, nominal, period, t, 0) == nominal, "missing display interval");
+            auto last = Clock::inputDeadline(t, nominal, period, t, period);
+            check(last == nominal - period / 3, "allow time before compositor deadline");
+            for (int i = 1; i <= 1000; ++i) {
+                const auto due = t + i * period / 1000;
+                const auto wake = Clock::inputDeadline(t, nominal, period, due, period);
+                check(std::abs(wake - nominal) <= period * 3 / 8 + 1, "bounded input phase change");
+                check(std::abs(wake - last) < period / 250, "discontinuity while clocks drift");
+                last = wake;
+            }
+            check(last == nominal - period / 3, "no phase error accumulated after a beat");
             const auto latency = period / 2;
             auto deadline = t + period / 2;
             auto now = t + period / 20;
