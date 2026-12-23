@@ -4,6 +4,8 @@
 #ifdef Q_OS_ANDROID
 #include "GamepadMenu.h"
 #include "android/AndroidPresentation.h"
+#include <QOpenGLPaintDevice>
+#include <QWindow>
 #endif
 #include "OsdPalette.h"
 #include "BlarggKernel.h"
@@ -136,6 +138,48 @@ public:
                 makeCurrent();
         });
     }
+#ifdef Q_OS_ANDROID
+    // Only bypass the widget backing store when the game owns the whole
+    // window. Qt still composites menus, accessory panels and paused frames.
+    bool presentGame() {
+        auto* ctx = context();
+        auto* win = window()->windowHandle();
+        if (!presentation_.available() || !initialized_ || !pipeline_ || failurePending_ ||
+            !isVisible() || !isValid() ||
+            !win || !win->isExposed() || !win->supportsOpenGL() ||
+            win->size() != size() || !mapTo(window(), QPoint()).isNull() ||
+            owner_->paused_ || owner_->loading_ || owner_->picoPanelWidth_ ||
+            (owner_->gamepadOverlay_ && owner_->gamepadOverlay_->isVisible()) ||
+            QGuiApplication::applicationState() != Qt::ApplicationActive ||
+            QApplication::activeModalWidget() || QApplication::activePopupWidget())
+            return false;
+
+        if (!ctx->makeCurrent(win)) return false;
+        const qreal dpr = devicePixelRatioF();
+        EGLint w = 0, h = 0;
+        const auto display = eglGetCurrentDisplay();
+        const auto surface = eglGetCurrentSurface(EGL_DRAW);
+        if (!presentation_.bindWindow() || ctx->defaultFramebufferObject() != 0 ||
+            !eglQuerySurface(display, surface, EGL_WIDTH, &w) ||
+            !eglQuerySurface(display, surface, EGL_HEIGHT, &h) ||
+            qAbs(w - width() * dpr) > dpr || qAbs(h - height() * dpr) > dpr) {
+            makeCurrent();
+            return false;
+        }
+        // Fractional scaling can round the widget FBO and native surface
+        // differently. Keep the same logical coordinates for touch and OSD.
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        QOpenGLPaintDevice target(QSize(w, h));
+        target.setDevicePixelRatio(dpr);
+        renderGame(&target, 0, target.size());
+        if (!failurePending_) {
+            presentation_.beforeSwap();
+            ctx->swapBuffers(win);
+        }
+        makeCurrent();
+        return !failurePending_;
+    }
+#endif
     ~ShaderView() override {
         if (context()) {
             disconnect(context(), nullptr, this, nullptr);
@@ -227,14 +271,18 @@ protected:
             return;
         }
         const qreal dpr = devicePixelRatioF();
+        renderGame(this, defaultFramebufferObject(), QSize(qRound(width() * dpr), qRound(height() * dpr)));
+    }
+private:
+    void renderGame(QPaintDevice* target, GLuint framebuffer, const QSize& surface) {
+        const qreal dpr = devicePixelRatioF();
         const QRect presented = presentationRect();
         // Invalidate Qt's cached GL state around native drawing; otherwise its
         // font atlas can be mistaken for the video texture on subsequent paints.
-        QPainter painter(this);
+        QPainter painter(target);
         painter.beginNativePainting();
         QString error;
-        if (!pipeline_->render(owner_->frame_, defaultFramebufferObject(),
-                               QSize(qRound(width() * dpr), qRound(height() * dpr)),
+        if (!pipeline_->render(owner_->frame_, framebuffer, surface,
                                presented, owner_->frameCount_, owner_->rewinding_ ? -1 : 1, error, owner_->spriteOwnership_, owner_->aspectRatio_)) {
             failed(error);
         }
@@ -242,7 +290,6 @@ protected:
         owner_->paintOverlays(painter, QRectF(presented.x() / dpr, presented.y() / dpr,
                                              presented.width() / dpr, presented.height() / dpr));
     }
-private:
     QRect presentationRect() const {
         const qreal dpr = devicePixelRatioF();
         const QRectF logical = owner_->gameRect();
@@ -386,6 +433,9 @@ void GameView::setFrame(const QImage& frame, double aspectRatio, const QImage& s
         previousAspect != aspectRatio_) resetAnalogPointer();
     // A frame arrival must not continually postpone the mouse idle deadline.
     if (hadFrame != !frame_.isNull()) resetIdleCursor();
+#ifdef Q_OS_ANDROID
+    if (hadFrame && !frame_.isNull() && shaderView_ && shaderView_->presentGame()) return;
+#endif
     repaintView();
 }
 

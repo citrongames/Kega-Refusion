@@ -38,6 +38,48 @@ int main() {
             now += 10 * period;
             const auto resumed = fresh.next(now, now + period / 8, period, latency);
             check(resumed > now && resumed < now + 3 * period + latency, "return after stall");
+
+            Clock direct;
+            check(!direct.current(t, t, 0, latency), "invalid direct interval");
+            check(!direct.current(t, t - 2 * period, period, latency), "expired deadline");
+            const auto due = t + 3 * period / 4;
+            const auto first = direct.current(t, due, period, latency);
+            check(first == due + latency - period / 4, "use the current compositor slot");
+            for (int i = 1; i < 180; ++i) {
+                direct.completed(period / 6);
+                check(direct.current(t + i * period, due + i * period, period, latency)
+                      == first + i * period, "steady direct presentation");
+            }
+            const auto restart = t + 200 * period;
+            const auto close = restart + period / 8;
+            check(direct.current(restart, close, period, latency)
+                  == close + period + latency - period / 4, "defer an imminent deadline");
+            check(direct.current(restart + period / 2, close + period, period, latency)
+                  == close + 2 * period + latency - period / 4, "avoid duplicate refresh on jitter");
+
+            Clock jitter;
+            jitter.current(t, due, period, latency);
+            // A nanosecond of measurement noise is not a new refresh mode.
+            const auto late = t + period + period * 7 / 20;
+            check(jitter.current(late, due + period, period + 1, latency)
+                  == due + period + latency - (period + 1) / 4, "keep slot on interval noise");
+
+            Clock load;
+            load.current(t, due, period, latency);
+            for (int i = 0; i < 40; ++i) load.completed(period * 2 / 3);
+            check(load.current(t + period, due + period, period, latency)
+                  == first + period, "keep cadence if completion still fits");
+            for (int i = 0; i < 40; ++i) load.completed(period * 9 / 10);
+            check(load.current(t + 2 * period, due + 2 * period, period, latency)
+                  == first + 3 * period, "budget for slower GPU");
+            for (int i = 0; i < 40; ++i) load.completed(period / 8);
+            load.completed(-1);
+            load.completed(8 * period);
+            check(load.current(t + 3 * period, due + 3 * period, period, latency)
+                  == first + 3 * period, "recover latency when GPU load decreases");
+            const auto change = t + 4 * period;
+            check(load.current(change, change + period / 3, period / 2, latency)
+                  == change + period / 3 + latency - (period / 2) / 4, "refresh rate changed");
         }
     }
 
