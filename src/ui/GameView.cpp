@@ -264,6 +264,13 @@ private:
 };
 
 GameView::GameView(QWidget* parent) : QWidget(parent) {
+#ifdef Q_OS_ANDROID
+    // Allow one PAL or NTSC frame plus scheduling jitter. Repaint even
+    // without video when emulation stalls or suspends between frames.
+    overlayFallback_.setInterval(22);
+    overlayFallback_.setSingleShot(true);
+    connect(&overlayFallback_, &QTimer::timeout, this, &GameView::repaintView);
+#endif
 #ifdef Q_OS_WIN
     // Keep OpenGL on the game area's own HWND. When Esc reveals the menu,
     // the video surface shrinks below it and Windows can composite Qt popups.
@@ -363,6 +370,9 @@ void GameView::setFrame(const QImage& frame, double aspectRatio, const QImage& s
         && spriteOwnership.format() == QImage::Format_Grayscale8 ? spriteOwnership : QImage();
     if (frame_.isNull()) { clearMouseGun(); clearAnalogMouse(); }
     ++frameCount_;
+#ifdef Q_OS_ANDROID
+    overlayFallback_.stop();
+#endif
     if (qIsFinite(aspectRatio) && aspectRatio > 0.25 && aspectRatio < 5.0)
         aspectRatio_ = aspectRatio;
     if (previousNative != VideoFrameGeometry::nativeSize(frame_) ||
@@ -612,7 +622,13 @@ void GameView::setInputDisplay(const InputDisplayState& state) {
     const bool visibleChange = !(InputDisplayPainter::visualState(inputDisplay_) ==
                                  InputDisplayPainter::visualState(state));
     inputDisplay_ = state;
-    if (osdEnabled_ && inputDisplayEnabled_ && visibleChange) repaintView();
+    if (osdEnabled_ && inputDisplayEnabled_ && visibleChange) {
+#ifdef Q_OS_ANDROID
+        refreshOverlay();
+#else
+        repaintView();
+#endif
+    }
 }
 
 void GameView::setInputDisplayEnabled(bool enabled) {
@@ -1601,7 +1617,18 @@ void GameView::setGamepadOverlay(GamepadMenu* menu) { gamepadOverlay_=menu; }
 bool GameView::drawsGamepadOverlay() const {
     return shaderView_ && shaderView_->isVisible() && shaderView_->isValid();
 }
+void GameView::refreshOverlay() {
+    // Draw changed controls with the next video frame. An extra swap of
+    // the previous image queues a full refresh ahead of the game response.
+    if (!paused_ && !frame_.isNull() && shaderView_ && shaderView_->isVisible() &&
+        !(gamepadOverlay_ && gamepadOverlay_->isVisible())) {
+        if (!overlayFallback_.isActive()) overlayFallback_.start();
+        return;
+    }
+    repaintView();
+}
 #endif
+
 void GameView::repaintView() {
     // The GL child draws video and OSD. Updating its parent as well forces
     // Qt to repaint and upload the raster backing store on every frame.

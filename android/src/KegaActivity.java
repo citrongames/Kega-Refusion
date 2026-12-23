@@ -218,14 +218,25 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
         attached.delete(id);
         if (ready) input(id,-2,0,null);
     }
+    // Some sensors advertise SOURCE_JOYSTICK with only vendor-specific axes.
+    // They must not take a player slot ahead of a real controller in Auto.
+    private static boolean isUsableStick(InputDevice device) {
+        if (!device.supportsSource(InputDevice.SOURCE_JOYSTICK)) return false;
+        for (int axis : axes)
+            if (device.getMotionRange(axis,InputDevice.SOURCE_JOYSTICK)!=null) return true;
+        return device.getMotionRange(MotionEvent.AXIS_BRAKE,InputDevice.SOURCE_JOYSTICK)!=null ||
+               device.getMotionRange(MotionEvent.AXIS_GAS,InputDevice.SOURCE_JOYSTICK)!=null;
+    }
     @Override public void onInputDeviceAdded(int id) {
         InputDevice device = InputDevice.getDevice(id);
         if (ready && device != null && !device.isVirtual() &&
             (device.supportsSource(InputDevice.SOURCE_GAMEPAD) ||
-             device.supportsSource(InputDevice.SOURCE_JOYSTICK)))
+             isUsableStick(device)))
         {
             attached.put(id,true);
             input(id,-1,(device.getVendorId() << 16) | device.getProductId(),device.getName());
+        } else if (ready && attached.get(id)) {
+            onInputDeviceRemoved(id);
         }
     }
     @Override public void onInputDeviceChanged(int id) { onInputDeviceAdded(id); }
@@ -271,7 +282,8 @@ public final class KegaActivity extends QtActivity implements InputManager.Input
         MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ, MotionEvent.AXIS_LTRIGGER,
         MotionEvent.AXIS_RTRIGGER, MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y };
     @Override public boolean dispatchGenericMotionEvent(MotionEvent e) {
-        if (!ready || !e.isFromSource(InputDevice.SOURCE_JOYSTICK) || e.getAction() != MotionEvent.ACTION_MOVE)
+        if (!ready || !attached.get(e.getDeviceId()) || !e.isFromSource(InputDevice.SOURCE_JOYSTICK)
+                || e.getAction() != MotionEvent.ACTION_MOVE)
             return super.dispatchGenericMotionEvent(e);
         int[] previous=previousAxes.get(e.getDeviceId());
         if (previous==null) {

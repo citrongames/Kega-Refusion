@@ -2002,6 +2002,15 @@ void InputManager::setTouchTarget(ConsoleProfile profile,int player,ControllerTy
     QSettings settings(d->settingsPath,QSettings::IniFormat);
     settings.setValue(touchTargetKey(profile,player,type),target);
 }
+void InputManager::updateMobileGamepad() {
+    if (!d->sdlReady || d->menuActive) return;
+    // SDL stages virtual controls until the next joystick update. Publish
+    // them now, but keep device discovery and analog movement on the timer.
+    SDL_JoystickUpdate();
+    d->pollSystemMenu();
+    d->pollPicoPen();
+    d->recompute();
+}
 void InputManager::setMobileButtons(unsigned buttons,int player) {
     if (buttons == d->mobileButtons && player==d->mobilePlayer) return;
     d->mobilePlayer = player;

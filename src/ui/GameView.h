@@ -54,7 +54,7 @@ public:
 #ifdef Q_OS_ANDROID
     int touchPlayer() const { return mouseGunPlayer_>=0 ? mouseGunPlayer_ : analogMousePlayer_; }
     ControllerType analogMouseType() const { return analogMouseType_; }
-    void refreshOverlay() { repaintView(); }
+    void refreshOverlay();
     void setGamepadOverlay(GamepadMenu* menu);
     bool drawsGamepadOverlay() const;
 #endif
@@ -281,5 +281,8 @@ private:
     int achievementPosition_ = 0;
     QElapsedTimer osdClock_;
     QTimer osdTimer_;
+#ifdef Q_OS_ANDROID
+    QTimer overlayFallback_;
+#endif
     QString osdFamily_;
 };

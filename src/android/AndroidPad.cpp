@@ -207,6 +207,7 @@ void AndroidPad::deviceEvent(int id,int control,int value,const QString& name) {
         SDL_JoystickSetVirtualButton(stick,13,device.x<-16000);
         SDL_JoystickSetVirtualButton(stick,14,device.x>16000);
     }
+    if (control>=0 && isVisible()) input_->updateMobileGamepad();
     if (!physical_ && !touch_ && menuFinger_<0 && pointerFinger_<0 && wakeFinger_<0 &&
         (control<32 ? value!=0 : std::abs(value)>16000)) {
         physical_=true;
