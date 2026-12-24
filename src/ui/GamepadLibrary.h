@@ -95,11 +95,11 @@ private:
     void finishTouchScroll();
     int tabFocus_=-1, toolbarReturn_=0;
     bool hasSearchClear() const;
-    bool showOpenGame() const;
-    // Row -1 is the open shortcut. Real rows keep their catalog indices.
-    int firstItem() const { return showOpenGame() ? -1 : 0; }
+    bool showShortcut() const;
+    // Row -1 is the tab shortcut. Real rows keep their catalog indices.
+    int firstItem() const { return showShortcut() ? -1 : 0; }
     bool hasSelection() const { return selection()>=0 && selection()<rows_.size(); }
-    bool hasContent() const { return !rows_.isEmpty() || showOpenGame(); }
+    bool hasContent() const { return !rows_.isEmpty() || showShortcut(); }
     int selectedItem() const;
     int pressed_=-1, pressSource_=0;
     bool pointerInside_=false;

@@ -257,9 +257,12 @@ int main(int argc,char** argv){
         auto* browser=host.library();waitUntil([&]{return browser->catalog()->idle();});
         int launches=0;
         QObject::connect(browser,&GamepadLibrary::openRequested,&host,[&]{++launches;});
-        const auto checkPicker=[&](Page origin){
+        const auto checkPicker=[&](Page origin,bool expectFolder){
             require(browser->page()==Page::Files && !launches,"empty shortcut did not open the picker");
             waitUntil([&]{return !browser->catalog()->browsing();});
+            bool hasFiles=false;
+            for(const auto& row:browser->rows())if(!row.directory)hasFiles=true;
+            require(hasFiles!=expectFolder,"wrong picker mode for library shortcut or Open file action");
             browser->navigate(MenuNavigation::Back);
             require(browser->page()==origin && browser->rows().isEmpty(),"empty shortcut lost its origin or added a fake game");
         };
@@ -267,23 +270,30 @@ int main(int argc,char** argv){
             browser->selectPage(page);browser->grab();
             if(const auto out=qEnvironmentVariable("KEGA_EMPTY_SCREENSHOTS");!out.isEmpty())
                 require(host.grab().save(out+(page==Page::Recent?"/recent.png":"/all.png")),"empty screenshot failed");
-            browser->confirm(true);browser->confirm(false);checkPicker(page);
+            browser->confirm(true);browser->confirm(false);checkPicker(page,page==Page::All);
             browser->navigate(MenuNavigation::Up);browser->navigate(MenuNavigation::Down);
-            browser->navigate(MenuNavigation::Confirm);checkPicker(page);
-            click(browser,QPoint(95,249));checkPicker(page);
-            browser->grab();browser->beginTouch({95,249});browser->tapTouch({95,249});checkPicker(page);
+            browser->navigate(MenuNavigation::Confirm);checkPicker(page,page==Page::All);
+            click(browser,QPoint(95,249));checkPicker(page,page==Page::All);
+            browser->grab();browser->beginTouch({95,249});browser->tapTouch({95,249});checkPicker(page,page==Page::All);
             // The only remaining action wraps to itself, never a game-specific action.
             browser->navigate(MenuNavigation::Up);
             for(int i=0;i<3;++i)browser->navigate(MenuNavigation::Right);
             browser->navigate(MenuNavigation::Confirm);
             browser->navigate(MenuNavigation::Up);
-            browser->navigate(MenuNavigation::Confirm);checkPicker(page);
+            browser->navigate(MenuNavigation::Confirm);checkPicker(page,false);
         }
         browser->selectPage(Page::Favorites);click(browser,QPoint(95,249));
         require(browser->page()==Page::Favorites,"empty favorites got an open shortcut");
         browser->selectPage(Page::Folders);
         browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Confirm);
-        checkPicker(Page::Folders);
+        checkPicker(Page::Folders,true);
+        require(prefs.value("library/folders").toStringList().isEmpty(),"cancel added a folder");
+        browser->selectPage(Page::All);browser->activateSelected();
+        waitUntil([&]{return !browser->catalog()->browsing();});
+        toolbar(browser,1,3);
+        require(browser->page()==Page::All && prefs.value("library/folders").toStringList()==QStringList{games},
+                "All Games shortcut did not add folder and return directly");
+        waitUntil([&]{return browser->catalog()->idle()&&!browser->rows().isEmpty();});
         browser->selectPage(Page::Recent);browser->setRecent({b});browser->activateSelected();
         require(launches==1&&browser->rows().size()==1,"first game did not take focus when the library populated");
         browser->setRecent({});browser->activateSelected();
@@ -440,7 +450,7 @@ int main(int argc,char** argv){
         for(const auto& ext:QStringList{"sms","sg","32x","cue","mmi","pco","atf"})
             write(dir+"/Console."+ext,QByteArray("context ")+ext.toUtf8());
         QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
-        prefs.setValue("recent/files",QStringList{first,second});prefs.setValue("library/folders",QStringList{dir});
+        prefs.setValue("recent/files",QStringList{first,second});prefs.setValue("library/folders",QStringList{dir});prefs.setValue("files/lastDirectory",dir);
         {
             GameLibrary initial(dir+"/library.json");
             initial.scan({dir});waitUntil([&]{return initial.idle();});
@@ -506,7 +516,7 @@ int main(int argc,char** argv){
         const auto first=dir+"/First.md",second=dir+"/Second.gg";
         write(first,"view first");write(second,"view second");
         QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
-        prefs.setValue("recent/files",QStringList{first,second});prefs.setValue("library/folders",QStringList{dir});
+        prefs.setValue("recent/files",QStringList{first,second});prefs.setValue("library/folders",QStringList{dir});prefs.setValue("files/lastDirectory",dir);
         {
             GameLibrary initial(dir+"/library.json");
             initial.scan({dir});waitUntil([&]{return initial.idle();});
@@ -539,6 +549,9 @@ int main(int argc,char** argv){
                 for(int pass=0;pass<2;++pass){
                     require(browser->page()==Page::Files && launched.isEmpty(),"open shortcut launched a game");
                     waitUntil([&]{return !browser->catalog()->browsing();});
+                    bool hasFiles=false;
+                    for(const auto& row:browser->rows())if(!row.directory)hasFiles=true;
+                    require(hasFiles==(page==Page::Recent),"wrong picker from populated library");
                     browser->navigate(MenuNavigation::Back);
                     require(browser->page()==page && browser->rows().size()==before,"picker lost populated library");
                     if(pass==0)browser->navigate(MenuNavigation::Confirm);
