@@ -219,7 +219,7 @@ if(ANDROID)
     file(READ "${Qt6_DIR}/../../../src/android/templates/build.gradle" _gradle)
     string(REPLACE "    sourceSets {" "    packagingOptions {\n        jniLibs { useLegacyPackaging = true }\n        resources.excludes += 'DebugProbesKt.bin'\n    }\n    sourceSets {" _gradle "${_gradle}")
     file(WRITE "${_package}/build.gradle" "${_gradle}")
-    foreach(asset_dir pico-zones assets/scripts assets/shaders/examples)
+    foreach(asset_dir pico-zones docs/signatures assets/scripts assets/shaders/examples)
         file(GLOB_RECURSE files CONFIGURE_DEPENDS RELATIVE "${CMAKE_CURRENT_SOURCE_DIR}/${asset_dir}"
              "${CMAKE_CURRENT_SOURCE_DIR}/${asset_dir}/*")
         string(REGEX REPLACE "^assets/" "" destination "${asset_dir}")
@@ -351,6 +351,10 @@ if(BUILD_TESTING)
     add_executable(library_media_tests tests/library_media_tests.cpp)
     target_link_libraries(library_media_tests PRIVATE video_renderer)
     add_test(NAME library_media_tests COMMAND library_media_tests)
+    add_test(NAME bundled_dat_tests COMMAND ${CMAKE_COMMAND}
+        "-DTEST_PROGRAM=$<TARGET_FILE:library_media_tests>"
+        "-DDATABASES=${CMAKE_CURRENT_SOURCE_DIR}/docs/signatures"
+        -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/bundled_dat_tests.cmake")
     set_tests_properties(library_media_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_executable(gamepad_workflows_tests tests/gamepad_workflows_tests.cpp src/ui/AchievementsDialog.cpp src/ui/AchievementsDialog.h)
     target_link_libraries(gamepad_workflows_tests PRIVATE video_renderer)

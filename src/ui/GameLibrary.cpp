@@ -338,7 +338,7 @@ void GameLibrary::requestImages(const QStringList& paths,bool covers) {
         else if(system=="Sega Pico")systems<<"Sega - PICO";
         QString stem=QFileInfo(path).completeBaseName();stem.replace(QRegularExpression("[&*/:`<>?\\\"|]"),"_");
         QStringList kinds=covers?QStringList{"Named_Boxarts","Named_Snaps","Named_Titles"}:QStringList{"Named_Snaps","Named_Titles","Named_Boxarts"};
-        if(!catalog||catalog->empty())for(const auto& pack:packs)for(const auto& system:systems){
+        if(!catalog||catalog->allowFilenameFallback())for(const auto& pack:packs)for(const auto& system:systems){
             // A pack root or its single system folder is accepted, never cross-system fuzzy matching.
             QString base=QFileInfo(pack).fileName()==system?pack:QDir(pack).filePath(system);
             for(const auto& kind:kinds)for(const auto& ext:{".png",".jpg",".jpeg"})files<<QDir(base).filePath(kind+"/"+stem+ext);
@@ -347,7 +347,7 @@ void GameLibrary::requestImages(const QStringList& paths,bool covers) {
         const auto automatic=job->media.value(identity(path));
         files<<(covers?automatic.cover:automatic.snapshot)<<(covers?automatic.snapshot:automatic.cover);
         if(path.endsWith(".krs",Qt::CaseInsensitive))files.prepend(path+".preview.png");
-        const QFileInfo f(path);if(!catalog||catalog->empty())for(const auto& ext:{".png",".jpg",".jpeg"})files<<QDir(f.absolutePath()).filePath(f.completeBaseName()+ext);
+        const QFileInfo f(path);if(!catalog||catalog->allowFilenameFallback())for(const auto& ext:{".png",".jpg",".jpeg"})files<<QDir(f.absolutePath()).filePath(f.completeBaseName()+ext);
         files.removeAll(QString());candidates.insert(path,files);
     }
     for(const auto& path:todo) {

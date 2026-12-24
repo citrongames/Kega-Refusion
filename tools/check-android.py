@@ -91,6 +91,9 @@ with zipfile.ZipFile(apk) as archive, tempfile.TemporaryDirectory() as work:
         require(archive.read("assets/languages/" + lang) == (root / "languages" / lang).read_bytes(),
                 f"Wrong translation file {lang}")
     require("assets/languages/qtbase_ru.qm" in names, "Missing Qt translations")
+    for item in (root / "docs/signatures").iterdir():
+        require(archive.read("assets/docs/signatures/" + item.name) == item.read_bytes(),
+                f"Wrong identification database or license: {item.name}")
     for zone in (root / "pico-zones").glob("*.pico-zones.json"):
         require("assets/pico-zones/" + zone.name in names, f"Missing {zone.name}")
     for path in names:

@@ -2139,6 +2139,7 @@
     "Обложки LaunchBox / Libretro": "LaunchBox / Libretro covers",
     "Скриншоты LaunchBox / Libretro": "LaunchBox / Libretro screenshots",
     "Описания LaunchBox": "LaunchBox descriptions",
+    "Встроенные базы DAT": "Bundled DAT databases",
     "База распознавания DAT": "DAT identification database",
     "Локальные обложки, скриншоты, описания и материалы Pico. Проверка не загружает изображения и не обращается к сети.": "Local covers, screenshots, descriptions and Pico materials. Checking does not decode images or access the network.",
     "Открыть папку": "Open folder",

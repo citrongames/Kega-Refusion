@@ -74,6 +74,10 @@ alone cannot show how long completed frames spend in the display queue.
 
 ## Optional packs
 
+The APK includes seven [identification DATs](game-library-media.md#included-identification-databases).
+Use **Settings → Packs → Bundled DAT databases** to turn them on or off.
+Recognition and region flags work without a storage grant for a pack folder.
+
 Extract ZIP files into a folder you can keep, for example a subfolder of Downloads.
 Open **Settings → Packs** and use the Android folder picker. Grant read access
 to the folder. Leave the originals in place so the app can use them after a restart.
@@ -81,8 +85,8 @@ to the folder. Leave the originals in place so the app can use them after a rest
 - **Artwork and descriptions → Browse for folder…** sets the main folder.
   **Add local pack…** connects an additional folder. Either can contain
   [MiSTer packs, LaunchBox or Libretro artwork, Metadata.xml and supported DATs](game-library-media.md).
-  Extract Metadata.xml first. It supplies descriptions. For matching by ROM
-  content, use a MiSTer index or a compatible DAT alongside it.
+  Extract Metadata.xml first. It supplies descriptions. The included databases or a MiSTer
+  index identify games by ROM content.
 - **Pico pages → Browse for folder…** opens the
   [Pico page pack](https://github.com/citrongames/Kega-Refusion/releases/download/v0.50.0/KegaRefusion-0.50.0-pico-pages.zip).
   Select the extracted folder containing `data/pico-pages`, its `data` folder

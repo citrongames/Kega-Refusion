@@ -143,7 +143,18 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
     }
     // Standard libretro/No-Intro/Redump clrmamepro DATs provide stronger hashes,
     // canonical release names and first-data-track identification for CDs.
+    // Keep shipped catalogs separate from the user's media folder. A custom
+    // folder can move, be empty or be a read-only Android document tree.
+    const QDir shipped(PackSettings::bundledRoot());
+    for(const auto& file:shipped.entryList({"*.dat"},QDir::Files|QDir::NoSymLinks,QDir::Name)){
+        if(dats.size()>=128)break;
+        const auto path=shipped.filePath(file);
+        if(!dats.contains(path))dats<<path;
+    }
+    const QRegularExpression sha1("^[0-9A-Fa-f]{40}$");
+    db->hasUserIndex_=!db->packs_.isEmpty();
     for(const auto& path:dats){if(cancel)break;QFile f(path);
+        const bool bundled=PackSettings::bundled(path);
         db->sources_.push_back({Source::Identification,path,{},{},0,0,enabled(path)});auto& source=db->sources_.last();
         if(!f.open(QIODevice::ReadOnly)||f.size()>MaxText){source.error=Localization::text(QStringLiteral("Не удалось прочитать файл"));continue;}
         QString system,name,region;bool game=false;
@@ -157,11 +168,18 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
             if(!game||system.isEmpty())continue;
             if(line.startsWith("name "))name=values["name"].left(512);
             if(line.startsWith("region "))region=values["region"].left(64);
-            if(line.startsWith("rom (")&&!name.isEmpty()&&QRegularExpression("^[0-9A-Fa-f]{40}$").match(values["sha1"]).hasMatch()){
+            if(line.startsWith("rom (")&&!name.isEmpty()&&sha1.match(values["sha1"]).hasMatch()){
                 ++source.records;source.system=system;
-                Release release{name,system,region,values["size"].toLongLong()};const auto hash=values["sha1"].toLower();
-                auto old=db->releases_.find(hash);if(old==db->releases_.end())db->releases_.insert(hash,release);
-                else if(old->name!=name||old->system!=system||old->size!=release.size)*old={};
+                if(!bundled)db->hasUserIndex_=true;
+                Release release{name,system,region,values["size"].toLongLong(),bundled};
+                const auto hash=values["sha1"].toLower();
+                auto old=db->releases_.find(hash);
+                if(old==db->releases_.end())db->releases_.insert(hash,release);
+                else if(old->bundled!=bundled){
+                    // User DATs override only the hashes they actually contain.
+                    if(!bundled)*old=release;
+                }else if(old->name!=name||old->system!=system||old->size!=release.size)
+                    *old=Release{{},{},{},0,bundled};
                 else if(old->region!=region)old->region.clear();
             }
         }

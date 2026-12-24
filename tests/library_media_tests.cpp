@@ -32,6 +32,47 @@ static QByteArray zipFixture(){
 }
 int main(int argc,char** argv){QApplication app(argc,argv);try{
     std::atomic_bool cancel{false};QString error;
+    if(argc==2&&QByteArray(argv[1])=="--bundled"){
+        QTemporaryDir tmp;const auto empty=tmp.filePath("empty");
+        QDir().mkpath(empty);
+        const auto cache=tmp.filePath("hashes");
+        auto db=LibraryMediaCatalog::load({empty},cache,"en",cancel,error);
+        QSet<QString> systems;
+        for(const auto& src:db->sources())if(src.kind==GameLibrary::MediaSource::Identification){
+            check(src.enabled&&src.records>0&&src.error.isEmpty(),"unreadable bundled DAT");
+            systems.insert(src.system);
+        }
+        check(systems==QSet<QString>{"32X","Game Gear","Master System","Mega Drive","Sega CD","Sega Pico","SG-1000"},"bundled system inventory");
+        const LibraryMediaCatalog::Fingerprint md{"7e0de7011a60a1462dc48594f3caa956ff942281",{},524288,{}};
+        const LibraryMediaCatalog::Fingerprint cd{"fecabc877f98ffa76ff88c322d1d8c18f86f19c9",{},78657936,{}};
+        check(db->lookup(md,"Mega Drive").region=="Japan"&&db->lookup(cd,"Sega CD").region=="USA","default metadata");
+        check(db->allowFilenameFallback(),"legacy local covers lost");
+        const auto custom=tmp.filePath("custom");
+        write(custom+"/local.dat","clrmamepro (\nname \"Sega - Mega Drive - Genesis\"\n)\ngame (\nname \"Local\"\nregion \"USA\"\nrom ( name \"cart\" size 524288 sha1 "+md.sha1.toLatin1()+" )\n)\n");
+        db=LibraryMediaCatalog::load({custom},cache,"en",cancel,error);
+        check(db->lookup(md,"Mega Drive").name=="Local"&&db->lookup(cd,"Sega CD").region=="USA","local override priority");
+        QSettings prefs(tmp.filePath("settings.ini"),QSettings::IniFormat);
+        GameLibrary library(tmp.filePath("library.json"));
+        PacksSettingsPage page(library,prefs,empty,{},{});wait(library);
+        auto* tree=page.findChild<QTreeWidget*>("installedPacks");
+        auto* group=tree->topLevelItem(1);
+        check(group&&group->childCount()==7,"missing bundled DAT group");
+        GamepadMenu ui;ui.setSoundsEnabled(false);QMenu menu;page.bindGamepad(menu,ui);
+        auto* builtins=menu.findChild<QMenu*>("extraPack");
+        check(builtins,"bundled database submenu");ui.openPage(&menu);ui.openPage(builtins);
+        check(builtins->actions().size()==8,"gamepad database controls");
+        builtins->actions().first()->trigger();wait(library);prefs.sync();
+        QSettings reopened(prefs.fileName(),QSettings::IniFormat);
+        const auto disabled=PackSettings::disabled(reopened,custom);
+        check(disabled.size()==7,"disabled DATs lost on restart or media root change");
+        db=LibraryMediaCatalog::load({empty},cache,"en",cancel,error,disabled);
+        check(db->lookup(md,"Mega Drive").name.isEmpty()&&db->lookup(cd,"Sega CD").name.isEmpty(),"disabled DAT resolved");
+        tree->setCurrentItem(tree->topLevelItem(1)->child(0));
+        page.findChild<QPushButton*>("disconnectPack")->click();wait(library);
+        check(PackSettings::disabled(prefs,empty).size()==6,"single DAT enable failed");
+        std::puts("Seven bundled DATs, overrides and toggles passed");
+        return 0;
+    }
     if(argc==5&&QByteArray(argv[1])=="--packs-page"){
         QTemporaryDir tmp;QSettings settings(tmp.filePath("settings.ini"),QSettings::IniFormat);settings.setValue("ui/language",qEnvironmentVariable("KEGA_PACKS_LANGUAGE","en"));settings.sync();
         Localization::initialize(QString::fromLocal8Bit(argv[4]),tmp.path());

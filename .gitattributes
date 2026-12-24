@@ -5,5 +5,9 @@ tools/patches/*.patch -text -whitespace
 third_party/picodrive32x/** -text -whitespace
 third_party/blargg/** -text -whitespace
 
+# Preserve the byte-identical Libretro data and original license.
+docs/signatures/*.dat -text -whitespace
+docs/signatures/CC-BY-SA-4.0.txt -text -whitespace
+
 # Preserve the unmodified upstream Paprium donor license.
 src/paprium/LICENSE -text -whitespace

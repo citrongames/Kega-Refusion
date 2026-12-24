@@ -29,6 +29,7 @@ namespace {
 QString text(const char* s){return Localization::text(QString::fromUtf8(s));}
 QString clean(const QString& path){return QDir::cleanPath(QFileInfo(path).absoluteFilePath());}
 QString displayPath(const QString& path){
+    if(PackSettings::bundled(path))return path==PackSettings::bundledRoot()?text("Встроенные базы DAT"):QFileInfo(path).fileName();
 #ifdef Q_OS_ANDROID
     // Document grants include an internal identifier which is not a user path.
     if(path.startsWith("/KegaDocuments/"))return path.section('/',3);
@@ -130,13 +131,18 @@ void PacksSettingsPage::rebuild(){
     const bool loading=catalog_.mediaLoading();const auto sources=catalog_.mediaSources();
     const auto disabled=PackSettings::disabled(settings_,mediaRoot_);
     auto roots=settings_.value("library/artworkPacks").toStringList();roots.prepend(mediaRoot_);
+    if(std::any_of(sources.cbegin(),sources.cend(),[](const auto& source){return PackSettings::bundled(source.path);})
+            && !roots.contains(PackSettings::bundledRoot()))roots<<PackSettings::bundledRoot();
     QVector<QTreeWidgetItem*> groups;
-    for(int i=0;i<roots.size();++i){const auto root=clean(roots[i]);auto* row=new QTreeWidgetItem(list_,{i?QFileInfo(root).fileName():text("Библиотека (основная папка)"),{},loading?text("Проверка…"):text("Паки не найдены")});
+    for(int i=0;i<roots.size();++i){const bool bundled=roots[i]==PackSettings::bundledRoot();
+        const auto root=bundled?roots[i]:clean(roots[i]);
+        const auto title=bundled?text("Встроенные базы DAT"):i?QFileInfo(root).fileName():text("Библиотека (основная папка)");
+        auto* row=new QTreeWidgetItem(list_,{title,{},loading?text("Проверка…"):text("Паки не найдены")});
         row->setData(0,Qt::UserRole,root);row->setToolTip(0,QDir::toNativeSeparators(root));groups<<row;
         if(!loading)for(const auto& source:sources)if(source.kind==GameLibrary::MediaSource::Root&&PackSettings::pathKey(source.path)==PackSettings::pathKey(root)&&!source.error.isEmpty())row->setText(2,source.error);
     }
     for(const auto& source:sources){if(source.kind==GameLibrary::MediaSource::Root)continue;
-        const auto path=clean(source.path),key=PackSettings::pathKey(path);int owner=-1,best=0;
+        const auto path=PackSettings::bundled(source.path)?source.path:clean(source.path),key=PackSettings::pathKey(path);int owner=-1,best=0;
         for(int i=0;i<groups.size();++i){const auto root=PackSettings::pathKey(groups[i]->data(0,Qt::UserRole).toString());if((key==root||key.startsWith(root.endsWith('/')?root:root+'/'))&&root.size()>best){owner=i;best=root.size();}}
         if(owner<0)continue;
         auto* group=groups[owner];
@@ -172,7 +178,7 @@ void PacksSettingsPage::selectionChanged(){
     auto* item=list_->currentItem();const auto path=item?item->data(0,Qt::UserRole).toString():QString();path_->setText(QDir::toNativeSeparators(path));
     const bool pico=item&&!item->data(0,Qt::UserRole+3).toString().isEmpty();
     remove_->setText(item&&!item->data(0,Qt::UserRole+2).toBool()?text("Включить пак"):text("Отключить пак"));
-    remove_->setEnabled(item&&(pico||(!catalog_.mediaLoading()&&!item->data(0,Qt::UserRole+1).toStringList().isEmpty())));open_->setEnabled(!path.isEmpty());
+    remove_->setEnabled(item&&(pico||(!catalog_.mediaLoading()&&!item->data(0,Qt::UserRole+1).toStringList().isEmpty())));open_->setEnabled(!path.isEmpty()&&!path.startsWith("assets:/"));
 }
 
 // The desktop tree already groups sources and reports scan results. Present the

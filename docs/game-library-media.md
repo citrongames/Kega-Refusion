@@ -32,6 +32,18 @@ The emulator does not contact a scraper or download images. Download and unpack
 an existing public pack once, then use it offline. ROMs do not need to be renamed,
 moved, or copied into the pack.
 
+## Included identification databases
+
+The Windows, Linux and Android packages include seven enabled DAT files.
+Identification and region flags work offline with no media folder configured.
+Covers, screenshots and game descriptions remain optional downloads.
+Use **Settings → Packs → Bundled DAT databases** to toggle a single database
+or the entire group. Moving the artwork folder does not move these databases.
+
+Windows and Linux store the files in `docs/signatures/` beside the executable.
+Android reads the same files directly from `assets/docs/signatures/` in the APK.
+See [sources and credits](signatures/README.txt) and [CC BY-SA 4.0](signatures/CC-BY-SA-4.0.txt).
+
 ## Recommended ready-made packs
 
 [MiSTer Artwork Pack](https://github.com/chipster6502/MiSTer_artwork_pack)
@@ -82,8 +94,8 @@ fills missing fields such as publisher. Manual edits take priority over both.
 | Game Gear | 382 | 382 | Includes known sample/beta hashes through the index |
 | SG-1000 | 73 | 73 | Same offline index format |
 | 32X | 40 | 40 | Both supplied Chaotix regional hashes resolve |
-| Sega CD | 246 | 211 | Add the data-track DAT for hash identification |
-| Pico / Copera | — | — | Separate Libretro pack; add Pico DAT |
+| Sega CD | 246 | 211 | Uses the included data-track DAT |
+| Pico / Copera | — | — | Separate Libretro pack with the included Pico DAT |
 | MegaLD / Firecore | — | — | No suitable public complete pack found; do not substitute unrelated games |
 
 These are image counts in the downloaded packs, not claims that every ROM or every
@@ -102,8 +114,11 @@ and [EmuMovies](https://emumovies.com/) may require an account.
 
 ## Stronger identification and CD images
 
-MiSTer cartridge indexes already contain CRC32 and size. For SHA-1 matching,
-Pico and Sega CD, put the standard libretro DATs in `signatures/`:
+MiSTer cartridge indexes already contain CRC32 and size. The included DATs
+support SHA-1 matching. For newer or custom entries, place your own DATs in
+`library-media/signatures/` or connect an additional folder. Enabled user DATs
+take priority for matching hashes. Other games keep using the included data.
+The following upstream files are optional updates:
 
 - [Mega Drive](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Sega%20-%20Mega%20Drive%20-%20Genesis.dat)
 - [Master System](https://raw.githubusercontent.com/libretro/libretro-database/master/metadat/no-intro/Sega%20-%20Master%20System%20-%20Mark%20III.dat)
@@ -189,7 +204,6 @@ Quick slots and named saves have an optional `.preview.png` sidecar. Generating
 previews does not alter state format; stale previews are rejected using state
 size and modification time. The UI never loads a state just to obtain a picture.
 
-Downloaded packs in `testbuild/library-media` are test data. They are not committed
-to Git or included in emulator release archives. See `SOURCES.txt` in that folder
-for the installed sources and download hashes. Artwork remains its owners'
-property. Users download packs from their publishers.
+Only the identification DATs and their notices are bundled. MiSTer artwork,
+Libretro thumbnails and LaunchBox Metadata.xml are separate downloads.
+Artwork remains its owners' property.

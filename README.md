@@ -52,7 +52,7 @@ Supply your own games and Sega CD BIOS files. **Emulator settings → BIOS** lis
 
 On Android, use the [ARM64 APK and Android guide](docs/android.md). Open games with the system file picker. Play with a gamepad or the on-screen controls. Tap the pause button in the upper-left corner to open the menu.
 
-In the gamepad interface on all three platforms, use **Settings → Packs** to connect [offline artwork, descriptions and ID databases](docs/game-library-media.md) and [Pico pages](docs/android.md#optional-packs). Select extracted folders. You can turn packs on or off without moving their files.
+All three platforms include seven offline DAT databases for game identification and region flags. In the gamepad interface, use **Settings → Packs** to connect [offline artwork, descriptions and ID databases](docs/game-library-media.md) and [Pico pages](docs/android.md#optional-packs). Select extracted folders. You can turn packs on or off without moving their files.
 
 On desktop, extract the entire package into a writable folder. On Windows, run `KegaRefusion.exe`; on Linux, run `./run.sh` from the extracted folder. Keep the bundled libraries, `cores` and `plugins` alongside the executable.
 
