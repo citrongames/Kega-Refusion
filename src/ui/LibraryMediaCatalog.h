@@ -12,6 +12,7 @@ public:
         const QString& cachePath, const QString& language, const std::atomic_bool& cancel, QString& error, const QStringList& disabled={});
     Result resolve(const QString& path, const QString& system, const std::atomic_bool& cancel);
     GameLibrary::Media lookup(const Fingerprint&, const QString& system) const;
+    QHash<QString,QString> cachedRegions() const;
     void flush();
     const QVector<GameLibrary::MediaSource>& sources() const { return sources_; }
     bool empty() const { return packs_.isEmpty() && releases_.isEmpty(); }

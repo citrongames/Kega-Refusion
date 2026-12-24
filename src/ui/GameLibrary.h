@@ -64,7 +64,7 @@ private:
     struct Job;
     QString cachePath_;
     QHash<QString,Media> overrides_,resolvedMedia_;
-    QHash<QString,QString> contentIds_;
+    QHash<QString,QString> contentIds_,cachedRegions_;
     std::shared_ptr<LibraryMediaCatalog> mediaCatalog_;
     QStringList packs_, disabledMediaSources_;
     QString mediaLanguage_;

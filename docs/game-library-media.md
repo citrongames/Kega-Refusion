@@ -142,6 +142,18 @@ Opening menus does not repeatedly read an entire ROM. The hash cache is limited
 to 50,000 entries / 16 MiB. Pack images are decoded and scaled in workers; the
 24-image display cache is bounded. None of this runs in the emulation/audio loop.
 
+## Release regions
+
+The library shows a flag when an enabled DAT identifies the release by hash
+and provides a region. Two regions appear side by side. A globe indicates
+World or more than two regions. Game details show the full region field.
+An unknown or conflicting release has no flag. The library never guesses
+from the filename, language or selected console region.
+
+Previously identified games reuse the fingerprint cache. A new game gets its
+flag when the library first identifies it for a preview or cover. Scrolling
+does not start an extra scan to fill missing flags.
+
 ## Optional local LaunchBox metadata
 
 Download [LaunchBox Metadata.zip](https://gamesdb.launchbox-app.com/Metadata.zip)

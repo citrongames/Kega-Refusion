@@ -64,7 +64,17 @@ inline void draw(QPainter& p, QRectF rect, const QString& system, QColor color,
         line(7, 30, 15, 30); line(11, 26, 11, 34);
         dot(51, 33, 2.1); dot(56, 27, 2.1); line(51, 20, 54, 20);
         line(49, 43, 53, 39); line(53, 45, 57, 41);
-    } else if (system == QLatin1String("SG-1000") || system == QLatin1String("SC-3000")) {
+    } else if (system == QLatin1String("SC-3000")) {
+        // Keyboard case, cartridge slot, recessed key bed and cursor cluster.
+        box(3, 11, 58, 42, 3);
+        box(9, 23, 46, 25, 1);
+        line(10, 17, 26, 17); line(36, 17, 53, 17);
+        for (int y : {29, 35, 41})
+            for (int x = 14; x < (y == 41 ? 20 : 39); x += 6)
+                line(x, y, x + 1, y);
+        line(22, 41, 36, 41);
+        line(47, 33, 47, 41); line(43, 37, 51, 37);
+    } else if (system == QLatin1String("SG-1000")) {
         // Broad white case with the inset dark cartridge/ventilation panel.
         box(5, 12, 54, 40, 3); box(15, 16, 35, 29, 1);
         box(20, 20, 25, 5, 0.6);

@@ -35,7 +35,7 @@ struct GameLibrary::Job {
     QVector<QPair<QString,QImage>> images;
     QString location,error;
     QHash<QString,Media> media,overrides;
-    QHash<QString,QString> contentIds;
+    QHash<QString,QString> contentIds,regions;
     std::shared_ptr<LibraryMediaCatalog> catalog;
     QStringList missing;
     bool replace=false;
@@ -371,7 +371,7 @@ void GameLibrary::stopTransient(){if(metadata_){retire(metadata_);mediaConfigure
 void GameLibrary::drain() {
     retired_.removeIf([](const auto& job){return bool(job->done);});
     launch(scan_);launch(browser_);launch(validation_);launch(pictures_);launch(metadata_);launch(previewWrites_);launch(mediaEdit_);
-    if(metadata_&&metadata_->done){mediaCatalog_=std::move(metadata_->catalog);resolvedMedia_.clear();contentIds_.clear();overrides_=std::move(metadata_->overrides);const auto error=metadata_->error;stop(metadata_);images_.clear();imageRequest_.clear();emit mediaSourcesChanged();emit changed();if(!error.isEmpty())emit scanFinished(false,error);}
+    if(metadata_&&metadata_->done){retire(pictures_);mediaCatalog_=std::move(metadata_->catalog);cachedRegions_=std::move(metadata_->regions);resolvedMedia_.clear();contentIds_.clear();overrides_=std::move(metadata_->overrides);const auto error=metadata_->error;stop(metadata_);images_.clear();imageRequest_.clear();emit mediaSourcesChanged();emit changed();if(!error.isEmpty())emit scanFinished(false,error);}
     if(mediaEdit_&&mediaEdit_->done){
         for(auto it=mediaEdit_->overrides.cbegin();it!=mediaEdit_->overrides.cend();++it)overrides_.insert(it.key(),it.value());
         for(auto it=mediaEdit_->contentIds.cbegin();it!=mediaEdit_->contentIds.cend();++it)contentIds_.insert(it.key(),it.value());
@@ -425,7 +425,11 @@ QJsonObject mediaJson(const GameLibrary::Media& m){
 GameLibrary::Media mediaFromJson(const QJsonObject& o){return {o["name"].toString().left(256),o["description"].toString().left(4096),o["cover"].toString().left(4096),o["snapshot"].toString().left(4096),o["year"].toString().left(16),o["publisher"].toString().left(256),o["developer"].toString().left(256),o["genre"].toString().left(256),o["region"].toString().left(64),o["players"].toString().left(32)};}
 }
 GameLibrary::Media GameLibrary::media(const QString& path)const{
-    const auto id=identity(path);auto result=resolvedMedia_.value(id);
+    const auto id=identity(path);
+    Media result;
+    const auto resolved=resolvedMedia_.constFind(id);
+    if(resolved!=resolvedMedia_.cend())result=*resolved;
+    else result.region=cachedRegions_.value(id);
     auto it=overrides_.constFind(contentIds_.value(id));if(it==overrides_.cend())it=overrides_.constFind(id);
     if(it!=overrides_.cend()){
         const auto& m=*it;if(!m.name.isNull())result.name=m.name;if(!m.description.isNull())result.description=m.description;
@@ -449,6 +453,7 @@ void GameLibrary::configureMedia(const QStringList& packs,bool force,const QStri
     metadata_=std::make_shared<Job>();auto job=metadata_;const QString overrides=cachePath_+".media";const QString mediaCache=cachePath_+".hashes";const auto language=Localization::currentLanguage();
     job->work=[job=job.get(),packs=packs_,disabled,overrides,mediaCache,language]()mutable{
         job->catalog=LibraryMediaCatalog::load(packs,mediaCache,language,job->cancel,job->error,disabled);
+        if(!job->cancel)job->regions=job->catalog->cachedRegions();
         QDir dir(overrides);int count=0;
         QDirIterator files(dir.absolutePath(),{"*.json"},QDir::Files);qint64 overrideBytes=0;
         while(files.hasNext()){if(job->cancel||count++>=MaxEntries||overrideBytes>=16*1024*1024)break;

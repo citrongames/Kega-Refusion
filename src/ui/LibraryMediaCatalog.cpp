@@ -29,6 +29,7 @@ QString systemName(const QString& s) {
         {"MegaCD","Sega CD"},{"Sega CD","Sega CD"},{"Sega - Mega-CD - Sega CD","Sega CD"},
         {"Sega CD 32X","Sega CD"},{"Sega Pico","Sega Pico"},{"Sega - PICO","Sega Pico"},{"Sega PICO","Sega Pico"},{"Sega_-_PICO-master","Sega Pico"},
         {"SG-1000","SG-1000"},{"Sega SG-1000","SG-1000"},{"Sega - SG-1000","SG-1000"},
+        {"Sega - SC-3000","SC-3000"},{"Sega SC-3000","SC-3000"},{"SC-3000","SC-3000"},
         {"Pioneer LaserActive","MegaLD"},{"Firecore","Firecore"}};
     return names.value(s);
 }
@@ -160,7 +161,8 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
                 ++source.records;source.system=system;
                 Release release{name,system,region,values["size"].toLongLong()};const auto hash=values["sha1"].toLower();
                 auto old=db->releases_.find(hash);if(old==db->releases_.end())db->releases_.insert(hash,release);
-                else if(old->name!=name||old->system!=system)old->name.clear();
+                else if(old->name!=name||old->system!=system||old->size!=release.size)*old={};
+                else if(old->region!=region)old->region.clear();
             }
         }
     }
@@ -221,6 +223,20 @@ std::shared_ptr<LibraryMediaCatalog> LibraryMediaCatalog::load(const QStringList
             if(name.size()==prefix.size()+16&&!active.contains(name))dir.remove(name);
     }
     return db;
+}
+
+// Called on the import worker before publishing the catalog. Rebuild the
+// region hints from existing fingerprints and the currently enabled DATs.
+// No directory traversal, image decoding or ROM reads for unselected rows.
+QHash<QString,QString> LibraryMediaCatalog::cachedRegions() const {
+    QHash<QString,QString> regions;
+    if(releases_.isEmpty())return regions;
+    for(auto it=hashes_.cbegin();it!=hashes_.cend();++it){
+        const auto release=releases_.constFind(it->value.sha1);
+        if(release!=releases_.cend() && release->size==it->value.size && !release->region.isEmpty())
+            regions.insert(it.key(),release->region);
+    }
+    return regions;
 }
 
 GameLibrary::Media LibraryMediaCatalog::lookup(const Fingerprint& hash,const QString& system)const{

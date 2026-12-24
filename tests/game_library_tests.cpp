@@ -2,6 +2,7 @@
 #include "ui/GamepadLibrary.h"
 #include "ui/GamepadKeyboardLayouts.h"
 #include "ui/GamepadMenu.h"
+#include <QCryptographicHash>
 #include "i18n/Localization.h"
 #include <QApplication>
 #include <QTemporaryDir>
@@ -299,6 +300,68 @@ int main(int argc,char** argv){
         browser->setRecent({});browser->activateSelected();
         require(launches==1&&browser->page()==Page::Files,"last removal did not restore shortcut");
         host.hide();
+    }
+    {
+        // Neither the ROM filename nor its system icon determines the region.
+        const auto dir=root.filePath("flag-library");
+        QDir().mkpath(dir+"/signatures");
+        const auto first=dir+"/A Very Long Keyboard Adventure - Special Edition With A Long Title For The Scrolling Test (France).sc",second=dir+"/Console.sg",third=dir+"/Third.md";
+        const QStringList paths{first,second,third};
+        QByteArray dat="clrmamepro (\nname \"Sega - SG-1000\"\n)\n";
+        const QList<QByteArray> regions{"Japan / USA","Europe","World"};
+        for(int i=0;i<paths.size();++i){
+            const auto payload=QByteArray(8192,char(i+1));
+            write(paths[i],payload);
+            dat+="game (\nname \"Entry "+QByteArray::number(i)+"\"\nregion \""+regions[i]+"\"\nrom ( name \"cart\" size 8192 sha1 "+
+                QCryptographicHash::hash(payload,QCryptographicHash::Sha1).toHex()+" )\n)\n";
+        }
+        write(dir+"/signatures/flags.dat",dat);
+        QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
+        prefs.setValue("recent/files",paths);prefs.setValue("library/favorites",QStringList{first});
+        for(bool list:{false,true}){
+            prefs.setValue("library/views/recent",list?"list":"covers");
+            GamepadMenu host;host.resize(1100,720);host.setTheme(GamepadMenu::Theme::Dark);
+            host.configureLibrary(prefs,dir);auto* browser=host.library();browser->setMediaRoot(dir);
+            host.show();host.showLibrary();browser->selectPage(GamepadLibrary::Page::Recent);
+            auto* db=browser->catalog();waitUntil([&]{return db->idle();});settle(250);
+            waitUntil([&]{return db->idle();});
+            require(browser->rows().size()==3&&browser->rows()[0].system=="SC-3000"&&browser->rows()[1].system=="SG-1000","SC-3000 library system");
+            require(db->media(first).region=="Japan / USA"&&db->media(second).region=="Europe","missing visible region");
+            const auto shot=host.grab().toImage();
+            const auto out=qEnvironmentVariable("KEGA_EMPTY_SCREENSHOTS");
+            if(!out.isEmpty())shot.save(out+(list?"/flags-list.png":"/flags-covers.png"));
+            const auto colored=[&](QRect rect,auto predicate){
+                for(int y=rect.top();y<=rect.bottom();++y)for(int x=rect.left();x<=rect.right();++x)
+                    if(predicate(shot.pixelColor(qRound(x*shot.devicePixelRatio()),qRound(y*shot.devicePixelRatio()))))return true;
+                return false;
+            };
+            const int start=list?569:305,y=list?303:250;
+            require(colored({start,y-9,28,18},[](QColor c){return c.red()>150&&c.green()<65;}),"Japan flag missing");
+            require(colored({start+34,y-9,28,18},[](QColor c){return c.red()>160&&c.green()<100;}),"USA flag missing");
+            require(colored({list?645:502,y-9,20,18},[](QColor c){return c.green()>180&&c.blue()>180&&c.red()<150;}),"favorite star obscured");
+            auto checkScroll=[&](QRect title,QRect badges){
+                auto* scroll=browser->findChild<QVariantAnimation*>("gamepadTextScroll");
+                const auto initial=host.grab().toImage();
+                require(scroll&&scroll->state()==QAbstractAnimation::Running,"long game name did not scroll");
+                const auto pixels=[&](QRect area){
+                    return QRectF(area.x()*initial.devicePixelRatio(),area.y()*initial.devicePixelRatio(),
+                                  area.width()*initial.devicePixelRatio(),area.height()*initial.devicePixelRatio()).toRect();
+                };
+                for(int phase:{1,2,3}){
+                    scroll->setCurrentTime(phase*scroll->duration()/4);
+                    const auto moved=host.grab().toImage();
+                    require(moved.copy(pixels(title))!=initial.copy(pixels(title)),"title remained stationary");
+                    require(moved.copy(pixels(badges))==initial.copy(pixels(badges)),"title scrolled over flags or favorite");
+                }
+            };
+            if(list)checkScroll({90,281,460,43},{562,281,108,43});
+            else checkScroll({310,480,206,75},{304,233,218,37});
+            host.setTouchInterface();host.resize(640,360);
+            if(!out.isEmpty())host.grab().save(out+(list?"/flags-touch-list.png":"/flags-touch-covers.png"));
+            if(list)checkScroll({58,154,250,24},{319,154,68,24});
+            else checkScroll({232,280,166,43},{231,120,168,22});
+            host.hide();
+        }
     }
     // Actions is a transient popup: Back closes it without leaving the library,
     // and dismissing it over a game must not activate that underlying game.

@@ -1,4 +1,5 @@
 #include "ui/LibraryMediaCatalog.h"
+#include "ui/RegionFlags.h"
 #include "ui/PacksSettingsPage.h"
 #include "ui/PackSettings.h"
 #include "i18n/Localization.h"
@@ -108,6 +109,32 @@ int main(int argc,char** argv){QApplication app(argc,argv);try{
     GameLibrary again(tmp.filePath("library.json"));again.configureMedia({pack});wait(again);again.requestImages({renamed},true);wait(again);
     check(again.media(renamed).description=="Personal note","manual override lost after rename");
     check(again.media(renamed).publisher=="Publisher"&&!again.media(renamed).cover.isEmpty()&&again.image(renamed)&&!again.image(renamed)->isNull(),"partial override erased imported fields");
+    check(again.media(renamed).region=="USA","renamed release lost its region");
+    {
+        GameLibrary cold(tmp.filePath("library.json"));cold.configureMedia({pack});wait(cold);
+        check(cold.media(original).region=="USA"&&!cold.image(original),"unselected cached row missing region");
+        cold.configureMedia({pack},true,{pack+"/signatures/Sega.dat"});wait(cold);
+        check(cold.media(original).region.isEmpty(),"disabled DAT retained region");
+        cold.configureMedia({pack},true);wait(cold);
+        check(cold.media(original).region=="USA","reenabled DAT lost region");
+        const auto conflict=tmp.filePath("conflict");
+        write(conflict+"/signatures/alt.dat","clrmamepro (\nname \"Sega - Mega Drive - Genesis\"\n)\ngame (\nname \"Other\"\nregion \"Japan\"\nrom ( name \"other.md\" size 9 sha1 "+sha+" )\n)\n");
+        cold.configureMedia({pack,conflict},true);wait(cold);
+        check(cold.media(original).region.isEmpty(),"ambiguous cached release got a flag");
+        cold.requestImages({original});wait(cold);
+        check(cold.media(original).region.isEmpty(),"ambiguous release got a flag after resolving");
+    }
+    {
+        using namespace RegionFlags;
+        const auto two=parse(u"Japan / USA");
+        check(two.first==Id::Japan&&two.second==Id::USA,"dual region order");
+        check(parse(u"USA / Europe / Brazil").first==Id::World,"multi-region fallback");
+        check(parse(u"France").first==Id::France && parse(u"Europe").first==Id::Europe &&
+              parse(u"Brazil / Portugal").second==Id::Portugal,"national and European flags mixed up");
+        check(parse(u"Japan / Japan").second==Id::None,"duplicate flag");
+        check(parse(u"").first==Id::None && parse(u"Unknown / Japan").first==Id::None,"guessed unknown region");
+        for(int i=1;i<int(Id::Count);++i)check(icon(Id(i)).pixelColor(60,40).alpha()>0,"empty flag");
+    }
     // Disabled sources stay discoverable but contribute no data, including cached metadata.
     const auto alt=pack+"/Sega Genesis/Named_Boxarts";QDir().mkpath(alt);check(cover.save(alt+"/Catalog Game (USA).png"),"alternate cover");
     const auto off=QStringList{art.chopped(1),alt,pack+"/Metadata.xml",pack+"/signatures/CD.dat"};

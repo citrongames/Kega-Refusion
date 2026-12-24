@@ -17,12 +17,14 @@
 #include <QDialogButtonBox>
 #include "OsdPalette.h"
 #include "SystemIcon.h"
+#include "RegionFlags.h"
 #include "i18n/Localization.h"
 #include "core/RomArchive.h"
 #include <QDir>
 #include <QFileInfo>
 #include <QPainter>
 #include <QPainterPath>
+#include <QTextLayout>
 #include <QMouseEvent>
 #include <QKeyEvent>
 #include <QWheelEvent>
@@ -933,6 +935,29 @@ void GamepadLibrary::paintPage(QPainter& p){
         p.drawLine(c+QPointF(-4*s,-4*s),c+QPointF(4*s,4*s));
         p.drawLine(c+QPointF(-4*s,4*s),c+QPointF(4*s,-4*s));
     }
+    auto gameTitle=[&](QRect area,const QString& name,int id){
+        if(id>=0 && textScroll_.draw(p,area,name,text,id==focused()&&!scrolled_,quintptr(id)+1))return;
+        // Limit static titles to two complete lines. Let the last line elide
+        // instead of centering an overlong paragraph across the console label.
+        const auto fm=p.fontMetrics();
+        if(area.height()<2*fm.lineSpacing() || fm.horizontalAdvance(name)<=area.width()){
+            label(area,name,text);
+            return;
+        }
+        QTextLayout title(name,p.font());
+        QTextOption wrap;wrap.setWrapMode(QTextOption::WrapAtWordBoundaryOrAnywhere);
+        title.setTextOption(wrap);
+        title.beginLayout();
+        auto first=title.createLine();
+        first.setLineWidth(area.width());
+        const int split=first.textLength();
+        title.endLayout();
+        const int h=fm.lineSpacing();
+        area.setTop(area.top()+(area.height()-2*h)/2);
+        area.setHeight(h);
+        label(area,name.left(split).trimmed(),text);
+        label(area.translated(0,h),name.mid(split).trimmed(),text);
+    };
     auto picture=[&](QRect r,const GameLibrary::Entry& e){
         p.fillRect(r,dark?QColor(27,36,47):QColor(224,231,237));
         const auto* image=catalog_.image(e.path);
@@ -940,7 +965,6 @@ void GamepadLibrary::paintPage(QPainter& p){
             const QSize size=image->size().scaled(r.size(),Qt::KeepAspectRatio);p.drawImage(QRect(r.center()-QPoint(size.width()/2,size.height()/2),size),*image);
         }else {
             SystemIcon::draw(p,QRectF(r.center().x()-44*s,r.center().y()-44*s,88*s,88*s),e.system,muted);
-            font(17,true);label(QRect(r.x()+int(10*s),r.bottom()-int(45*s),r.width()-int(20*s),int(35*s)),e.system,muted);
         }
     };
     auto favoriteStar=[&](QPointF center,bool badge){
@@ -958,6 +982,28 @@ void GamepadLibrary::paintPage(QPainter& p){
         }();
         p.translate(center);p.scale(s,s);
         p.setPen(Qt::NoPen);p.setBrush(accent);p.drawPath(star);p.restore();
+    };
+    // Anchor cover badges at the left edge, list badges at the right edge.
+    // Return the occupied width so long names scroll clear of both badges.
+    auto regionFlags=[&](const GameLibrary::Entry& entry,QPointF anchor,bool cover)->qreal{
+        if(filePicker_||int(page_)>int(Page::Favorites)||entry.directory)return 0;
+        const auto region=catalog_.media(entry.path).region;
+        const auto flags=RegionFlags::parse(region);
+        if(flags.first==RegionFlags::Id::None)return 0;
+        const int count=flags.second==RegionFlags::Id::None?1:2;
+        const qreal w=30*s,h=20*s,gap=4*s,total=count*w+(count-1)*gap;
+        const qreal x=cover?anchor.x():anchor.x()-total;
+        const QRectF target(x,anchor.y()-h/2,w,h);
+        p.save();
+        if(cover){
+            p.setPen(Qt::NoPen);p.setBrush(bg);
+            p.drawRoundedRect(QRectF(x-5*s,target.top()-5*s,total+10*s,h+10*s),6*s,6*s);
+        }
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawImage(target,RegionFlags::icon(flags.first));
+        if(count==2)p.drawImage(target.translated(w+gap,0),RegionFlags::icon(flags.second));
+        p.restore();
+        return total+10*s;
     };
     const int rowHeight=rowStep(),count=visibleRows();
     // Keep the bottom hint fixed as partial rows slide past both edges.
@@ -995,9 +1041,15 @@ void GamepadLibrary::paintPage(QPainter& p){
             const int pad=int(10*s);
             const QRect art=card.adjusted(pad,pad,-pad,-caption);
             if(art.isValid())picture(art,e);
+            const int inset=int(12*s),gap=int((menu_->touchInterface()?3:7)*s);
+            const QRect footer(card.x()+inset,art.bottom()+1+gap,card.width()-2*inset,caption-2*gap);
+            font(16);
+            const int systemH=p.fontMetrics().height()+int(2*s);
+            label(QRect(footer.topLeft(),QSize(footer.width(),systemH)),e.system,muted);
             font(20,true);
-            label(QRect(card.x()+int(12*s),art.bottom()+1+int(6*s),card.width()-int(24*s),caption-int(16*s)),entryName(e),text,true,i);
+            gameTitle(footer.adjusted(0,systemH,0,0),entryName(e),i);
             hits_.last().rect=card.intersected(p.clipBoundingRect().toRect());
+            regionFlags(e,QPointF(card.left()+16*s,card.top()+25*s),true);
             if(favorites_.contains(e.path))favoriteStar(QPointF(card.right()-25*s,card.top()+25*s),true);
         }
         p.restore();
@@ -1023,7 +1075,9 @@ void GamepadLibrary::paintPage(QPainter& p){
                              e.system,text,e.directory,e.parent);
             font(20,!scrolled_&&selection()==i);
             const bool favorite=!filePicker_&&favorites_.contains(e.path);
-            label(row.adjusted(int(58*s),0,-int((favorite?44:9)*s),0),entryName(e),text,false,i);
+            const qreal inset=(favorite?44:13)*s;
+            const auto flagsWidth=regionFlags(e,QPointF(row.right()-inset,row.center().y()),false);
+            label(row.adjusted(int(58*s),0,-qCeil(inset+flagsWidth),0),entryName(e),text,false,i);
             if(favorite)favoriteStar(QPointF(row.right()-24*s,row.center().y()),false);
         }
         p.restore();
@@ -1049,7 +1103,8 @@ void GamepadLibrary::paintPage(QPainter& p){
                                           std::max(int(96*s),room));
                 picture(QRect(x,panelTop,w,height),e);
                 top=panelTop+height+gap;
-                font(22,true);label(QRect(x,top,w,titleH),name,text,true);
+                font(22,true);
+                gameTitle(QRect(x,top,w,titleH),name,-1);
                 top+=titleH+gap;
                 font(17);label(QRect(x,top,w,systemH),e.system+QStringLiteral(" · %1 MiB").arg(e.size/(1024.0*1024.0),0,'f',1),muted);
                 top+=systemH+gap;
