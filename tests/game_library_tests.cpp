@@ -247,6 +247,49 @@ int main(int argc,char** argv){
         require(scroll->state()==QAbstractAnimation::Stopped,"short folder kept scrolling");
         host.hide();
     }
+    {
+        using Page=GamepadLibrary::Page;
+        const auto dir=root.filePath("empty-library");QDir().mkpath(dir);
+        QSettings prefs(dir+"/settings.ini",QSettings::IniFormat);
+        prefs.setValue("files/lastDirectory",games);
+        GamepadMenu host;host.resize(1100,720);host.setTheme(GamepadMenu::Theme::Dark);
+        host.configureLibrary(prefs,dir);host.show();host.showLibrary();
+        auto* browser=host.library();waitUntil([&]{return browser->catalog()->idle();});
+        int launches=0;
+        QObject::connect(browser,&GamepadLibrary::openRequested,&host,[&]{++launches;});
+        const auto checkPicker=[&](Page origin){
+            require(browser->page()==Page::Files && !launches,"empty shortcut did not open the picker");
+            waitUntil([&]{return !browser->catalog()->browsing();});
+            browser->navigate(MenuNavigation::Back);
+            require(browser->page()==origin && browser->rows().isEmpty(),"empty shortcut lost its origin or added a fake game");
+        };
+        for(auto page:{Page::Recent,Page::All}){
+            browser->selectPage(page);browser->grab();
+            if(const auto out=qEnvironmentVariable("KEGA_EMPTY_SCREENSHOTS");!out.isEmpty())
+                require(host.grab().save(out+(page==Page::Recent?"/recent.png":"/all.png")),"empty screenshot failed");
+            browser->confirm(true);browser->confirm(false);checkPicker(page);
+            browser->navigate(MenuNavigation::Up);browser->navigate(MenuNavigation::Down);
+            browser->navigate(MenuNavigation::Confirm);checkPicker(page);
+            click(browser,QPoint(95,249));checkPicker(page);
+            browser->grab();browser->beginTouch({95,249});browser->tapTouch({95,249});checkPicker(page);
+            // The only remaining action wraps to itself, never a game-specific action.
+            browser->navigate(MenuNavigation::Up);
+            for(int i=0;i<3;++i)browser->navigate(MenuNavigation::Right);
+            browser->navigate(MenuNavigation::Confirm);
+            browser->navigate(MenuNavigation::Up);
+            browser->navigate(MenuNavigation::Confirm);checkPicker(page);
+        }
+        browser->selectPage(Page::Favorites);click(browser,QPoint(95,249));
+        require(browser->page()==Page::Favorites,"empty favorites got an open shortcut");
+        browser->selectPage(Page::Folders);
+        browser->navigate(MenuNavigation::Right);browser->navigate(MenuNavigation::Confirm);
+        checkPicker(Page::Folders);
+        browser->selectPage(Page::Recent);browser->setRecent({b});browser->activateSelected();
+        require(launches==1&&browser->rows().size()==1,"first game did not take focus when the library populated");
+        browser->setRecent({});browser->activateSelected();
+        require(launches==1&&browser->page()==Page::Files,"last removal did not restore shortcut");
+        host.hide();
+    }
     // Actions is a transient popup: Back closes it without leaving the library,
     // and dismissing it over a game must not activate that underlying game.
     int backRequests=0;QObject::connect(library,&GamepadLibrary::backRequested,[&]{++backRequests;});
@@ -482,6 +525,30 @@ int main(int argc,char** argv){
                 browser->navigate(MenuNavigation::Confirm);
                 require(browser->view(browser->page())==view,"view popup did not apply choice");
             };
+            for(auto page:{Page::Recent,Page::All}){
+                browser->selectPage(page);
+                const auto before=browser->rows().size();
+                require(before==2,"open shortcut affected game count");
+                if(const auto out=qEnvironmentVariable("KEGA_EMPTY_SCREENSHOTS");!out.isEmpty())
+                    require(host.grab().save(out+(page==Page::Recent?"/filled-recent.png":"/filled-all.png")),"populated screenshot failed");
+                const bool covers=browser->view(page)==View::Covers;
+                browser->navigate(covers?MenuNavigation::Left:MenuNavigation::Up);
+                QKeyEvent star(QEvent::KeyPress,Qt::Key_F,Qt::NoModifier);browser->handleKey(&star);
+                require(prefs.value("library/favorites").toStringList().isEmpty(),"shortcut favorited a game");
+                browser->navigate(MenuNavigation::Confirm);
+                for(int pass=0;pass<2;++pass){
+                    require(browser->page()==Page::Files && launched.isEmpty(),"open shortcut launched a game");
+                    waitUntil([&]{return !browser->catalog()->browsing();});
+                    browser->navigate(MenuNavigation::Back);
+                    require(browser->page()==page && browser->rows().size()==before,"picker lost populated library");
+                    if(pass==0)browser->navigate(MenuNavigation::Confirm);
+                }
+                browser->navigate(covers?MenuNavigation::Right:MenuNavigation::Down);
+                browser->navigate(MenuNavigation::Confirm);
+                require(launched==first,"first game unreachable after shortcut");
+                launched.clear();
+            }
+            browser->selectPage(Page::Recent);
             browser->navigate(MenuNavigation::Right);choose(View::List);browser->activateSelected();
             require(launched==second,"view change lost selected game");
             require(browser->view(Page::All)==View::List&&browser->view(Page::Favorites)==View::Covers,"view choice changed another tab");
@@ -493,7 +560,8 @@ int main(int argc,char** argv){
             browser->selectPage(Page::Recent);const auto before=browser->grab().toImage();
             QKeyEvent favorite(QEvent::KeyPress,Qt::Key_F,Qt::NoModifier);browser->handleKey(&favorite);
             const auto after=browser->grab().toImage();
-            const int selected=browser->rows().first().path==second?0:1;
+            // Open occupies the first visible slot in both layouts.
+            const int selected=browser->rows().first().path==second?1:2;
             const qreal scale=std::clamp(std::min(browser->width()/1100.0,browser->height()/720.0),0.62,2.5);
             const int margin=int(28*scale),count=std::max(1,int((browser->width()-56*scale)/(245*scale)));
             const int width=(browser->width()-2*margin)/count;

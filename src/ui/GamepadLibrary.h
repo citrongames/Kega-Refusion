@@ -89,12 +89,18 @@ private:
     Page page_=Page::Recent;
     View views_[3]{View::Covers,View::List,View::Covers};
     void setView(View view);
-    int selections_[6]{}, first_=0, toolbar_=-1;
+    int selections_[6]{}, first_=-1, toolbar_=-1;
     int touchOffset_=0, popupOffset_=-1;
     bool scrolled_=false;
     void finishTouchScroll();
     int tabFocus_=-1, toolbarReturn_=0;
     bool hasSearchClear() const;
+    bool showOpenGame() const;
+    // Row -1 is the open shortcut. Real rows keep their catalog indices.
+    int firstItem() const { return showOpenGame() ? -1 : 0; }
+    bool hasSelection() const { return selection()>=0 && selection()<rows_.size(); }
+    bool hasContent() const { return !rows_.isEmpty() || showOpenGame(); }
+    int selectedItem() const;
     int pressed_=-1, pressSource_=0;
     bool pointerInside_=false;
     struct Hit { QRect rect; int id; };
@@ -155,7 +161,7 @@ private:
     QVector<int> extraActions() const;
     int popupCount() const { return viewsOpen_?2:systemsOpen_?systemChoices_.size():extraActions().size(); }
     int popupRows() const;
-    int actionGroupBreak() const { return !contextOpen_&&!systemsOpen_&&!viewsOpen_&&int(page_)<=int(Page::Favorites)?3:-1; }
+    int actionGroupBreak() const { return !contextOpen_&&!systemsOpen_&&!viewsOpen_&&hasSelection()&&int(page_)<=int(Page::Favorites)?2:-1; }
     QVector<QRect> toolbarRects() const;
     QRect actionsRect() const;
     bool actionsOpen_=false,details_=false,systemsOpen_=false,contextOpen_=false,viewsOpen_=false;

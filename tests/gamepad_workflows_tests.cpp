@@ -210,7 +210,8 @@ int main(int argc,char** argv){QApplication app(argc,argv);app.setQuitOnLastWind
             check(browser->touchScroll(266),"touch cover drag");
             shelf.grab();browser->tapTouch({70,255});
             check(opened.isEmpty(),"cover drag launched a game");
-            const auto next=browser->rows().at(1).path;
+            // The first swipe moves past Open on Recent and the first game on Favorites.
+            const auto next=browser->rows().at(page==GamepadLibrary::Page::Recent?0:1).path;
             browser->beginTouch({70,255});browser->tapTouch({70,255});
             check(opened==next,"cover hit test after drag");
             opened.clear();
