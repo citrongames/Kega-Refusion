@@ -3020,9 +3020,9 @@ QByteArray LibretroHost::stateCoreIdentity() const {
     // Ordinary MD/CD retain their stable GPX state identity. The attachment
     // has its own versioned state contract, independent of executable hashes.
     if (api_->paprium_cd_active && api_->paprium_cd_active())
-        return digest(coreHash_ + QByteArrayLiteral("kegarefusion-gpx-f27655b-paprium-cd-v2"));
+        return digest(coreHash_ + QByteArrayLiteral("kegarefusion-gpx-f27655b-paprium-cd-v3"));
     if (api_->paprium_active && api_->paprium_active())
-        return digest(coreHash_ + QByteArrayLiteral("kegarefusion-gpx-f27655b-paprium-v2"));
+        return digest(coreHash_ + QByteArrayLiteral("kegarefusion-gpx-f27655b-paprium-v3"));
     if (megaLd_) return digest(coreHash_ + QByteArrayLiteral("kegarefusion-megald-state-v1"));
     if (!isCd() && hasCdHardware()) {
         const bool x32 = api_->features && (api_->features() & 2u);

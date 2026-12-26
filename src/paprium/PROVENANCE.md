@@ -51,11 +51,22 @@ remain approximations. This is not a cycle-accurate model of the
 DATENMEISTER hardware.
 
 The cartridge reads WMMM patterns, instrument programs and PCM samples
-from the ROM. It supplies FM and PSG events to the game's Z80 driver and
-mixes sample voices at 48 kHz. The decoded bank belongs to the loaded ROM.
-Only playback state, pending commands and cache metadata need to be restored.
-The v2 core keeps the old state size. Legacy snapshots lack a tracker cursor
-and cannot resume the exact position of the old external soundtrack.
+from the ROM. It sends FM and PSG commands to the game's Z80 driver,
+updates the Boom Box meters, and mixes 48 kHz music samples with a 24 kHz
+effects bus. The in-game DAC setting selects either cartridge stereo or
+mono sample packets for the Z80 and YM2612. No external soundtrack is
+needed. The [SFX measurements](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/docs/SFX_BANK_MEASURED.md)
+and [song driver notes](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/firmware/core/song/README.md)
+informed the timing and decoding model. Packet scheduling and analogue
+levels and filtering are estimates.
+
+The v3 audio state reuses the space reserved for effects and echo in
+older snapshots. It includes the current mix block, pending commands,
+voice cursors, filters and stereo delay lines. The decoded bank belongs
+to the loaded ROM and is excluded from snapshots. Loading a v2 snapshot
+keeps the song position but clears effects and echo history. Older v1
+snapshots lack a tracker cursor and cannot resume the exact position
+of the old external soundtrack.
 
 CPU MATE uses GPX's existing Mega CD Mode 1 hardware when a regional user
 BIOS is present. The ROM uploads its own sub-68000 program and tables into

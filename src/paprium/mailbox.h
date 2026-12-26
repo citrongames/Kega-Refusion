@@ -52,6 +52,26 @@ static void pap_post(unsigned address, unsigned data)
     unsigned error=port_a ? 0x400 : 0x200;
     PAP.error&=~error;
     PAP_WORD(address)=0;
+    /* Commands with and without an argument page share the same audio
+     * registers. Refuse malformed requests instead of touching channel 0. */
+    unsigned id=data&255;
+    switch (op&~64u) {
+    case 0x8c: case 0x8e:
+        if ((id&63)>62 || ((op&~64u)==0x8c && !(id&63))) { PAP.error|=error; return; }
+        break;
+    case 0x91:
+        if (!(id&127) || (op==0xd1 && !(pap_arg(0)&255))) { PAP.error|=error; return; }
+        break;
+    case 0x92: case 0x93:
+        if (!id || op==0x93) { PAP.error|=error; return; }
+        break;
+    case 0x95:
+        if (id>1 || (id && op==0x95)) { PAP.error|=error; return; }
+        break;
+    case 0x96:
+        if (id>7 || (id==5 && (op==0x96 || (pap_arg(0)&127)>=26))) { PAP.error|=error; return; }
+        break;
+    }
     switch (op) {
     case 0x81: PAP.ctrl=data&255; return;
     case 0x82: if (!(data&1)) punchium_s.decoder_size=0; return;
@@ -83,6 +103,7 @@ static void pap_post(unsigned address, unsigned data)
     case 0xaf: if (PAP.frame_open) punchium_sprite_stop(data&3); PAP.frame_open=0; return;
     case 0xb0: PAP.frame_open=0; pap_sprite_reset(); return;
     case 0xb1: PAP.loads=0; return;
+    case 0x90: case 0x91: case 0x92: case 0x93: case 0xd0: case 0xc8:
     case 0x88: case 0x89: case 0xc9: case 0x8a: case 0xca: case 0x8d: case 0x8e:
     case 0x94: case 0xd4: case 0xd1: case 0xd2: case 0xd3:
     case 0x95: case 0xd5: case 0x96: case 0xd6:
@@ -102,7 +123,8 @@ static uint16_t pap_status(unsigned address)
 {
     pap_service(m68k.cycles);
     if (address==0x1fe4) return punchium_s.decoder_size>0 ? 0 : 4;
-    if (address==0x1fe6) return 0x8000 | PAP.error | (PAP.deadline ? 0x4000 : 0);
+    if (address==0x1fe6) return 0x8000 | PAP.error | (PAP.deadline ? 0x4000 : 0) |
+        (PAP.mix.packet_ready ? 0x2000 : 0) | (PAP.length ? 8 : 0);
     return PAP_WORD(address);
 }
 
