@@ -8,6 +8,97 @@ import tempfile
 from sms_region_tests import Core
 
 
+def literal81(data):
+    extra = len(data) - 18
+    zeroes, tail = divmod(extra - 1, 255)
+    return bytes([0x81, 0]) + bytes(zeroes) + bytes([tail + 1]) + data + bytes([0x11, 0, 0])
+
+
+def add_save_directory(rom):
+    # Synthetic firmware block. The core must obtain offsets from this ROM.
+    table = bytearray(0x1e400)
+    for i, (slot, offset, length) in enumerate([(1, 0x400, 256), (2, 0x600, 256),
+                                                 (3, 0x800, 256), (4, 0, 512), (9, 0xa00, 96)]):
+        for j in (0, 1):
+            struct.pack_into("<3H", table, 0x1e2a4 + 16*i + 8*j, slot, offset + length*j, length)
+    data = literal81(table)
+    rom[0x101a18:0x101a18 + len(data)] = data
+
+
+def eeprom_checks(core, base, word, post):
+    lib = core.lib
+    lib.retro_get_memory_data.restype = ctypes.c_void_p
+    lib.retro_get_memory_size.restype = ctypes.c_size_t
+    migrate = lib.retro_kegarefusion_paprium_import_legacy
+    migrate.argtypes = [ctypes.c_void_p, ctypes.c_size_t]
+    assert lib.retro_get_memory_size(0) == 8192
+    save = lib.retro_get_memory_data(0)
+    assert save
+
+    def seal(slot, seq, payload):
+        data = bytearray(b ^ (255 & (~i | (0x8c543fc4 >> (8 * (i % 4)))))
+                         for i, b in enumerate(payload))
+        data.extend(struct.pack("<IBBH", seq, slot, 0, 0x3fc2))
+        check = 0
+        for b in data:
+            check ^= b
+        data[-3] = check
+        return bytes(data)
+
+    old = bytearray([255] * 65536)
+    expected = bytearray([255] * 8192)
+    for slot, pos, size in [(1, 0x400, 256), (2, 0x600, 256), (3, 0x800, 256), (4, 0, 512)]:
+        start = (slot - 1) * 0x780
+        payload = bytes((i + slot) % 256 for i in range(size - 8))
+        old[start:start + size - 8] = payload
+        old[start + size] = 123  # captured RAM, not part of this save
+        expected[pos:pos + size] = seal(slot, 2, payload)
+    assert migrate(bytes(old), len(old))
+    assert ctypes.string_at(save, 8192) == expected
+    assert not migrate(bytes(expected), 8192)
+    old[-1] = 0
+    assert not migrate(bytes(old), len(old))
+    assert ctypes.string_at(save, 8192) == expected
+
+    for seq1, seq2, selected in [(4, 9, 2), (9, 4, 1), (9, 9, 1),
+                                 (0, 1, 2), (0xffffffff, 2, 2), (0xfffffffe, 2, 1)]:
+        a = seal(1, seq1, bytes([1])*248)
+        b = seal(1, seq2, bytes([2])*248)
+        ctypes.memmove(save + 0x400, a + b, 512)
+        post(0xdf01, 0x801)  # odd arguments round down to a word
+        assert ctypes.string_at(base + 0x800, 248) == bytes([selected])*248
+        assert ctypes.string_at(base + 0x8f8, 8) == (a if selected == 1 else b)[-8:]
+    a = bytearray(seal(1, 12, bytes([1])*248))
+    b = seal(1, 4, bytes([2])*248)
+    a[6] ^= 1
+    ctypes.memmove(save + 0x400, bytes(a) + b, 512)
+    post(0xdf01, 0x800)
+    assert word(0x800) == 0x202
+    ctypes.memset(base + 0x800, 3, 248)
+    post(0xe001, 0xbeef, 0x801)
+    assert ctypes.string_at(save + 0x400, 512) == bytes(a) + seal(1, 5, bytes([3])*248)
+    for first, second, target, seq in [(10, 4, 1, 5), (4, 4, 0, 5),
+                                       (0xfffffffe, 0xfffffffe, 0, 0xfffffffd)]:
+        records = [seal(1, first, bytes(248)), seal(1, second, bytes(248))]
+        ctypes.memmove(save + 0x400, b"".join(records), 512)
+        post(0xe001, 0xbeef, 0x800)
+        records[target] = seal(1, seq, bytes([3])*248)
+        assert ctypes.string_at(save + 0x400, 512) == b"".join(records)
+    ctypes.memset(save, 255, 8192)
+    post(0xdf01, 0x800)
+    assert ctypes.string_at(base + 0x800, 256) == bytes(256)
+    post(0xe009, 0xbeef, 0x800)
+    assert ctypes.string_at(save + 0xa00, 96) == seal(9, 2, bytes(88))
+    post(0xe005, 0xbeef, 0x800)
+    assert word_status(core) & 0x300 == 0x100
+    post(0xdf05, 0x800)
+    assert not word_status(core) & 0x300
+
+
+def word_status(core):
+    return ctypes.c_uint16.from_address(core.base + core.syms["work_ram"] + 16).value
+
+
 def add_audio_data(rom):
     # Two synthetic pulses of equal length at different source rates.
     struct.pack_into(">II", rom, 0x30008, 0x800, 0x52000020)
@@ -25,12 +116,8 @@ def add_audio_data(rom):
         struct.pack_into(">H", module, 216 + voice * 2, 268 if not voice else 292)
     module[268] = 1
     module[284:292] = bytes([1, 4, 15, 2, 0, 0, 0, 0])
-    stream = bytearray([0x80])
-    for offset in range(0, len(module), 63):
-        chunk = module[offset:offset + 63]
-        stream.extend([len(chunk)])
-        stream.extend(chunk)
-    stream.append(0)
+    stream = literal81(module)
+    struct.pack_into(">I", rom, 0x40000, 2)
     struct.pack_into(">I", rom, 0x40004, 0x100)
     rom[0x40100:0x40100 + len(stream)] = stream
 
@@ -196,6 +283,11 @@ def timer_checks(core, ram, post):
     for _ in range(20):
         core.frame()
     assert status(24) == 4
+    post(0x8500)
+    assert status(24) == 0x4000
+    assert core.restore(core.save())
+    core.frame()
+    assert status(24) == 0x4000
 
 
 def command_checks(core, ram):
@@ -212,6 +304,7 @@ def command_checks(core, ram):
         core.frame()
         assert ctypes.c_uint16.from_address(ram + 0x100).value == 0
 
+    eeprom_checks(core, base, word, post)
     post(0x8802)
     post(0xc9ff, 128, 0)
     post(0xcaff, 128, 0)
@@ -221,6 +314,18 @@ def command_checks(core, ram):
     assert word(0x1800) == 0x160
     assert word(0x1b90) == 1 and word(0x1b96) > 0
     assert word(0x1b98) == word(0x1b9a) == word(0x1b92) > 0
+    # A tick during a new 8C job must see a stopped song and a pending
+    # job. The next frame gets a completed song, with the old one gone.
+    post(0x8c01)
+    assert ctypes.c_uint16.from_address(ram + 26).value & 0x4008 == 0x4000
+    assert ctypes.c_uint16.from_address(ram + 28).value & 0x20 == 0
+    assert word_status(core) & 0x4008 == 8
+    post(0x9494)
+    assert word(0x1800) & 0x20
+    post(0x8c02)  # empty module entry must not interrupt the song
+    assert word_status(core) & 0x208 == 8
+    post(0x8c04)  # out of range
+    assert word_status(core) & 0x208 == 0x208
     post(0x8d00)
     post(0x9494)
     assert word(0x1b90) == word(0x1b92) == 0
@@ -252,6 +357,10 @@ def command_checks(core, ram):
 
 
     graphics_checks(core, base, word, post)
+    post(0xb100)
+    assert ctypes.c_uint16.from_address(ram + 24).value & 0x100
+    post(0xdb06, 0, 0, 4)
+    assert not ctypes.c_uint16.from_address(ram + 24).value & 0x100
     timer_checks(core, ram, post)
 
 
@@ -262,6 +371,7 @@ def cartridge():
     rom[0x180:0x18e] = b"GM T-574120-00"
     rom[0x1f0] = ord("U")
     rom[0x20000:0x20007] = bytes.fromhex("80 04 11 22 33 44 00")
+    add_save_directory(rom)
     add_audio_data(rom)
     add_graphics_data(rom)
     program = bytearray()
@@ -331,6 +441,11 @@ def cartridge():
     program.extend(struct.pack(">HHI", 0x0c79, 0x9494, 0xff0100))
     program.extend(struct.pack(">HHIIH", 0x660c, 0x33f9, 0xff0100, 0x1fec, 0x600a))
     program.extend(struct.pack(">HII", 0x33f9, 0xff0100, 0x1fea))
+    # Capture the busy interval before returning to the polling loop.
+    program.extend(struct.pack(">HHIH", 0x0c79, 0x8c01, 0xff0100, 0x661c))
+    observe(0x1fe6, 26)
+    put(0x1fec, 0x9494)
+    observe(0x1800, 28)
     put(0xff0100, 0)
     branch_back(0x60)  # BRA.W
     rom[0x10100:0x10100 + len(program)] = program

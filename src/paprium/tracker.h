@@ -348,20 +348,31 @@ static void pap_stop(void)
     punchium_s.music_track=0;
 }
 
-/* Measure the unpacked module length on first use without replacing
- * the playing song before the 8C job completes. Derived, not saved. */
+/* Entries are signed, word-aligned displacements. Empty entries are
+ * successful no-ops, distinct from an invalid index or address. */
+static int pap_module_address(unsigned track, unsigned *out)
+{
+    unsigned base=punchium_music_ptr&~1u;
+    if (!track || track>63 || base>=cart.romsize || cart.romsize-base<4*(track+1) ||
+        track>cart.rom[base+2]+1u) return 0;
+    int32_t delta=(int32_t)pap_long(cart.rom,base+track*4);
+    int64_t src=(int64_t)base+delta/2*2;
+    if (src<0 || src+2>=cart.romsize) return 0;
+    *out=delta ? (unsigned)src : 0;
+    return 1;
+}
+
+/* Measure the unpacked module length on first use. Derived, not saved. */
 static unsigned pap_module_size(unsigned track)
 {
-    unsigned base=punchium_music_ptr;
-    if (!track || track>62 || base>=cart.romsize || cart.romsize-base<4*(track+1)) return 0;
-    unsigned src=pap_long(cart.rom,base+track*4);
-    if (!src || src>=cart.romsize-base) return 0;
-    if (pap_bank.module_address[track]!=base+src) {
+    unsigned src;
+    if (!pap_module_address(track,&src) || !src) return 0;
+    if (pap_bank.module_address[track]!=src) {
         uint8_t buffer[sizeof punchium_s.music_ram];
         int saved=punchium_s.decoder_size;
-        punchium_decoder_type(base+src,buffer,sizeof buffer);
+        punchium_decoder_type(src,buffer,sizeof buffer);
         pap_bank.module_size[track]=punchium_s.decoder_size;
-        pap_bank.module_address[track]=base+src;
+        pap_bank.module_address[track]=src;
         punchium_s.decoder_size=saved;
     }
     return pap_bank.module_size[track];
@@ -369,15 +380,13 @@ static unsigned pap_module_size(unsigned track)
 
 static void punchium_music(int data)
 {
-    unsigned track = data & 63, table = punchium_music_ptr;
+    unsigned track=data&63, src;
     if (!track) { pap_stop(); return; }
-    if (track > 62 || table >= cart.romsize || cart.romsize-table < 4*(track+1)) return;
-    unsigned offset = pap_long(cart.rom,table+track*4);
-    if (!offset || offset>=cart.romsize-table) return;
+    if (!pap_module_address(track,&src) || !src) return;
     pap_stop();
     pap_bank_load();
     int saved = punchium_s.decoder_size;
-    punchium_decoder_type(table+offset,punchium_s.music_ram,sizeof punchium_s.music_ram);
+    punchium_decoder_type(src,punchium_s.music_ram,sizeof punchium_s.music_ram);
     PAP.length = punchium_s.decoder_size;
     punchium_s.decoder_size = saved;
     if (pap_mod(0)!='W' || pap_mod(1)!='M' || pap_mod(2)!='M' || pap_mod(3)!='M' ||
@@ -491,7 +500,10 @@ static void pap_ym_frame(void);
 static void pap_tick(void)
 {
     int ym=punchium_s.audio_flags&1, ntsc=punchium_s.audio_flags&2;
-    if (++PAP.tick60>=(ntsc ? 6 : 5)) PAP.tick60=0;
+    /* Until the audio engine is ready a frame request only flushes
+     * PSG levels and the Z80 packet. It must not change the rate phase. */
+    int ready=PAP.initialized;
+    if (ready && ++PAP.tick60>=(ntsc ? 6 : 5)) PAP.tick60=0;
     int start=PAP.reset_chips;
     if (start) {
         for (int i=0;i<6;i++) pap_emit(2,8,i,0,0,0);
@@ -506,9 +518,9 @@ static void pap_tick(void)
         vol[i]=v->keyon ? pap_limit((v->velocity*v->volume/256)*master/256,255) : 0;
     }
     pap_emit(5,12,vol[0],vol[1],vol[2],vol[3]);
-    if (!ntsc || PAP.tick60) {
-        for (int i=0;i<26;i++) pap_effects(i);
+    if (ready && (!ntsc || PAP.tick60)) {
         if (PAP.length && !start) {
+            for (int i=0;i<26;i++) pap_effects(i);
             int ticks=PAP.speed+PAP.tempo+((punchium_s.music_section&1) ? PAP.swing : 0);
             ++punchium_s.audio_tick;
             if (PAP.mix.resume || punchium_s.audio_tick>=ticks) {

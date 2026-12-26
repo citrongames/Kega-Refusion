@@ -50,6 +50,22 @@ void policy() {
     require(!save.update(path,bytes.constData(),bytes.size(),98000,true,true,error),"backup failure was ignored");
     require(read(path)==stable,"failed backup destroyed primary save");
 }
+static void smallerSaveMigration() {
+    QTemporaryDir tmp;
+    const auto path=tmp.filePath("legacy.srm");
+    const QByteArray old(65536,'x'), converted(8192,'y');
+    QString error;
+    BatterySave battery;
+    write(path,old);
+    battery.rememberLegacy(path,old);
+    auto flush=[&]{ return battery.update(path,converted.constData(),converted.size(),0,true,true,error); };
+    write(path,"newer");
+    require(!flush() && read(path)=="newer","migration overwrote changed data");
+    write(path,old);
+    require(flush() && read(path)==converted && read(path+".bak")==old,"migration lost original");
+    require(flush() && read(path+".bak")==old,"unchanged migration rotated backup");
+}
+
 void putLong(QByteArray& bytes,int offset,quint32 value) {
     qToBigEndian<quint32>(value,bytes.data()+offset);
 }
@@ -456,12 +472,58 @@ void networkCdIntegration(const QString& core, const QString& bios) {
         require(read(saves[i])==personal[i] && read(saves[i]+".bak")==backup[i],
                 "network guest exit replaced personal CD BRAM or backup");
 }
+static void papriumMigration(const QString& core) {
+    // Exercise the real load/flush boundary with a generated slot table.
+    QTemporaryDir tmp;
+    require(tmp.isValid(),"temporary directory failed");
+    QByteArray rom=makeTestRom();
+    rom.resize(0x800000,0);
+    rom.replace(0x180,14,"GM T-574120-00");
+    putLong(rom,0x1a4,rom.size()-1);
+    QByteArray directory(0x1e400,0);
+    for (int i=0;i<4;i++) {
+        char* row=directory.data()+0x1e2a4+8*i;
+        qToLittleEndian<quint16>(i+1,row);
+        qToLittleEndian<quint16>(256*i,row+2);
+        qToLittleEndian<quint16>(256,row+4);
+    }
+    const auto extra=directory.size()-19;
+    const auto block=QByteArray::fromHex("8100")+QByteArray(extra/255,0)+char(extra%255+1)
+        +directory+QByteArray::fromHex("110000");
+    rom.replace(0x101a18,block.size(),block);
+    const auto path=tmp.filePath("fixture.md"), data=tmp.filePath("data");
+    const auto save=data+"/saves/fixture.srm";
+    require(QDir().mkpath(data+"/saves"),"save directory failed");
+    write(path,rom);
+    QByteArray old(65536,char(0xff));
+    old[0]='X';
+    write(save,old);
+    LibretroHost host(core,data);
+    QString error;
+    require(host.load(path,error),qPrintable(error));
+    require(read(save)==old,"load changed Paprium disk image");
+    require(host.flushSaveRam(error),qPrintable(error));
+    const auto current=read(save);
+    require(current.size()==8192 && current.mid(248,5)==QByteArray::fromHex("0200000001")
+            && read(save+".bak")==old,"Paprium legacy migration failed");
+    host.unload();
+    require(host.load(path,error),qPrintable(error));
+    host.unload();
+    require(read(save)==current && read(save+".bak")==old,"native Paprium save migrated twice");
+    old[8000]='X';
+    write(save,old);
+    require(host.load(path,error),qPrintable(error));
+    host.unload();
+    require(read(save)==old,"unrecognized legacy image overwritten");
+}
 int main(int argc,char** argv){
     QCoreApplication app(argc,argv);
     try{
         policy();
+        smallerSaveMigration();
         if(argc>=2) {
             const auto core=QString::fromLocal8Bit(argv[1]);
+            papriumMigration(core);
             storageRootsIntegration(core);
             networkCartridgeIntegration(core,false);
             networkCartridgeIntegration(core,true);

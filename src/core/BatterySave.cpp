@@ -43,6 +43,13 @@ void BatterySave::rememberUnwritten(const QString& path, const void* formatted, 
     entry.initialized = true;
 }
 
+// Only called after a device successfully imported an older, larger format.
+void BatterySave::rememberLegacy(const QString& path, const QByteArray& previous) {
+    auto& entry = entries_[path];
+    entry.persisted = entry.observed = previous;
+    entry.initialized = true;
+}
+
 bool BatterySave::update(const QString& path, const void* data, qsizetype size,
                          qint64 now, bool force, bool skipBlank, QString& error) {
     error.clear();
@@ -89,7 +96,11 @@ bool BatterySave::update(const QString& path, const void* data, qsizetype size,
     entry.lastAttempt = now;
     QByteArray previous;
     bool exists = false;
-    if (!readExisting(path, size, previous, exists, error)) return false;
+    if (!readExisting(path, std::max(size, entry.persisted.size()), previous, exists, error)) return false;
+    if (entry.persisted.size() > size && previous != entry.persisted) {
+        error = Localization::text(QStringLiteral("Повреждённая память сохранения оставлена без изменений: %1")).arg(path);
+        return false;
+    }
     // Keep exactly one previous version. On the first save, seed the backup
     // with that initial version. Never touch either file for unchanged bytes.
     if (exists && previous == current) {

@@ -38,7 +38,15 @@
    }
 --- a/libretro/libretro.c
 +++ b/libretro/libretro.c
-@@ -5100,12 +5100,6 @@
+@@ -4706,6 +4706,7 @@
+       case RETRO_MEMORY_SAVE_RAM:
+       {
+          if (hb_detected && hb_active) return HB_BATTERY_SIZE;
++         if (paprium_active()) return PAPRIUM_EEPROM_BYTES;
+          if (sms_cart_irata_flash()) return SMS_IRATA_FLASH_SIZE;
+          /* return 0 if SRAM is disabled */
+          if (!sram.on)
+@@ -5100,12 +5101,11 @@
  
  #undef  CHUNKSIZE
  
@@ -48,6 +56,11 @@
 -   paprium_set_music_callback(callback, user);
 -}
 -
++RETRO_API int retro_kegarefusion_paprium_import_legacy(const void *data, size_t size)
++{
++   return paprium_import_legacy(data, size);
++}
++
  RETRO_API int retro_kegarefusion_paprium_active(void)
  {
     return paprium_active();

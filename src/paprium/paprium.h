@@ -485,6 +485,7 @@ static void punchium_decoder_copy(int mode)
         return;
     }
     if (mode==3) memcpy(punchium_s.ram+dst,punchium_s.decoder_ram+offset,length);
+    else PAP.ready=0; /* DB06 switches from an armed decoder to the SDRAM stream. */
     punchium_s.decoder_ptr=offset;
     punchium_s.decoder_mode=mode;
     punchium_s.decoder_size=mode==6 ? length : 0;
@@ -534,59 +535,7 @@ static void punchium_scaler(void)
     }
 }
 
-// Чтение из SRAM (сохранения) в RAM.
-static void punchium_sram_read(int bank)
-{
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Sram_Read %02X -- %04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		bank, *(uint16 *)(punchium_s.ram + 0x1E10));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	int offset = *(uint16 *)(punchium_s.ram + 0x1E10);
-
-	if( (bank >= 1) && (bank <= 4) && offset <= 0x10000-0x780 )
-		memcpy(punchium_s.ram + offset, sram.sram + ((bank-1) * 0x780), 0x780);
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 1 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Sram_Read %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-}
-
-// Запись из RAM в SRAM.
-static void punchium_sram_write(int bank)
-{
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Sram_Write %02X -- %04X %04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		bank, *(uint16 *)(punchium_s.ram + 0x1E10), *(uint16 *)(punchium_s.ram + 0x1E12));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	/* *(uint16 *)(punchium_s.ram + 0x1E10) */
-	int offset = *(uint16 *)(punchium_s.ram + 0x1E12);
-
-	if( (bank >= 1) && (bank <= 4) && offset <= 0x10000-0x780 )
-		memcpy(sram.sram + ((bank-1) * 0x780), punchium_s.ram + offset, 0x780);
-
-#if DEBUG_MODE
-	if( *(uint16 *)(punchium_s.ram + 0x1E10) != 0xBEEF ) {
-		snprintf(error_str, sizeof(error_str), ">>  SRAM write 1E10 %X\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-		DEBUG_OUTPUT(error_str);
-	}
-
-	if( punchium_cmd_count != 1 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Sram_Write %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-}
+#include "eeprom.h"
 
 // Управление маппингом ROM (переключение банков памяти).
 static void punchium_mapper(int arg)
@@ -723,11 +672,14 @@ void punchium_cmd(int data)
         case 0x88: punchium_audio_setting(data); break;
         case 0x89: pap_volume(0,data,args); break;
         case 0x8a: pap_volume(1,data,args); break;
-        case 0x8c: punchium_music(data); break;
-        case 0x8d: PAP.stop=1; PAP.fade[0]=data; PAP.target[0]=0;
-            if (!data || !punchium_s.music_volume) pap_stop();
+        case 0x8c:
+            punchium_music(data);
+            if (!PAP.length) PAP.error|=0x100;
             break;
-        case 0x8e: if (data&63) PAP.next=data&63; else PAP.repeat=data&128; break;
+        case 0x8d: PAP.stop=1; PAP.fade[0]=data; PAP.target[0]=0;
+            if (!data || !punchium_s.music_volume) { punchium_s.music_volume=0; pap_stop(); }
+            break;
+        case 0x8e: PAP.next=data&63; if (!PAP.next) PAP.repeat=data&128; break;
         case 0x90: {
             unsigned ch=pap_arg(0);
             if (!data || !args || ch>=26) { PAP.error|=0x200; break; }
@@ -761,8 +713,13 @@ void punchium_cmd(int data)
 
 		case 0xDA: punchium_decoder(data); break;
 		case 0xDB: punchium_decoder_copy(data); break;
-		case 0xDF: punchium_sram_read(data); break;
-		case 0xE0: punchium_sram_write(data); break;
+		case 0xdf:
+            pap_load_record(data&255,punchium_s.ram+(pap_arg(0)&0x1ffe));
+            break;
+        case 0xe0:
+            if (!pap_store_record(sram.sram,data&255,punchium_s.ram+(pap_arg(1)&0x1ffe)))
+                PAP.error|=0x100;
+            break;
         case 0xf4:
             if (!PAP.scale_saved) memcpy(PAP.scale_backup,punchium_s.ram+0x200,0x800);
             PAP.scale_saved=PAP.scale_open=1;
@@ -1016,6 +973,7 @@ static void punchium_init(void)
 	memcpy(punchium_s.ram, cart.rom, 0x10000);
 
 
+    pap_read_directory();
     /* Initialize the resource view before loading a saved state. */
     uint32 ptr=pap_long(cart.rom,0xaf77c);
     if ((ptr&1) || ptr>cart.romsize-0x784) ptr=0;
@@ -1073,7 +1031,7 @@ static void punchium_reset()
  * them in every rewind snapshot; reconstruct only when its source changes. */
 static int punchium_context_save(uint8 *state) {
     int extra[9]={skip_boot1,punchium_tmss,punchium_cmd_count,punchium_music_ptr,
-        punchium_wave_ptr,punchium_sfx_ptr,punchium_tile_ptr,punchium_sprite_ptr,4};
+        punchium_wave_ptr,punchium_sfx_ptr,punchium_tile_ptr,punchium_sprite_ptr,5};
     memcpy(state,&punchium_s,sizeof(punchium_s));
     memcpy(state+sizeof(punchium_s),extra,sizeof(extra));
     return sizeof(punchium_s)+sizeof(extra);
@@ -1093,6 +1051,7 @@ static int punchium_context_load(uint8 *state) {
         punchium_s.decoder_size=size;
     }
     punchium_map();
+    if (extra[8]<5) PAP.interrupted=0;
     if (extra[8]<4) {
         memset(&PAP.systick,0,sizeof PAP - offsetof(PapDevice,systick));
         PAP.scale_saved=PAP.scale_open;
@@ -1138,7 +1097,8 @@ static int punchium_context_load(uint8 *state) {
         if (pap_full(0) || PAP.setup_jobs>PAP.count || PAP.arm>40 ||
             PAP.watchdog<0 || PAP.watchdog>=pap_delay(102103750) ||
             (unsigned)PAP.restart>pap_delay(300000000) || (unsigned)PAP.job_delay>100000000 ||
-            (unsigned)PAP.deadline>100000000 || PAP.slots>53 || PAP.eligible>53 || (unsigned)PAP.packet_len>sizeof PAP.packet ||
+            (unsigned)PAP.deadline>100000000 || (unsigned)PAP.interrupted>100000000 ||
+            PAP.slots>53 || PAP.eligible>53 || (unsigned)PAP.packet_len>sizeof PAP.packet ||
             (unsigned)PAP.dac_count>sizeof PAP.dac || (unsigned)PAP.length>sizeof punchium_s.music_ram ||
             PAP.mix.cursor>160 || PAP.mix.resume>=26 || PAP.mix.last_msg>=sizeof PAP.packet) {
             memset(&PAP,0,sizeof PAP);

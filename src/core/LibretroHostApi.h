@@ -82,6 +82,7 @@ struct LibretroHost::Api {
     using PapriumMusicCallback = std::uint64_t (*)(void*, unsigned, std::uint64_t,
                                                     std::int16_t*, std::size_t);
     void (*set_paprium_music)(PapriumMusicCallback, void*) = nullptr;
+    int (*paprium_import_legacy)(const void*, size_t) = nullptr;
     int (*paprium_active)() = nullptr;
     int (*paprium_cd_active)() = nullptr;
 };

@@ -118,3 +118,41 @@ Video and audio matched the preceding core (54aa25f) for 1,500 frames
 per game in OutRunners (Japan, 59.92 Hz, car select), Sonic the Hedgehog
 (USA/Europe, 59.92 Hz, Green Hill) and Mega Bomberman (Europe, 49.70 Hz,
 title screen).
+
+## Cartridge saves and audio scheduling (v5)
+
+The core exposes an 8 KiB EEPROM through the normal battery interface,
+including in Mode 1. The ROM supplies the slot directory. Reads select the
+highest valid sequence and return zeroes for a known slot with no valid
+copy. Writes prefer the oldest valid record, or the first available record
+when all are invalid. The two copies inside EEPROM are independent of
+the frontend's previous-file backup.
+
+The frontend recognizes the earlier 64 KiB Kega Refusion .srm layout.
+Only the payload of each of the four RAM windows is imported. A native
+8 KiB file never goes through the importer. The first regular battery
+flush writes the converted image and retains the old file as .bak.
+Playback and read-only netplay sessions do not force a migration write.
+Keep a separate copy before reverting to a build that expects plain SRAM.
+Quick states and input recordings are separate from the .srm format.
+
+The [EEPROM behavior](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/firmware/interim/s1/bodies_s1.c#L588-L788)
+and [equivalence cases](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/firmware/tests/equiv/eeplock.py)
+were used as references. The device models the commands, not physical I2C
+transactions, write wear or electrical failures.
+
+Command 84 suspends and resumes the pending job. DB06 clears the decoder
+ready flag. For an accepted 8C request the previous sequencer stops at
+submission and the new song starts at job completion. A null track leaves
+playback alone. A frame request before engine initialization flushes the
+packet without advancing the sequencer. See the [dispatcher](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/firmware/core/dispatch/disp.c)
+and [song commands](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/firmware/core/song/song_posts.c).
+Synchronous tick execution does not model an MCU overrun. No guessed
+overrun threshold or analogue gain adjustment was introduced.
+
+The v5 regression run against fe7a4ec repeated the three 1,500-frame
+Mega Drive comparisons above with matching video and audio. The local
+legacy saves and their converted counterparts also matched through 6,200
+frames per distinct save. Linux and the packaged Windows DLL produced
+identical video and audio hashes for the 10,500-frame standalone run,
+the 180-frame replay and the 6,200-frame loaded game.

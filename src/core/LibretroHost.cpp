@@ -309,6 +309,7 @@ bool LibretroHost::initialize(QString& error) {
         library_.resolve("retro_kegarefusion_sms_irata_flash_active"));
     refreshRecordingIdentity();
     api_->set_paprium_music = reinterpret_cast<decltype(api_->set_paprium_music)>(library_.resolve("retro_kegarefusion_set_paprium_music"));
+    api_->paprium_import_legacy = reinterpret_cast<decltype(api_->paprium_import_legacy)>(library_.resolve("retro_kegarefusion_paprium_import_legacy"));
     api_->paprium_active = reinterpret_cast<decltype(api_->paprium_active)>(library_.resolve("retro_kegarefusion_paprium_active"));
     api_->paprium_cd_active = reinterpret_cast<decltype(api_->paprium_cd_active)>(library_.resolve("retro_kegarefusion_paprium_cd_active"));
     if (api_->manage_bram && api_->get_bram && api_->state_abi &&
@@ -3020,9 +3021,9 @@ QByteArray LibretroHost::stateCoreIdentity() const {
     // Ordinary MD/CD retain their stable GPX state identity. The attachment
     // has its own versioned state contract, independent of executable hashes.
     if (api_->paprium_cd_active && api_->paprium_cd_active())
-        return digest(coreHash_ + QByteArrayLiteral("kegarefusion-gpx-f27655b-paprium-cd-v4"));
+        return digest(coreHash_ + QByteArrayLiteral("kegarefusion-gpx-f27655b-paprium-cd-v5"));
     if (api_->paprium_active && api_->paprium_active())
-        return digest(coreHash_ + QByteArrayLiteral("kegarefusion-gpx-f27655b-paprium-v4"));
+        return digest(coreHash_ + QByteArrayLiteral("kegarefusion-gpx-f27655b-paprium-v5"));
     if (megaLd_) return digest(coreHash_ + QByteArrayLiteral("kegarefusion-megald-state-v1"));
     if (!isCd() && hasCdHardware()) {
         const bool x32 = api_->features && (api_->features() & 2u);
@@ -3219,12 +3220,26 @@ bool LibretroHost::restoreSaveRam(QString& error) {
                     gameKey_ + QStringLiteral(".srm")), data, qsizetype(size));
             continue;
         }
-        if (!file.open(QIODevice::ReadOnly) || file.size() <= 0 || file.size() > qint64(size) ||
-            ((id == RETRO_MEMORY_RTC || irataFlash) && file.size() != qint64(size))) {
+        const bool paprium = id == RETRO_MEMORY_SAVE_RAM && api_->paprium_active && api_->paprium_active() &&
+            api_->paprium_import_legacy;
+        const bool opened = file.open(QIODevice::ReadOnly);
+        const bool legacy = paprium && opened && file.size() == 0x10000;
+        if (!opened || file.size() <= 0 || (!legacy && file.size() > qint64(size)) ||
+            ((id == RETRO_MEMORY_RTC || irataFlash || (paprium && !legacy)) && file.size() != qint64(size))) {
             error = Localization::text(QStringLiteral("Память сохранения имеет неверный размер или недоступна; файл не загружен.")); return false;
         }
         const auto bytes = file.readAll();
         if (bytes.size() != file.size()) { error = Localization::text(QStringLiteral("Ошибка чтения памяти сохранения.")); return false; }
+        if (legacy) {
+            if (!api_->paprium_import_legacy(bytes.constData(), size_t(bytes.size()))) {
+                error = Localization::text(QStringLiteral("Повреждённая память сохранения оставлена без изменений: %1")).arg(file.fileName());
+                return false;
+            }
+            // Migrate on the usual battery flush, respecting playback and netplay.
+            const auto target = QDir(dataFolder(QStringLiteral("saves"))).filePath(gameKey_ + QStringLiteral(".srm"));
+            if (file.fileName() == target) batterySave_.rememberLegacy(target, bytes);
+            continue;
+        }
         // Genesis Plus GX reports trimmed SRAM after retro_run, but full capacity before it.
         // Accept old trimmed SRAM saves; flash must preserve the complete program image.
         if (id == RETRO_MEMORY_SAVE_RAM && !irataFlash) std::memset(data, 0xff, size);

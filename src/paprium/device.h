@@ -57,6 +57,7 @@ typedef struct {
     uint16_t arm, halted, scale_pending, scale_saved, ready, eligible;
     uint8_t drawn[64];
     uint16_t setup_jobs;
+    int32_t interrupted; /* Remaining clocks when 84 preempted the active job. */
 } PapDevice;
 _Static_assert(sizeof(PapDevice) <= 4000 * sizeof(int), "Paprium state overflow");
 #define PAP (punchium_s.device)
