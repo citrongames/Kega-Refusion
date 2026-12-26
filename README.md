@@ -28,7 +28,7 @@ Emulation is based on a modified **Genesis Plus GX** core, with integrated 32X s
 | Master System, Game Gear, SG-1000 | Cartridge games; automatic and manual region selection |
 | Sega CD / Mega-CD | CUE/BIN, ISO, CHD, M3U playlists and supported MP3 audio tracks |
 | 32X and Sega CD + 32X | Integrated, experimental support; compatibility is still being improved |
-| Paprium | Experimental cartridge support, external MP3 soundtrack and CPU MATE integration |
+| Paprium | Experimental DATENMEISTER emulation with music from the cartridge ROM and CPU MATE support. No MP3 files required. |
 | MegaLD / LaserActive Sega PAC | Experimental MMI support; tested in Hi-Roller Battle (Japan/USA), Road Prosecutor and J.B. Harold: Blue Chicago Blues |
 
 For an optional Mega Drive startup screen, use **Emulator settings → BIOS → Mega Drive / Genesis** to import your Genesis OS (TMSS) dump from a folder. The emulator recognizes the 2 KiB ROM and the zero-padded 16 KiB image by content. The TMSS selector defaults to **Automatic**. Choose **None** to skip the license screen or select a detected file. The choice takes effect on the next game load or power cycle. Standalone Mega Drive games boot directly if the selected BIOS is unavailable.

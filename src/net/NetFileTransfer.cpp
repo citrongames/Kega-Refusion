@@ -28,7 +28,7 @@ QByteArray hashBytes(const QByteArray& data) {
 bool safeName(const QString& name) {
     static const QRegularExpression pattern(QStringLiteral("^[a-z0-9][a-z0-9_.-]{0,95}$"));
     return (pattern.match(name).hasMatch() && name != "." && name != "..") ||
-           PapriumMusic::isTrackFileName(name);
+           PapriumMusic::isTrackFileName(name); // Accept manifests from older peers.
 }
 
 QByteArray canonical(const Transfer::Manifest& manifest) {
@@ -231,16 +231,6 @@ bool addYx5200Tracks(Transfer::Prepared* output, const QString& romPath,
     }
     for (auto track = tracks.cbegin(); track != tracks.cend(); ++track)
         if (!addDisk(output, track.key(), track.value(), error)) return false;
-    return true;
-}
-bool addPapriumTracks(Transfer::Prepared* output, const QString& romPath,
-                      QString* error) {
-    const auto tracks = PapriumMusic::discoverTracks(romPath);
-    for (const auto& path : tracks) {
-        if (path.isEmpty()) continue;
-        const QString name = QFileInfo(path).fileName();
-        if (!addDisk(output, name, path, error)) return false;
-    }
     return true;
 }
 bool addImage(Transfer::Prepared* output, const QString& sourcePath,
@@ -604,8 +594,7 @@ std::optional<NetFileTransfer::Prepared> NetFileTransfer::prepare(
         const bool paprium = isPapriumRom(source.contents);
         const bool yx5200 = isYx5200Rom(source.contents);
         result.sources.append(std::move(source));
-        if ((paprium && !addPapriumTracks(&result, path, error)) ||
-            (yx5200 && !addYx5200Tracks(&result, path, error))) return std::nullopt;
+        if (!paprium && yx5200 && !addYx5200Tracks(&result, path, error)) return std::nullopt;
     } else if (extension == "m3u") {
         QFile playlist(path);
         if (!playlist.open(QIODevice::ReadOnly) || playlist.size() <= 0 || playlist.size() > 65536) {
@@ -637,8 +626,7 @@ std::optional<NetFileTransfer::Prepared> NetFileTransfer::prepare(
     } else {
         result.manifest.entry = "game." + suffix(path);
         if (!addDisk(&result, result.manifest.entry, path, error) ||
-            (isPapriumRom(path) && !addPapriumTracks(&result, path, error)) ||
-            (isYx5200Rom(path) && !addYx5200Tracks(&result, path, error)))
+            (!isPapriumRom(path) && isYx5200Rom(path) && !addYx5200Tracks(&result, path, error)))
             return std::nullopt;
     }
     for (const auto& source : result.sources) {

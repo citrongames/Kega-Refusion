@@ -1,6 +1,6 @@
 /* Paprium cartridge HLE, adapted from Project Little Man / pav13 PUNCHiUM.
  * Upstream commit and license: PROVENANCE.md and LICENSE in this directory.
- * Kega Refusion: bounded streamed music, deterministic state, bounded tile
+ * Kega Refusion: ROM tracker playback, deterministic state, bounded tile
  * cache, cartridge byte-write behavior, scoped lifecycle. No game data here.
  */
 // punchium.h
@@ -32,8 +32,6 @@ static char error_str[1024];
 #define m68k_read_immediate_32(address) ((m68k_read_immediate_16(address)<<16) | m68k_read_immediate_16((address)+2))
 extern uint64_t kega_debug_audio_mask;
 extern uint8_t kega_debug_audio_gain[38];
-static paprium_music_callback music_callback;
-static void *music_user;
 extern T_SRAM sram;
 
 static uint8 punchium_obj_ram[0x80000];
@@ -58,7 +56,7 @@ typedef struct punchium_voice_t {
 	int duration, velocity, keyon, key_type; // Параметры ноты
 	int pitch, cents, modulation; // Тон и модуляции
 } punchium_voice_t;
-
+#include "device.h"
 struct punchium_t
 {
 	uint8 ram[0x10000];		  // Основная RAM
@@ -67,7 +65,7 @@ struct punchium_t
 	uint8 music_ram[0x8000];	  // Музыкальные данные
 	uint8 exps_ram[14*8];		 // Данные экспаншенов
 	punchium_voice_t sfx[8];		 // SFX-каналы
-	punchium_voice_t music[26];	  // Музыкальные каналы (не используются)
+    punchium_voice_t music[26];
 	// Состояние аудио
 	int music_section, audio_tick, music_segment;
 	int out_l, out_r; // Выходной сигнал
@@ -77,7 +75,9 @@ struct punchium_t
 	int draw_src, draw_dst; // Графические буферы
 	int obj[0x31]; // Объекты
 	// Эффекты
-	int echo_l[48000/4], echo_r[48000/4]; // Эхо-буферы
+    int echo_l[8000];
+    union { int reserved[4000]; PapDevice device; };
+    int echo_r[12000];
 	int echo_ptr, echo_pan; // Параметры эхо
 
 	// Управление треками
@@ -87,13 +87,6 @@ struct punchium_t
 	uint32 rng;
 } punchium_s;
 
-static struct {
-    int track_last;
-    uint64_t total_samples, cache_start;
-    unsigned sample_rate;
-    size_t cache_frames;
-    int16_t pcm[2048 * 2];
-} punchium_track;
 static int object_source = -1;
 static uint32 paprium_random(void) {
     uint32 x = punchium_s.rng;
@@ -106,29 +99,26 @@ size_t paprium_extra_state_size(void) {
     /* GPX's fixed buffer covers CD alone; Mode 1 also appends cartridge HLE. */
     return paprium_cd_active() ? sizeof(punchium_s)+9*sizeof(int) : 0;
 }
-void paprium_set_music_callback(paprium_music_callback callback, void *user) {
-    music_callback = callback; music_user = user;
-    punchium_track.track_last = -1; punchium_track.cache_frames = 0;
-}
-
-uint8 punchium_volume_table[256] = // Логарифмическая кривая уровня громкости
-{
-	0x00, 0x03, 0x07, 0x0B, 0x0E, 0x12, 0x15, 0x18, 0x1B, 0x1E, 0x21, 0x24, 0x27, 0x29, 0x2C, 0x2F,
-	0x31, 0x34, 0x36, 0x38, 0x3B, 0x3D, 0x3F, 0x41, 0x44, 0x46, 0x48, 0x4A, 0x4C, 0x4E, 0x50, 0x51,
-	0x53, 0x55, 0x57, 0x59, 0x5A, 0x5C, 0x5E, 0x5F, 0x61, 0x63, 0x64, 0x66, 0x67, 0x69, 0x6A, 0x6C,
-	0x6D, 0x6F, 0x70, 0x72, 0x73, 0x74, 0x76, 0x77, 0x78, 0x7A, 0x7B, 0x7C, 0x7E, 0x7F, 0x80, 0x81,
-	0x83, 0x84, 0x85, 0x86, 0x87, 0x88, 0x8A, 0x8B, 0x8C, 0x8D, 0x8E, 0x8F, 0x90, 0x91, 0x92, 0x93,
-	0x94, 0x95, 0x96, 0x97, 0x98, 0x99, 0x9A, 0x9B, 0x9C, 0x9D, 0x9E, 0x9F, 0xA0, 0xA1, 0xA2, 0xA3,
-	0xA4, 0xA4, 0xA5, 0xA6, 0xA7, 0xA8, 0xA9, 0xAA, 0xAB, 0xAB, 0xAC, 0xAD, 0xAE, 0xAF, 0xAF, 0xB0,
-	0xB1, 0xB2, 0xB3, 0xB3, 0xB4, 0xB5, 0xB6, 0xB6, 0xB7, 0xB8, 0xB9, 0xB9, 0xBA, 0xBB, 0xBC, 0xBC,
-	0xBD, 0xBE, 0xBE, 0xBF, 0xC0, 0xC1, 0xC1, 0xC2, 0xC3, 0xC3, 0xC4, 0xC5, 0xC5, 0xC6, 0xC7, 0xC7,
-	0xC8, 0xC9, 0xC9, 0xCA, 0xCA, 0xCB, 0xCC, 0xCC, 0xCD, 0xCE, 0xCE, 0xCF, 0xCF, 0xD0, 0xD1, 0xD1,
-	0xD2, 0xD2, 0xD3, 0xD3, 0xD4, 0xD5, 0xD5, 0xD6, 0xD6, 0xD7, 0xD7, 0xD8, 0xD9, 0xD9, 0xDA, 0xDA,
-	0xDB, 0xDB, 0xDC, 0xDC, 0xDD, 0xDD, 0xDE, 0xDF, 0xDF, 0xE0, 0xE0, 0xE1, 0xE1, 0xE2, 0xE2, 0xE3,
-	0xE3, 0xE4, 0xE4, 0xE5, 0xE5, 0xE6, 0xE6, 0xE7, 0xE7, 0xE8, 0xE8, 0xE9, 0xE9, 0xEA, 0xEA, 0xEA,
-	0xEB, 0xEB, 0xEC, 0xEC, 0xED, 0xED, 0xEE, 0xEE, 0xEF, 0xEF, 0xF0, 0xF0, 0xF0, 0xF1, 0xF1, 0xF2,
-	0xF2, 0xF3, 0xF3, 0xF4, 0xF4, 0xF4, 0xF5, 0xF5, 0xF6, 0xF6, 0xF7, 0xF7, 0xF7, 0xF8, 0xF8, 0xF9,
-	0xF9, 0xF9, 0xFA, 0xFA, 0xFB, 0xFB, 0xFC, 0xFC, 0xFC, 0xFD, 0xFD, 0xFE, 0xFE, 0xFE, 0xFF, 0xFF,
+/* DATENMEISTER amplitude steps, shared by C9/CA and instrument levels.
+ * ceil(256 * exp((i - 255) / 64)), saturated to 8 bits, 0 and 1 mute.
+ * Precomputed to keep the mixer integer-only and deterministic. */
+static const uint8_t punchium_volume_table[256] = {
+      0,   0,   5,   5,   6,   6,   6,   6,   6,   6,   6,   6,   6,   6,   6,   7,
+      7,   7,   7,   7,   7,   7,   7,   7,   7,   8,   8,   8,   8,   8,   8,   8,
+      8,   8,   9,   9,   9,   9,   9,   9,   9,  10,  10,  10,  10,  10,  10,  10,
+     11,  11,  11,  11,  11,  11,  12,  12,  12,  12,  12,  12,  13,  13,  13,  13,
+     13,  14,  14,  14,  14,  14,  15,  15,  15,  15,  16,  16,  16,  16,  17,  17,
+     17,  17,  18,  18,  18,  18,  19,  19,  19,  20,  20,  20,  21,  21,  21,  22,
+     22,  22,  23,  23,  23,  24,  24,  24,  25,  25,  25,  26,  26,  27,  27,  27,
+     28,  28,  29,  29,  30,  30,  31,  31,  32,  32,  33,  33,  34,  34,  35,  35,
+     36,  36,  37,  37,  38,  39,  39,  40,  40,  41,  42,  42,  43,  44,  44,  45,
+     46,  46,  47,  48,  49,  49,  50,  51,  52,  53,  53,  54,  55,  56,  57,  58,
+     59,  59,  60,  61,  62,  63,  64,  65,  66,  67,  68,  69,  70,  72,  73,  74,
+     75,  76,  77,  79,  80,  81,  82,  84,  85,  86,  88,  89,  90,  92,  93,  95,
+     96,  98,  99, 101, 102, 104, 106, 107, 109, 111, 112, 114, 116, 118, 120, 121,
+    123, 125, 127, 129, 131, 133, 135, 138, 140, 142, 144, 146, 149, 151, 153, 156,
+    158, 161, 163, 166, 168, 171, 174, 176, 179, 182, 185, 188, 191, 194, 197, 200,
+    203, 206, 209, 213, 216, 219, 223, 226, 230, 234, 237, 241, 245, 249, 253, 255,
 };
 
 static void punchium_decoder_type(int src, uint8 *dst, size_t capacity);
@@ -150,234 +140,21 @@ static void tile_cache_decoder(uint32 src,uint8 *dst) {
     if (entry && entry->source == src) {
         memcpy(dst,entry->data,entry->size); punchium_s.decoder_size=entry->size; return;
     }
-    punchium_decoder_type(src,dst,0x10000);
+    punchium_decoder_type(src,dst,512);
     if (entry && punchium_s.decoder_size > 0 && punchium_s.decoder_size <= 512) {
         memcpy(entry->data,dst,punchium_s.decoder_size);
         entry->size=punchium_s.decoder_size; entry->source=src;
     }
 }
 
-//инициализация музыкальных переменных и буферов
-static void music_var_init(void) {
-    memset(&punchium_track,0,sizeof(punchium_track));
-    punchium_track.track_last=-1;
-}
-static void punchium_load_music_file(int track,int restart) {
-    if (track < 0 || track > 0x3e) track=0;
-    punchium_s.music_track=track;
-    if (restart) { punchium_s.music_pos=0; punchium_s.music_tick=0; punchium_track.cache_frames=0; }
-    if (punchium_track.track_last==track) return;
-    punchium_track.track_last=track;
-    punchium_track.cache_frames=0;
-    punchium_track.total_samples=track && music_callback ? music_callback(music_user,track,0,NULL,0) : 0;
-    punchium_track.sample_rate=punchium_track.total_samples ? (unsigned)music_callback(music_user,track,1,NULL,0) : 0;
-    if (punchium_track.sample_rate!=44100 && punchium_track.sample_rate!=48000)
-        punchium_track.total_samples=0;
-    /* Missing external music is optional; keep cartridge commands/SFX running. */
-}
+#include "tracker.h"
 void paprium_shutdown(void) {
-    free_tile_cache(); music_var_init(); object_source=-1;
+    pap_bank_clear();
+    free_tile_cache(); object_source=-1;
     cart.special &= ~HW_PUNCHIUM;
     skip_boot1=1; punchium_tmss=1; punchium_cmd_count=0;
 }
 
-// Обрабатывает "нотный лист" (MIDI-подобные команды) для управления инструментами.
-static void punchium_music_sheet()
-{
-	int ch;
-	int l = 0, r = 0;
-
-	/* 00-04 = WMMM */
-	/* 05, 06, 07 */
-	int sections = punchium_s.music_ram[0x09];
-	/* 09 */
-	int bars = (punchium_s.music_ram[0x0B] ? punchium_s.music_ram[0x0B] : 0x100) + 8;
-	/* 0B */
-	int cmds = punchium_s.music_ram[0x0D];
-	/* 10-29 */
-	/* 2A-43 */
-	/* 44-5D */
-	/* 5E-77 */
-	/* 78-97 = title ^ 0xA5 */
-	/* 98-B7 = author ^ 0xA5 */
-	/* B8-D7 = comment ^ 0xA5 */
-
-
-	if( punchium_s.music_segment == -1 ) {
-		punchium_s.music_track = 0;
-		return;
-	}
-
-	if( punchium_s.audio_tick < 4 )
-		return;
-	punchium_s.audio_tick = 0;
-
-	for( ch = 0; ch < 26; ch++ ) {
-		int ptr = *(uint16*)(punchium_s.music_ram + 0xD8 + (ch*sections*2) + (punchium_s.music_segment*2));
-		int index = punchium_s.music_ram[(ptr + punchium_s.music_section)^1];
-		int code = 0, arg = 0;
-		int keyon = 0, duration = 0, freq = -1, volume = 0;
-		punchium_voice_t *voice = punchium_s.music + ch;
-
-		if( index == 0 )
-			goto next;
-		ptr += bars + (index-1) * 8;
-
-
-		for( int lcv = 0; lcv < cmds; lcv++ ) {
-			code = *(uint16*)(punchium_s.music_ram + ptr + lcv*2);
-			arg = code & 0xFF;
-			code >>= 8;
-
-
-			if( code == 0x00 )
-				{} //break;
-
-			else if( code == 0x01 ) {  /* ?? */
-				if( ch >= 11-1 ) keyon = code;
-				voice->volume = 255 - punchium_volume_table[arg];  /* z80 table ? */
-			}
-
-			else if( code == 0x02 )
-				voice->panning = arg;
-
-			else if( code == 0x03 ) {
-				voice->volume = 255 - punchium_volume_table[arg];  /* z80 table ? */
-			}
-
-			else if( code == 0x05 ) {
-				voice->volume = 255 - punchium_volume_table[arg];  /* z80 table ? */
-			}
-
-			/* velocity */
-
-			else if( code == 0x08 ) {
-#if 0
-				snprintf(error_str, sizeof(error_str), "08 - %X %X %X\n", ch, ptr, arg);
-				DEBUG_OUTPUT(error_str);
-#endif
-
-				freq = arg;
-			}
-
-			else if( code == 0x0A ) {
-#if 0
-				snprintf(error_str, sizeof(error_str), "0B - %X %X %X\n", ch, ptr, arg);
-				DEBUG_OUTPUT(error_str);
-#endif
-				freq = 0;  /* faster ? */
-			}
-
-			else if( code == 0x0B ) {
-#if 0
-				snprintf(error_str, sizeof(error_str), "0B - %X %X %X\n", ch, ptr, arg);
-				DEBUG_OUTPUT(error_str);
-#endif
-			}
-
-			else if( code == 0x0C ) {
-#if 0
-				snprintf(error_str, sizeof(error_str), "0C - %X %X %X\n", ch, ptr, arg);
-				DEBUG_OUTPUT(error_str);
-#endif
-			}
-
-			else if( code == 0x0E ) {  /* stop ? */
-				keyon = 0;
-				voice->size = 0;
-			}
-
-			else if( code == 0x0F ) {  /* program */
-				voice->program = arg;
-
-				if( ch < 6 ) {  /* YM */
-				}
-
-				else if( ch < 10 ) {  /* PSG */
-				}
-
-				else
-				{  /* wave */
-				}
-
-#if DEBUG_MODE
-				snprintf(error_str, sizeof(error_str), "[%d] Sample %X %X\n", ch, arg, ptr);
-				DEBUG_OUTPUT(error_str);
-#endif
-			}
-		}
-
-
-		if( keyon ) {
-#if 0
-			uint8* ptr = punchium_wave_ram + voice->program*16;
-
-			voice->ptr = (*(uint16*)(ptr + 0x00)<<16) + *(uint16*)(ptr + 0x02);
-			voice->size = (*(uint16*)((punchium_wave_ram + 0x04 + voice->program*16))<<16) + *(uint16*)(punchium_wave_ram + 0x06 + voice->program*16);
-			/* *(uint16*)(punchium_wave_ram + 0x08 + voice->program*16)<<16) + *(uint16*)(punchium_wave_ram + 0x0A + voice->program*16); */
-			voice->type = *(uint16*)(punchium_wave_ram + 0x0C + voice->program*16) + 1;
-			/* *(uint16*)(punchium_wave_ram + 0x0E + voice->program*16); */
-
-			voice->tick = 0;
-			voice->time = 0;
-
-			voice->keyon = keyon;
-			voice->duration = 65536;
-			voice->release = 256;
-#endif
-		}
-
-		if( freq >= 0 ) {
-			voice->type = freq;
-		}
-
-next:
-		*(uint16*)(punchium_s.ram + ch*4 + 0x1B98) = index ? 0xE0 : 0;  /* L */
-		*(uint16*)(punchium_s.ram + ch*4 + 0x1B9A) = index ? 0xE0 : 0;  /* R */
-	}
-
-
-end:
-	if( (++punchium_s.music_section) >= bars ) {
-		punchium_s.music_section = 0;
-
-		if( (++punchium_s.music_segment) >= sections )
-			punchium_s.music_segment = 0;
-	}
-}
-
-// Генерирует аудио из декодированного файла с учетом громкости/панорамирования.
-static void punchium_music_player(int *out_l,int *out_r) {
-    if (!punchium_s.music_track || !punchium_track.total_samples || !music_callback) return;
-    if (punchium_s.music_pos < 0) punchium_s.music_pos=0;
-    if ((uint64_t)punchium_s.music_pos >= punchium_track.total_samples) {
-        /* Continue, Game Over, Score and Stage Clear are one-shot cues. */
-        const int track=punchium_s.music_track;
-        if (track==0x0c || track==0x1d || track==0x24 || track==0x35) return;
-        punchium_s.music_pos=0;
-    }
-    const uint64_t position=(uint64_t)punchium_s.music_pos;
-    if (!punchium_track.cache_frames || position < punchium_track.cache_start ||
-        position >= punchium_track.cache_start+punchium_track.cache_frames) {
-        punchium_track.cache_start=position;
-        punchium_track.cache_frames=(size_t)music_callback(music_user,(unsigned)punchium_s.music_track,
-            position,punchium_track.pcm,2048);
-        if (punchium_track.cache_frames>2048) punchium_track.cache_frames=2048;
-        if (!punchium_track.cache_frames) { punchium_track.total_samples=0; return; }
-    }
-    const size_t index=(size_t)(position-punchium_track.cache_start)*2;
-    const int volume=punchium_volume_table[(uint8)punchium_s.music_volume];
-    if (!(kega_debug_audio_mask & (UINT64_C(1) << 37))) {
-        int left=(punchium_track.pcm[index]*volume)>>8;
-        int right=(punchium_track.pcm[index+1]*volume)>>8;
-        int gain=kega_debug_audio_gain[37];
-        *out_l += gain==100 ? left : (left*gain)/100;
-        *out_r += gain==100 ? right : (right*gain)/100;
-    }
-    /* Exact native-track-to-48 kHz phase; 48 kHz tracks need no conversion. */
-    punchium_s.music_tick += punchium_track.sample_rate;
-    if (punchium_s.music_tick >= 48000) { punchium_s.music_tick -= 48000; ++punchium_s.music_pos; }
-}
 
 static void punchium_sfx_voice(int *out_l, int *out_r)
 {
@@ -398,7 +175,12 @@ static void punchium_sfx_voice(int *out_l, int *out_r)
 		int sample, sample_l, sample_r;
 
 
-		if( voice->size == 0 ) goto next;
+        if (voice->size <= 0) goto next;
+        if ((unsigned)punchium_sfx_ptr>=cart.romsize ||
+            (unsigned)voice->ptr>=cart.romsize-punchium_sfx_ptr) {
+            voice->size=voice->loop=0;
+            continue;
+        }
 
 		sample = *(uint8 *)(cart.rom + punchium_sfx_ptr + (voice->ptr^1));
 
@@ -418,8 +200,9 @@ static void punchium_sfx_voice(int *out_l, int *out_r)
 		sample_l = (sample * ((pan <= 0x80) ? 0x80 : 0x100 - pan)) / 0x80;
 		sample_r = (sample * ((pan >= 0x80) ? 0x80 : pan)) / 0x80;
 
-		l += sample_l;
-		r += sample_r;
+        if (voice->flags & 0x100) { sample_l=sample_l*5/4; sample_r=sample_r*5/4; }
+        l += sample_l;
+        r += sample_r;
 
 
 		if( voice->flags & 0x4000 ) {  /* echo */
@@ -430,10 +213,6 @@ static void punchium_sfx_voice(int *out_l, int *out_r)
 		}
 
 
-		if( voice->flags & 0x100 ) {  /* amplify */
-			l = (l * 125) / 100;
-			r = (r * 125) / 100;
-		}
 
 		voice->time++;
 
@@ -471,23 +250,24 @@ next:
 	*out_r += r;
 }
 
-// Главный аудиомиксер: обрабатывает музыку, SFX, эффекты (эхо), применяет громкость, отправляет данные в blip_buffer.
+static void pap_end_frame(void);
 void punchium_audio(int cycles)
 {
 	int lcv;
-	int samples = blip_clocks_needed(snd.blips[3], cycles);
+    pap_end_frame();
+    int samples = blip_clocks_needed(snd.blips[3], cycles);
 
-	punchium_load_music_file(punchium_s.music_track, 0);
-	punchium_s.audio_tick++;
+
 
 	for( lcv = 0; lcv < samples; lcv++ ) {
 		int l = 0, r = 0;
-		int ch;
+        int ml=0,mr=0;
 
 		punchium_s.echo_l[punchium_s.echo_ptr] = 0;
 		punchium_s.echo_r[punchium_s.echo_ptr] = 0;
 
-		punchium_music_player(&l, &r);
+        pap_pcm(&ml,&mr);
+
 		punchium_sfx_voice(&l, &r);
 
 		punchium_s.echo_ptr = (punchium_s.echo_ptr+1) % (48000/6);
@@ -497,12 +277,16 @@ void punchium_audio(int cycles)
 
 		l = (l * punchium_s.sfx_volume) / 0x100;
 		r = (r * punchium_s.sfx_volume) / 0x100;
+        l = l*pap_limit(256-PAP.pan[1],128)/128;
+        r = r*pap_limit(PAP.pan[1],128)/128;
 
-		if( punchium_s.audio_flags & 0x08 ) {  /* gain */
-			l = l * 4 / 2;
-			r = r * 4 / 2;
-		}
-
+        l += ml*pap_limit(256-PAP.pan[0],128)/128;
+        r += mr*pap_limit(PAP.pan[0],128)/128;
+        if (punchium_s.audio_flags&1) {
+            if (!(lcv%3) && PAP.dac_count<320)
+                PAP.dac[PAP.dac_count++]=pap_limit(128+(l+r)/512,255);
+            l=r=0;
+        }
 		// Клиппинг
 		l = (l > 32767) ? 32767 : (l < -32768) ? -32768 : l;
 		r = (r > 32767) ? 32767 : (r < -32768) ? -32768 : r;
@@ -512,9 +296,9 @@ void punchium_audio(int cycles)
 		punchium_s.out_r = r;
 	}
 
-	punchium_music_sheet();
+
 	blip_end_frame(snd.blips[3], samples);
-	punchium_track.track_last = punchium_s.music_track;
+
 }
 
 // Декомпрессия LZ-RLE (используется для тайлов/анимаций).
@@ -799,479 +583,39 @@ static void punchium_decoder_type(int src, uint8 *dst, size_t capacity)
 
 #undef PAPRIUM_READ_BYTE
 
-// Обертка для декомпрессии с управлением через регистры.
 static void punchium_decoder(int mode)
 {
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Decoder %02X -- %04X %04X %04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		mode, *(uint16 *)(punchium_s.ram + 0x1E10), *(uint16 *)(punchium_s.ram + 0x1E12), *(uint16 *)(punchium_s.ram + 0x1E14));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-
-	int offset = *(uint16 *)(punchium_s.ram + 0x1E10);
-	int ptr = (*(uint16 *)(punchium_s.ram + 0x1E12) << 16) + *(uint16 *)(punchium_s.ram + 0x1E14);
-
-#if DEBUG_MODE
-	if( mode != 2 && mode != 7 ) {
-		snprintf(error_str, sizeof(error_str), "Mode %X", mode);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-
-	punchium_decoder_type(ptr, punchium_s.decoder_ram + offset, sizeof(punchium_s.decoder_ram)-offset);
-	punchium_s.decoder_mode = mode;
-	punchium_s.decoder_ptr = offset;
-
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 3 ) {
-		snprintf(error_str, sizeof(error_str), "Decoder %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-}
-
-
-static void punchium_decoder_copy(int arg)
-{
-	/* *(uint16 *)(punchium_s.ram + 0x1E10); */
-	int offset = *(uint16 *)(punchium_s.ram + 0x1E12);
-	int size = *(uint16 *)(punchium_s.ram + 0x1E14);
-
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Decoder_Copy %02X [%X] -- %04X %04X %04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		arg, punchium_s.decoder_ptr,
-		*(uint16 *)(punchium_s.ram + 0x1E10), *(uint16 *)(punchium_s.ram + 0x1E12), *(uint16 *)(punchium_s.ram + 0x1E14));
-	DEBUG_OUTPUT(error_str);
-#endif
-#if DEBUG_MODE
-	if( *(uint16 *)(punchium_s.ram + 0x1E10) ) {
-		snprintf(error_str, sizeof(error_str), "punchium_decoder 1E10 = %X", *(uint16 *)(punchium_s.ram + 0x1E10));
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-
-	punchium_s.decoder_ptr = offset;
-	punchium_s.decoder_size = size < 0x10000-offset ? size : 0x10000-offset;
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 3 ) {
-		snprintf(error_str, sizeof(error_str), "Decoder_Copy %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-}
-
-// Отрисовка спрайтов: декодирует тайлы, формирует DMA-команды для VDP, управляет анимациями.
-static void punchium_sprite(int index)
-{
-	int lcv, spr_x, spr_y, count;
-	int spritePtr, gfxPtr;
-
-	int dmaSize = 0;
-	int dmaPtr = *(uint16*) (punchium_s.ram + 0x1F16);
-
-	int spriteCount = *(uint16*) (punchium_s.ram + 0x1F18);
-
-	int anim = *(uint16*) (punchium_s.ram + 0xF80 + index*16);
-	int nextAnim = *(uint16*) (punchium_s.ram + 0xF82 + index*16);
-	int obj = *(uint16*) (punchium_s.ram + 0xF84 + index*16) & 0x7FFF;
-	//*(uint16*) (punchium_s.ram + 0xF86 + index*16);
-	int objAttr = *(uint16*) (punchium_s.ram + 0xF88 + index*16);
-	int reset = *(uint16*) (punchium_s.ram + 0xF8A + index*16);
-	int pos_x = *(uint16*) (punchium_s.ram + 0xF8C + index*16);
-	int pos_y = *(uint16*) (punchium_s.ram + 0xF8E + index*16);
-
-	int src = punchium_s.draw_src;
-	int vram = punchium_s.draw_dst;
-	int flip_h = objAttr & 0x800;
-	int animFlags;
-
-
-	int animPtr = *(uint32*) (punchium_obj_ram + (obj+1)*4);
-	int framePtr = punchium_s.obj[index];
-
-
-	if( index != 0x30 ) {
-		//return;
-	}
-
-#if DEBUG_MODE  /* frozen enemy */
-	{
-		int color = -1;
-		int pri = -1;
-
-		if( (obj > 0x00 && obj < 0x30) && (anim == 5) ) color = 0;
-		else if( (obj == 0x0D) && (anim == 3) ) color = 0;
-
-		if( color != -1 ) {
-			objAttr &= ~0x6000;
-
-			switch(color) {
-			case 0: break;
-			case 1: objAttr += 0x2000; break;
-			case 2: objAttr += 0x4000; break;
-			case 3: objAttr += 0x6000; break;
-			}
-		}
-
-		if( pri != -1 ) {
-			objAttr &= ~0x8000;
-
-			switch(pri) {
-			case 0: break;
-			case 1: objAttr += 0x8000; break;
-			}
-		}
-	}
-#endif
-
-
-#if DEBUG_SPRITE
-	uint8 *ptr = punchium_s.ram + 0xF80 + index*16;
-
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Sprite %02X - %04X %04X %04X %04X %04X %04X X=%04X Y=%04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		index,
-		*(uint16 *)(ptr+0), *(uint16 *)(ptr+2), *(uint16 *)(ptr+4), *(uint16 *)(ptr+6),
-		*(uint16 *)(ptr+8), *(uint16 *)(ptr+10), *(uint16 *)(ptr+12), *(uint16 *)(ptr+14) );
-	DEBUG_OUTPUT(error_str);
-#endif
-
-
-reload:
-	if( reset == 1 ) {
-		framePtr = *(uint32*) (punchium_obj_ram + animPtr + anim*4);
-
-		*(uint16*) (punchium_s.ram + 0xF8A + index*16) = 0;
-	}
-	if( (framePtr == 0) || (framePtr == -1) ) {
-		*(uint16*) (punchium_s.ram + 0xF80 + index*16) = 0;
-		return;
-	}
-
-
-	spritePtr  = punchium_obj_ram[framePtr + 0] << 0;
-	spritePtr += punchium_obj_ram[framePtr + 1] << 8;
-	spritePtr += punchium_obj_ram[framePtr + 2] << 16;
-	animFlags = punchium_obj_ram[framePtr + 3];
-
-
-#if DEBUG_SPRITE
-	snprintf(error_str, sizeof(error_str), "%X - %X %X %X - %X - %X %X\n",
-		((obj+1) & 0x7FFF)*4,
-		animPtr, anim, animPtr + anim*4,
-		framePtr,
-		spritePtr, animFlags);
-	DEBUG_OUTPUT(error_str);
-#endif
-
-
-	if( spritePtr == 0 ) return;
-
-
-	framePtr += 4;
-
-	if( animFlags < 0x80 ) {
-		if( nextAnim == 0xFFFF ) {
-			int nextFrame;
-
-			nextFrame  = punchium_obj_ram[framePtr + 0] << 0;
-			nextFrame += punchium_obj_ram[framePtr + 1] << 8;
-			nextFrame += punchium_obj_ram[framePtr + 2] << 16;
-
-			framePtr = nextFrame;
-		}
-		else if( reset == 0 ) {
-			anim = nextAnim;
-			reset = 1;
-
-			goto reload;
-		}
-	}
-
-	punchium_s.obj[index] = framePtr;
-
-
-	count = punchium_obj_ram[(spritePtr++)^1];
-	int flags2 = punchium_obj_ram[(spritePtr++)^1];
-
-
-#if 0
-	snprintf(error_str, sizeof(error_str), "%d - %X %X %X\n", count, src, vram, flags2);
-	DEBUG_OUTPUT(error_str);
-#endif
-
-
-	spr_x = pos_x;
-	spr_y = pos_y;
-
-	for( lcv = 0; lcv < count; lcv++ ) {
-		int misc = ((punchium_obj_ram[spritePtr + 3] >> 4) & 0x0F);
-		int size_x = ((punchium_obj_ram[spritePtr + 3] >> 2) & 0x03) + 1;
-		int size_y = ((punchium_obj_ram[spritePtr + 3] >> 0) & 0x03) + 1;
-		int tile = *(uint16*) (punchium_obj_ram + spritePtr + 4);
-		int tileAttr = *(uint16*) (punchium_obj_ram + spritePtr + 6) & ~0x1FF;
-		int ofs = *(uint16*) (punchium_obj_ram + spritePtr + 6) & 0x1FF;
-
-		int tilePtr = punchium_tile_ptr + tile*4;
-		int tileSize = size_x * size_y * 0x20;
-
-		int sprAttr = 0;
-
-
-		if( !flip_h )
-			spr_x += (int8) punchium_obj_ram[spritePtr + 1];
-		else
-			spr_x -= (int8) punchium_obj_ram[spritePtr + 1];
-
-		spr_y += (int8) punchium_obj_ram[spritePtr + 0];
-		spritePtr += 8;
-
-
-		if( tile == 0 ) continue;
-		if( spriteCount >= 94 ) continue;
-
-
-		sprAttr  = (tileAttr & 0x8000) ? 0x8000 : (objAttr & 0x8000);
-		sprAttr += (tileAttr & 0x6000) ? (tileAttr & 0x6000) : (objAttr & 0x6000);
-		sprAttr += (tileAttr & 0x1800) ^ (objAttr & 0x1800);
-
-
-		if( (spr_y >= 128) && (spr_y + size_y*8 < 368) ) {
-			if( (!flip_h && ((spr_x + size_x*8 >= 128) && spr_x < 448)) ||
-				 (flip_h && ((spr_x - size_x*8 < 448) && spr_x >= 128)) ) {
-				if( spriteCount < 80 ) {
-					*(uint16*) (punchium_s.ram + 0xB00 + spriteCount*8) = spr_y & 0x3FF;
-					*(uint16*) (punchium_s.ram + 0xB02 + spriteCount*8) = ((size_x-1) << 10) + ((size_y-1) << 8) + (spriteCount+1);
-					*(uint16*) (punchium_s.ram + 0xB04 + spriteCount*8) = sprAttr + ((vram / 0x20) & 0x7FF);
-					*(uint16*) (punchium_s.ram + 0xB06 + spriteCount*8) = (spr_x - ((!flip_h) ? 0 : size_x*8)) & 0x1FF;
-
-#if DEBUG_SPRITE
-					snprintf(error_str, sizeof(error_str), "%d / %X %X %X %X\n",
-						spriteCount,
-						*(uint16*) (punchium_s.ram + 0xB00 + (spriteCount-0)*8),
-						*(uint16*) (punchium_s.ram + 0xB02 + (spriteCount-0)*8),
-						*(uint16*) (punchium_s.ram + 0xB04 + (spriteCount-0)*8),
-						*(uint16*) (punchium_s.ram + 0xB06 + (spriteCount-0)*8)
-					);
-					DEBUG_OUTPUT(error_str);
-#endif
-				}
-				else {
-					if( spriteCount == 80 ) {  /* sprite 0 lock */
-						punchium_s.ram[0xD7A] = 1;  /* exp.s list */
-
-						memcpy(punchium_s.exps_ram, punchium_s.ram + 0xB00, 8);
-						punchium_s.exps_ram[2] = 14;  /* normal list */
-
-						spriteCount++;
-					}
-
-					*(uint16*) (punchium_s.exps_ram + 0 + (spriteCount-80)*8) = spr_y & 0x3FF;
-					*(uint16*) (punchium_s.exps_ram + 2 + (spriteCount-80)*8) = ((size_x-1) << 10) + ((size_y-1) << 8) + ((spriteCount-80)+1);
-					*(uint16*) (punchium_s.exps_ram + 4 + (spriteCount-80)*8) = sprAttr + ((vram / 0x20) & 0x7FF);
-					*(uint16*) (punchium_s.exps_ram + 6 + (spriteCount-80)*8) = (spr_x - ((!flip_h) ? 0 : size_x*8)) & 0x1FF;
-
-#if DEBUG_SPRITE
-					snprintf(error_str, sizeof(error_str), "%d / %X %X %X %X\n",
-						spriteCount,
-						*(uint16*) (punchium_s.ram + 0x1F20 + (spriteCount-80)*8),
-						*(uint16*) (punchium_s.ram + 0x1F22 + (spriteCount-80)*8),
-						*(uint16*) (punchium_s.ram + 0x1F24 + (spriteCount-80)*8),
-						*(uint16*) (punchium_s.ram + 0x1F26 + (spriteCount-80)*8)
-					);
-					DEBUG_OUTPUT(error_str);
-#endif
-				}
-
-				spriteCount++;
-
-#if DEBUG_SPRITE
-				snprintf(error_str, sizeof(error_str), "%d %d / %d %d %X %X / %X %X %X\n", spriteCount, count, spr_x, spr_y, tileAttr, objAttr, src, vram, tile);
-				DEBUG_OUTPUT(error_str);
-#endif
-			}
-		}
-
-
-
-		int ptr = punchium_tile_ptr + (*(uint16*)(cart.rom + tilePtr) << 16) + *(uint16*)(cart.rom + tilePtr + 2);
-		static uint8 tile_ram[0x10000];
-
-#if TILE_CACHE_ENABLE
-		tile_cache_decoder(ptr, tile_ram);
-#else
-		punchium_decoder_type(ptr, tile_ram, sizeof(tile_ram));
-#endif
-        if (src<0 || src>0x10000-tileSize || ofs*0x20>0x10000-tileSize ||
-            dmaPtr<0 || dmaPtr>=160) return;
-		memcpy(punchium_s.ram + src, tile_ram + ofs * 0x20, tileSize);
-		//if( !tiledupe && dmaPtr < dmalimit && vram < vramlimit && tile < tilelimit)
-
-		*(uint16*) (punchium_s.ram + 0x1400 + dmaPtr*16) = 0x8F02;
-		*(uint16*) (punchium_s.ram + 0x1402 + dmaPtr*16) = 0x9300 + ((tileSize >> 1) & 0xFF);
-		*(uint16*) (punchium_s.ram + 0x1404 + dmaPtr*16) = 0x9500 + ((src >> 1) & 0xFF);
-		*(uint16*) (punchium_s.ram + 0x1406 + dmaPtr*16) = 0x9400 + ((tileSize >> 9) & 0xFF);
-		*(uint16*) (punchium_s.ram + 0x1408 + dmaPtr*16) = 0x9700;
-		*(uint16*) (punchium_s.ram + 0x140A + dmaPtr*16) = 0x9600 + ((src >> 9) & 0xFF);
-		*(uint16*) (punchium_s.ram + 0x140C + dmaPtr*16) = 0x4000 + (vram & 0x3FFF);
-		*(uint16*) (punchium_s.ram + 0x140E + dmaPtr*16) = 0x0080 + (vram >> 14);
-
-		*(uint16*) (punchium_s.ram + 0x1F16) = ++dmaPtr;
-		*(uint16*) (punchium_s.ram + 0x1F18) = spriteCount;
-
-
-		src += tileSize;
-		dmaSize += tileSize;
-		vram += tileSize;
-	}
-
-
-	punchium_s.draw_src = src;
-	punchium_s.draw_dst = vram;
-}
-
-// Сброс состояния спрайтов.
-static void punchium_sprite_init(int arg)
-{
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Sprite_Init %02X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		arg);
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	memset(punchium_s.ram + 0x1F20, 0, 14*8);
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 0 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Sprite_Init %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-}
-
-// Подготовка к отрисовке (инициализация DMA-буфера).
-static void punchium_sprite_start(int arg)
-{
-#if DEBUG_SPRITE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Sprite_Start %02X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		arg);
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	int count = *(uint16*)(punchium_s.ram + 0x1F18);
-
-	*(uint16*) (punchium_s.ram + 0x1F16) = 0x0001;  /* dma count */
-
-	*(uint16*) (punchium_s.ram + 0x1400) = 0x8f02;
-	*(uint16*) (punchium_s.ram + 0x1402) = 0x9340;
-	*(uint16*) (punchium_s.ram + 0x1404) = 0x9580;
-	*(uint16*) (punchium_s.ram + 0x1406) = 0x9401;
-	*(uint16*) (punchium_s.ram + 0x1408) = 0x9700;
-	*(uint16*) (punchium_s.ram + 0x140a) = 0x9605;
-	*(uint16*) (punchium_s.ram + 0x140c) = 0x7000;
-	*(uint16*) (punchium_s.ram + 0x140e) = 0x0083;
-
-
-	if( count < 80 )
-		memcpy(punchium_s.ram + 0x1F20, punchium_s.ram + 0xB00, 14*8);
-	else
-		memcpy(punchium_s.ram + 0x1F20, punchium_s.exps_ram, 14*8);
-
-
-	punchium_s.draw_src = 0x2000;
-	punchium_s.draw_dst = 0x200;
-
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 0 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Sprite_Start %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-}
-
-// Остановка отрисовки (очистка списка спрайтов).
-static void punchium_sprite_stop(int arg)
-{
-#if DEBUG_SPRITE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Sprite_Stop %02X -- %d sprites\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		arg, *(uint16*)(punchium_s.ram + 0x1f18));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-
-	int count = *(uint16*)(punchium_s.ram + 0x1F18);
-    if (count < 80) {
-        *(uint16*)(punchium_s.ram + 0xB00 + count*8)=0;
-        punchium_s.ram[0xB02 + count*8]=0;
+    unsigned offset=*(uint16_t *)(punchium_s.ram+0x1e10)&0xfffe;
+    unsigned src=pap_long(punchium_s.ram,0x1e12)&~1u;
+    if ((mode!=2 && mode!=7 && mode!=6) || src>=cart.romsize) {
+        PAP.error|=0x200;
+        return;
     }
-    punchium_s.ram[0xB02 + 79*8]=0;
-
-
-	if( count == 0 ) {
-		memset(punchium_s.ram + 0xB00, 0, 8);
-		memset(punchium_s.exps_ram, 0, 8);
-	}
-	else if( count <= 80 ) {
-		punchium_s.ram[0xB02 + (count-1)*8] = 0;
-
-		if( count <= 14 )
-			punchium_s.exps_ram[2 + (count-1)*8] = 0;
-	}
-	else if (count <= 94)
-		punchium_s.exps_ram[2 + (count-81)*8] = 0;
-
-
-	if( arg == 2 )
-		*(uint16*) (punchium_s.ram + 0x1F1C) = 1;  /* exp.s - force draw */
-
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 0 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Sprite_Stop %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
+    punchium_decoder_type(src,punchium_s.decoder_ram+offset,sizeof punchium_s.decoder_ram-offset);
+    if (!punchium_s.decoder_size) PAP.error|=0x100;
+    punchium_s.decoder_mode=mode;
+    punchium_s.decoder_ptr=offset;
+    punchium_s.decoder_size&=~1;
+    PAP.stream_lane=0;
 }
 
-
-static void punchium_sprite_pause(int arg)
+static void punchium_decoder_copy(int mode)
 {
-#if DEBUG_SPRITE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Sprite_Pause %02X -- %d sprites\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		arg, *(uint16*)(punchium_s.ram + 0x1f18));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	int count = *(uint16*)(punchium_s.ram + 0x1F18);
-
-	if( count == 0 )
-		memset(punchium_s.ram + 0xB00, 0, 8);
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 0 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Sprite_Pause %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
+    unsigned dst=*(uint16_t *)(punchium_s.ram+0x1e10)&0xfffe;
+    unsigned offset=*(uint16_t *)(punchium_s.ram+0x1e12)&0xfffe;
+    unsigned length=*(uint16_t *)(punchium_s.ram+0x1e14)&0xfffe;
+    if ((mode!=3 && mode!=6) || offset+length>0x10000 || (mode==3 && dst+length>0x2000)) {
+        PAP.error|=0x200;
+        return;
+    }
+    if (mode==3) memcpy(punchium_s.ram+dst,punchium_s.decoder_ram+offset,length);
+    punchium_s.decoder_ptr=offset;
+    punchium_s.decoder_mode=mode;
+    punchium_s.decoder_size=mode==6 ? length : 0;
+    PAP.stream_lane=0;
 }
 
+#include "sprites.h"
 // Инициализация масштабирования графики (используется для эффектов).
 static void punchium_scaler_init(int arg)
 {
@@ -1288,7 +632,10 @@ static void punchium_scaler_init(int arg)
 #endif
 
 	int ptr = (*(uint16 *)(punchium_s.ram + 0x1E10) << 16) + *(uint16 *)(punchium_s.ram + 0x1E12);
-	punchium_decoder_type(ptr, temp, sizeof(temp));
+    int saved=punchium_s.decoder_size;
+    punchium_decoder_type(ptr,temp,sizeof temp);
+    if (punchium_s.decoder_size!=sizeof temp) memset(temp,0,sizeof temp);
+    punchium_s.decoder_size=saved;
 
 
 	out = 0;
@@ -1433,7 +780,7 @@ static void punchium_mapper(int arg)
 	DEBUG_OUTPUT(error_str);
 #endif
 
-	memcpy(punchium_s.ram + 0x8000, cart.rom + 0x8000, 0x8000);  /* troll */
+	memcpy(punchium_s.ram + 0x2000, cart.rom + 0x2000, 0xe000);  /* troll */
 
 #if DEBUG_MODE
 	if( punchium_cmd_count != 2 ) {
@@ -1462,7 +809,8 @@ static void punchium_boot(int arg)
 	punchium_sprite_ptr = (*(uint16*)(punchium_s.ram + 0x1E24) << 16) + *(uint16*)(punchium_s.ram + 0x1E26);
 	punchium_tile_ptr = (*(uint16*)(punchium_s.ram + 0x1E28) << 16) + *(uint16*)(punchium_s.ram + 0x1E2A);
 
-	/* punchium_wave_unpack(punchium_wave_ptr, punchium_wave_ram); */
+    PAP.programs=pap_long(punchium_s.ram,0x1e14);
+    PAP.psg=pap_long(punchium_s.ram,0x1e1c);
 	punchium_decoder_type(punchium_sprite_ptr, punchium_obj_ram, sizeof(punchium_obj_ram));
 	object_source=punchium_sprite_ptr;
 	punchium_s.decoder_size = 0;
@@ -1473,249 +821,42 @@ static void punchium_boot(int arg)
 }
 
 
-static void punchium_EC(int arg)
+
+static unsigned pap_arg(unsigned i)
 {
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM EC %02X = %02X %02X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		arg, *(uint16 *)(punchium_s.ram + 0x1E10), *(uint16 *)(punchium_s.ram + 0x1E12));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-#if DEBUG_MODE
-	if( *(uint16 *)(punchium_s.ram + 0x1E10) ) {
-		snprintf(error_str, sizeof(error_str), ">>  EC %02X\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 2 ) {
-		snprintf(error_str, sizeof(error_str), ">>  EC %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
+    return *(uint16_t *)(punchium_s.ram+0x1e10+2*i);
 }
 
-// Запускает музыкальный трек: загружает данные нотного листа, сбрасывает состояние каналов.
-static void punchium_music(int track)
+static void pap_volume(int sfx, int level, int args)
 {
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Music %02X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		track);
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	track &= 0x7F;
-
-
-	int ptr = (*(uint16*)(cart.rom + punchium_music_ptr + track*4)<<16) + (*(uint16*)(cart.rom + punchium_music_ptr + track*4 + 2));
-	punchium_decoder_type(punchium_music_ptr + ptr, punchium_s.music_ram, sizeof(punchium_s.music_ram));
-	punchium_s.decoder_size = 0;
-
-	punchium_s.music_section = 0;
-	punchium_s.music_segment = 0;
-	punchium_s.audio_tick = 0;
-
-	memset(punchium_s.music, 0, sizeof(punchium_s.music));
-	for( int ch = 0; ch < 26; ch++ ) {
-		punchium_voice_t *voice = punchium_s.music + ch;
-
-		voice->panning = 0x80;
-		voice->volume = 0x80;
-		voice->program = punchium_s.music_ram[0x2A + ch^1];
-	}
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 0 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Music %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-
-	punchium_load_music_file(track, 1);
+    PAP.target[sfx] = sfx ? (level+punchium_volume_table[level])/2 : punchium_volume_table[level];
+    /* C8 selects unity or 75% gain at the C9/CA volume controls. */
+    if (!(punchium_s.audio_flags & 8)) PAP.target[sfx] = PAP.target[sfx]*3/4;
+    PAP.pan_target[sfx] = args ? pap_arg(0)&255 : 128;
+    PAP.fade[sfx] = args ? pap_arg(1)&255 : 0;
+    if (!PAP.fade[sfx]) {
+        if (sfx) punchium_s.sfx_volume=PAP.target[1];
+        else punchium_s.music_volume=PAP.target[0];
+        PAP.pan[sfx]=PAP.pan_target[sfx];
+    }
 }
 
-// Устанавливает громкость музыки.
-static void punchium_music_volume(int level)
+static void pap_special(int command, int args)
 {
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Music_Volume %02X -- %04X %04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		level, *(uint16 *)(punchium_s.ram + 0x1E10), *(uint16 *)(punchium_s.ram + 0x1E12));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	punchium_s.music_volume = level;
-	/* *(uint16 *)(punchium_s.ram + 0x1E10); */
-	/* *(uint16 *)(punchium_s.ram + 0x1E12); */
-
-#if 0
-	// stream mp3 / ogg, manage tempo
-#endif
-
-#if DEBUG_MODE
-	if(*(uint16 *)(punchium_s.ram + 0x1E10) != 0x80) {
-		snprintf(error_str, sizeof(error_str), ">>  Music_Volume = %X\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-		DEBUG_OUTPUT(error_str);
-	}
-
-	if(*(uint16 *)(punchium_s.ram + 0x1E12) != 0x00 && *(uint16 *)(punchium_s.ram + 0x1E12) != 0x08) {
-		snprintf(error_str, sizeof(error_str), ">>  Music_Volume-2 = %X\n", *(uint16 *)(punchium_s.ram + 0x1E12));
-		DEBUG_OUTPUT(error_str);
-	}
-
-	if( punchium_cmd_count != 2 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Music_Volume %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
+    int param = args ? pap_arg(0)&255 : 128;
+    switch (command) {
+    case 0: PAP.crisis=PAP.transpose=PAP.tempo=PAP.boost=0; PAP.sax=0; break;
+    case 2: PAP.crisis=param&7; break;
+    case 3: PAP.tempo=param-128; break;
+    case 4: PAP.transpose=param-128; break;
+    case 5: if ((param&127)<26) PAP.fx[param&127].mute=param>>7; break;
+    case 6: PAP.sax=param&1; break;
+    case 7: PAP.boost=param; break;
+    }
+    if (!command || command==6)
+        for (int i=0;i<26;i++) if (PAP.fx[i].sax) PAP.fx[i].mute=!PAP.sax;
 }
 
-
-static void punchium_music_setting(int flag)
-{
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Music_Setting %02X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		flag);
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	if( flag == 8 )
-		punchium_s.music_segment = -1;
-
-	else if( flag == 0 )
-		punchium_s.music_segment = -1;
-
-#if DEBUG_MODE
-	else {
-		snprintf(error_str, sizeof(error_str), ">>  Music_Setting = %X\n", flag);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 0 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Music_Setting %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-}
-
-
-static void punchium_music_special(int flag)
-{
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Music_Special %02X = %04X %04X %04X %04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		flag, *(uint16 *)(punchium_s.ram + 0x1E10), *(uint16 *)(punchium_s.ram + 0x1E12), *(uint16 *)(punchium_s.ram + 0x1E14), *(uint16 *)(punchium_s.ram + 0x1E16));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	if( flag == 1 ) {
-		//*(uint16 *)(punchium_s.ram + 0x1E10)
-		//*(uint16 *)(punchium_s.ram + 0x1E12)
-
-#if DEBUG_MODE
-		if( *(uint16 *)(punchium_s.ram + 0x1E10) != 0x40 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special_01 %X count\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-			DEBUG_OUTPUT(error_str);
-		}
-
-		if( *(uint16 *)(punchium_s.ram + 0x1E12) != 0x08 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special_01-2 %X count\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-			DEBUG_OUTPUT(error_str);
-		}
-
-		if( punchium_cmd_count != 2 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special-01 %d count\n", punchium_cmd_count);
-			DEBUG_OUTPUT(error_str);
-		}
-#endif
-	}
-
-	else if( flag == 2 ) {
-		//*(uint16 *)(punchium_s.ram + 0x1E10)  /* 4 = crisis, 0 = normal ? */
-
-#if DEBUG_MODE
-		if( *(uint16 *)(punchium_s.ram + 0x1E10) != 4 && *(uint16 *)(punchium_s.ram + 0x1E10) != 0 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special_02 %X count\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-			DEBUG_OUTPUT(error_str);
-		}
-
-		if( punchium_cmd_count != 1 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special-02 %d count\n", punchium_cmd_count);
-			DEBUG_OUTPUT(error_str);
-		}
-#endif
-	}
-
-	else if( flag == 4 ) {
-		//*(uint16 *)(punchium_s.ram + 0x1E10)  /* 81 = blu pill */
-
-#if DEBUG_MODE
-		if( *(uint16 *)(punchium_s.ram + 0x1E10) != 0x80 && *(uint16 *)(punchium_s.ram + 0x1E10) != 0x81 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special_04 %X count\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-			DEBUG_OUTPUT(error_str);
-		}
-
-		if( punchium_cmd_count != 1 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special-04 %d count\n", punchium_cmd_count);
-			DEBUG_OUTPUT(error_str);
-		}
-#endif
-	}
-
-	else if( flag == 6 ) {  /* sax man */
-		//*(uint16 *)(punchium_s.ram + 0x1E10)
-		//*(uint16 *)(punchium_s.ram + 0x1E12)
-		//*(uint16 *)(punchium_s.ram + 0x1E14)
-
-#if DEBUG_MODE
-		if( *(uint16 *)(punchium_s.ram + 0x1E10) != 1 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special_06 %X count\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-			DEBUG_OUTPUT(error_str);
-		}
-
-		if( punchium_cmd_count != 3 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special-06 %d count\n", punchium_cmd_count);
-			DEBUG_OUTPUT(error_str);
-		}
-#endif
-	}
-
-	else if( flag == 7 ) {  /* blu pill - stage title */
-		//*(uint16 *)(punchium_s.ram + 0x1E10)
-
-#if DEBUG_MODE
-		if( *(uint16 *)(punchium_s.ram + 0x1E10) != 0x6C && *(uint16 *)(punchium_s.ram + 0x1E10) != 0xA0 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special_07 %X count\n", *(uint16 *)(punchium_s.ram + 0x1E10));
-			DEBUG_OUTPUT(error_str);
-		}
-
-		if( punchium_cmd_count != 1 ) {
-			snprintf(error_str, sizeof(error_str), ">>  Music_Special-06 %d count\n", punchium_cmd_count);
-			DEBUG_OUTPUT(error_str);
-		}
-#endif
-	}
-
-#if DEBUG_MODE
-	else {
-		snprintf(error_str, sizeof(error_str), ">>  Music special = %X\n", flag);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
-}
-
-// Настройки аудио (DAC, NTSC/PAL, усиление).
 static void punchium_audio_setting(int flags)
 {
 #if DEBUG_MODE
@@ -1864,7 +1005,9 @@ void punchium_sfx_play(int data, int v_counter, int retaddr)
 	int lcv;
 	int newch = 0, maxtime = 0;
 	const int rates[] = {1,2,4,5,8,9};
-	uint8_t *sfx = punchium_sfx_ptr + cart.rom;
+    if ((unsigned)punchium_sfx_ptr>=cart.romsize ||
+        (unsigned)data*8+8>cart.romsize-punchium_sfx_ptr) return;
+    uint8_t *sfx = punchium_sfx_ptr + cart.rom;
 
 #if DEBUG_MODE
 	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X <== %04X:%04X] DM Sfx_Play %02X -- %04X %04X %04X %04X\n",
@@ -2003,77 +1146,53 @@ static void punchium_sfx_off(int data, int v_counter, int retaddr, int lcv)
 void punchium_cmd(int data)
 {
 	int cmd = data >> 8;
-	int lcv;
-	int retaddr;
-	int argscnt;
+    int retaddr=0, lcv=0;
+    data &= 255;
+    int args=cmd&64;
+    switch (cmd & ~64) {
+        case 0x88: punchium_audio_setting(data); break;
+        case 0x89: pap_volume(0,data,args); break;
+        case 0x8a: pap_volume(1,data,args); break;
+        case 0x8c: punchium_music(data); break;
+        case 0x8d: PAP.stop=1; PAP.fade[0]=data; PAP.target[0]=0;
+            if (!data || !punchium_s.music_volume) pap_stop();
+            break;
+        case 0x8e: if (data&63) PAP.next=data; else PAP.repeat=data&128; break;
+        case 0x94: pap_tick(); break;
+        case 0x95: PAP.echo_enabled=data; PAP.echo_gain=pap_arg(0)&255;
+            PAP.echo_delay=pap_arg(1)&255; break;
+        case 0x96: pap_special(data,args); break;
+        default: break;
+    }
+    switch (cmd) {
+        case 0xec:
+            if (pap_arg(0) || pap_arg(1)>128) PAP.error|=0x200;
+            else pap_slots(pap_arg(1));
+            break;
+        case 0xb6:
+            if (PAP.scale_open) memcpy(punchium_s.ram+0x200,PAP.scale_backup,0x800);
+            PAP.scale_open=0;
+            break;
 
-	data &= 0xFF;
-
-	if (m68k.prev_pc == 0xb4394) {
-		retaddr = m68k_read_immediate_32(m68k.dar[15] + 16);
-		argscnt = 4;
-	} else {
-		retaddr = m68k_read_immediate_32(m68k.dar[15] + 4);
-		argscnt = 0;
-	}
-
-	switch (cmd) {
-#if DEBUG_MODE
-		case 0x81:
-		case 0x83:
-		case 0x95:
-		case 0x96:
-		case 0xA4:
-		case 0xA9:
-		case 0xB6:
-			punchium_cmd_print_debug(cmd, data, 0, v_counter, punchium_cmd_count);
-			break;
-
-		case 0xD0:
-			punchium_cmd_print_debug(cmd, data, 2, v_counter, punchium_cmd_count);
-			punchium_cmd_print_debug(cmd, data, 5, v_counter, punchium_cmd_count);
-			break;
-
-		case 0xE7:  /* T-574120-0 = after demo loop */
-			punchium_cmd_print_debug(cmd, data, 9, v_counter, punchium_cmd_count);
-			break;
-
-		case 0xD5:  /* secret room */
-		case 0xEC:
-			punchium_cmd_print_debug(cmd, data, 2, v_counter, punchium_cmd_count);
-			break;
-#endif
-		case 0x84: punchium_mapper(data); break;
-		case 0x88: punchium_audio_setting(data); break;
-		case 0x8C: punchium_music(data); break;
-		case 0x8D: punchium_music_setting(data); break;
-		case 0xAD: punchium_sprite(data); break;
-		case 0xAE: punchium_sprite_start(data); break;
-		case 0xAF: punchium_sprite_stop(data); break;
-		case 0xB0: punchium_sprite_init(data); break;
-		case 0xB1: punchium_sprite_pause(data); break;
-		case 0xC6: punchium_boot(data); break;
-		case 0xC9: punchium_music_volume(data); break;
-		case 0xCA: punchium_sfx_volume(data); break;
 		case 0xD1: punchium_sfx_play(data, v_counter, retaddr); break;
 		case 0xD2: punchium_sfx_off(data, v_counter, retaddr, lcv); break;
 		case 0xD3: punchium_sfx_loop(data, v_counter, retaddr); break;
-		case 0xD6: punchium_music_special(data); break;
+
 		case 0xDA: punchium_decoder(data); break;
 		case 0xDB: punchium_decoder_copy(data); break;
 		case 0xDF: punchium_sram_read(data); break;
 		case 0xE0: punchium_sram_write(data); break;
-		case 0xF4: punchium_scaler_init(data); break;
+        case 0xf4:
+            if (!PAP.scale_open) memcpy(PAP.scale_backup,punchium_s.ram+0x200,0x800);
+            PAP.scale_open=1;
+            punchium_scaler_init(data);
+            break;
 		case 0xF5: punchium_scaler(data); break;
 
-#if DEBUG_MODE
-		default:
-			handle_print_debug(cmd, data, argscnt, v_counter, punchium_cmd_count);
-			break;
-#endif
+        default: break;
 	}
 
-	*(uint16_t*)(punchium_s.ram + 0x1FEA) &= 0x7FFF;
+
 }
 
 static int punchium_addr_test(uint32 address, int mode)
@@ -2165,9 +1284,21 @@ static int punchium_addr_test(uint32 address, int mode)
 }
 
 // Обработчики чтения из RAM (с эмуляцией регистров).
+#include "mailbox.h"
 static inline unsigned int FASTCALL punchium_r8(uint32 address)
 {
-	int data = punchium_s.ram[address^1];
+    if (address>=0x1fe4 && address<0x1fee)
+        return (pap_status(address&~1u)>>((address&1) ? 0 : 8))&255;
+    if (address>=0xc000) {
+        unsigned lane=1+(address&1);
+        if (PAP.stream_lane && PAP.stream_lane!=lane) PAP.stream_lane=0;
+        else if (pap_streaming(address)) {
+            PAP.stream_latch=pap_read_stream();
+            PAP.stream_lane=lane;
+        } else return punchium_s.ram[address^1];
+        return (PAP.stream_latch>>((address&1) ? 0 : 8))&255;
+    }
+    int data = punchium_s.ram[address^1];
 
 #if DEBUG_MODE
 	if( punchium_addr_test(address, 0) ) {
@@ -2179,14 +1310,6 @@ static inline unsigned int FASTCALL punchium_r8(uint32 address)
 #endif
 
 
-	if( address == 0x1800 )
-		data = 0;
-
-	else if( address >= 0x1880 && address < 0x1b00 ) {
-		data = paprium_random() & 255;
-		//punchium_s.ram[address^1] = data;  /* dma blowout if no limit */
-	}
-
 
 	return data;
 }
@@ -2194,56 +1317,12 @@ static inline unsigned int FASTCALL punchium_r8(uint32 address)
 // Обработчики чтения из RAM (с эмуляцией регистров).
 static inline unsigned int FASTCALL punchium_r16(uint32 address)
 {
-	int data = 0;
-
-	if( (address == 0xC000) && (punchium_s.decoder_size > 0) ) {
-#if DEBUG_MODE
-		snprintf(error_str, sizeof(error_str), "[%d] Decoder %X %X @ C000\n", v_counter, punchium_s.decoder_ptr, punchium_s.decoder_size);
-		DEBUG_OUTPUT(error_str);
-#endif
-
-		int max = 0, size = 0;
-
-		if( punchium_s.decoder_mode == 2 )
-			max = 0x4000;
-
-		else if( punchium_s.decoder_mode == 7 )
-			max = 0x800;
-
-
-		size = (punchium_s.decoder_size > max) ? max : punchium_s.decoder_size;
-
-		memcpy(punchium_s.ram + 0xC000, punchium_s.decoder_ram + punchium_s.decoder_ptr, size);
-
-		punchium_s.decoder_ptr += size;
-		punchium_s.decoder_size -= size;
-	}
-
-
-	switch( address ) {
-	case 0x1FE4:
-		data = 0xFFFF;
-		data &= ~(1<<2);
-		data &= ~(1<<6);
-		break;
-
-	case 0x1FE6:
-		data = 0xFFFF;
-		data &= ~(1<<14);
-		data &= ~(1<<8);  /* sram */
-		data &= ~(1<<9);  /* sram */
-		break;
-
-	case 0x1FEA:
-		data = 0xFFFF;
-		data &= ~(1<<15);
-		break;
-
-	default:
-		data = *(uint16 *)(punchium_s.ram + address);
-		break;
-	}
-
+    if (address>=0x1fe4 && address<0x1fee) return pap_status(address);
+    if (address>=0xc000) {
+        PAP.stream_lane=0;
+        if (pap_streaming(address)) return pap_read_stream();
+    }
+    int data=PAP_WORD(address);
 
 #if DEBUG_MODE
 	if( punchium_addr_test(address, 0) ) {
@@ -2287,12 +1366,12 @@ static inline void FASTCALL punchium_w16(uint32 address, uint32 data)
 	if( address >= 0x1E10 && address <= 0x1E30 ) punchium_cmd_count++;
 #endif
 
-	*(uint16 *)(punchium_s.ram + address) = data;
-
-	if( address == 0x1FEA ) {
-		punchium_cmd(data);
-		punchium_cmd_count = 0;
-	}
+    if (PAP.deadline) pap_service(m68k.cycles);
+    PAP_WORD(address)=data;
+    if (address==0x1fea || address==0x1fec) {
+        pap_post(address,data);
+        punchium_cmd_count=0;
+    }
 }
 
 // Работа с IO-портами (TMSS, управление банками).
@@ -2337,12 +1416,11 @@ static void punchium_map()
 // Первичная инициализация: настройка памяти, загрузка указателей на ресурсы (музыка, SFX, спрайты), патчинг ROM.
 static void punchium_init()
 {
-	int ptr;
     skip_boot1=1; punchium_tmss=1; punchium_cmd_count=0;
 
 	punchium_map();
 
-	music_var_init ();
+
 #if TILE_CACHE_ENABLE
 	init_tile_cache();
 #endif
@@ -2351,59 +1429,33 @@ static void punchium_init()
 	memcpy(punchium_s.ram, cart.rom, 0x10000);
 
 
-	/* fast loadstate */
-	ptr = (*(uint16*)(cart.rom + 0xaf77c) << 16) + *(uint16*)(cart.rom + 0xaf77e);
-
-	punchium_music_ptr = (*(uint16*)(cart.rom + 0x10054)<< 16) + *(uint16*)(cart.rom + 0x10056);
-	// (*(uint16*)(cart.rom + 0x10058)<< 16) + *(uint16*)(cart.rom + 0x1005a);
-	punchium_wave_ptr = (*(uint16*)(cart.rom + ptr + 0x774)<< 16) + *(uint16*)(cart.rom + ptr + 0x776);
-	// (*(uint16*)(cart.rom + 0x1005c)<< 16) + *(uint16*)(cart.rom + 0x1005e);
-	punchium_sfx_ptr = (*(uint16*)(cart.rom + ptr + 0x778)<< 16) + *(uint16*)(cart.rom + ptr + 0x77a);
-	punchium_sprite_ptr = (*(uint16*)(cart.rom + 0x10014)<< 16) + *(uint16*)(cart.rom + 0x10016);
-	punchium_tile_ptr = (*(uint16*)(cart.rom + ptr + 0x780)<< 16) + *(uint16*)(cart.rom + ptr + 0x782);
+    /* Initialize the resource view before loading a saved state. */
+    uint32 ptr=pap_long(cart.rom,0xaf77c);
+    if ((ptr&1) || ptr>cart.romsize-0x784) ptr=0;
+    punchium_music_ptr=pap_long(cart.rom,0x10054);
+    PAP.programs=pap_long(cart.rom,0x10058);
+    PAP.psg=pap_long(cart.rom,0x1005c);
+    PAP.pan[0]=PAP.pan[1]=PAP.pan_target[0]=PAP.pan_target[1]=128;
+    PAP.slots=53;
+    punchium_wave_ptr=pap_long(cart.rom,ptr+0x774);
+    punchium_sfx_ptr=pap_long(cart.rom,ptr+0x778);
+    punchium_sprite_ptr=pap_long(cart.rom,0x10014);
+    punchium_tile_ptr=pap_long(cart.rom,ptr+0x780);
 
 	punchium_decoder_type(punchium_sprite_ptr, punchium_obj_ram, sizeof(punchium_obj_ram));
 	object_source=punchium_sprite_ptr;
 	punchium_s.decoder_size = 0;
 
-	*(uint16*)(punchium_s.ram + 0x192) = 0x3634;  /* 6-button, multitap */
-
-	punchium_s.ram[0x1D1D^1] = 0x04;  /* rom ok - dynamic patch */
-	punchium_s.ram[0x1D2C^1] = 0x67;
-
-#if 1  /* boot hack */
-	*(uint16*) (punchium_s.ram + 0x1560) = 0x4EF9;
-	*(uint16*) (punchium_s.ram + 0x1562) = 0x0001;
-	*(uint16*) (punchium_s.ram + 0x1564) = 0x0100;
-#endif
-
-
-
-#if 1  /* WM text - pre-irq delay */
-	*(uint16*)(cart.rom + 0xb9094) = 0x2079;
-	*(uint16*)(cart.rom + 0xb9096) = 0x000a;
-	*(uint16*)(cart.rom + 0xb9098) = 0xf85c;
-
-	*(uint16*)(cart.rom + 0xb909a) = 0x20bc;
-	*(uint16*)(cart.rom + 0xb909c) = 0x0000;
-	*(uint16*)(cart.rom + 0xb909e) = 0x0003;
-
-	*(uint16*)(cart.rom + 0xb90a0) = 0x20bc;
-	*(uint16*)(cart.rom + 0xb90a2) = 0x0000;
-	*(uint16*)(cart.rom + 0xb90a4) = 0x0003;
-
-	*(uint16*)(cart.rom + 0xb90a6) = 0x20bc;
-	*(uint16*)(cart.rom + 0xb90a8) = 0x0000;
-	*(uint16*)(cart.rom + 0xb90aa) = 0x0003;
-
-	*(uint16*)(cart.rom + 0xb90ac) = 0x20bc;
-	*(uint16*)(cart.rom + 0xb90ae) = 0x0000;
-	*(uint16*)(cart.rom + 0xb90b0) = 0x0003;
-
-	*(uint16*)(cart.rom + 0xb90b2) = 0x20bc;
-	*(uint16*)(cart.rom + 0xb90b4) = 0x0000;
-	*(uint16*)(cart.rom + 0xb90b6) = 0x0003;
-#endif
+    /* The game and the mini-game see different instrument windows.
+     * Command 84 switches back to the untouched mini-game ROM view. */
+    for (unsigned pos=0x2000;pos<0x8000;pos+=2) PAP_WORD(pos)^=0xa8a2;
+    PAP_WORD(0x192)=0x3634;
+    PAP_WORD(0x1d1c)=4;
+    PAP_WORD(0x1d2c)|=0x100;
+    PAP_WORD(0x1562)=1;
+    PAP_WORD(0x1564)=0x0100;
+    PAP_WORD(0x1fea)=PAP_WORD(0x1fec)=0;
+    PAP_WORD(0x1ff0)=PAP_WORD(0x1ff2)=0x8000;
 
 
 	punchium_s.rng=0x6d2b79f5U;
@@ -2413,7 +1465,7 @@ static void punchium_init()
 	punchium_s.music_segment = -1;
 }
 
-// Полный сброс состояния игры: инициализирует MP3-декодер, сбрасывает флаги загрузки, очищает состояние звука/графики.
+// Полный сброс состояния игры: сбрасывает флаги загрузки, очищает состояние звука/графики.
 static void punchium_reset()
 {
 	punchium_init();
@@ -2432,7 +1484,7 @@ static void punchium_reset()
  * them in every rewind snapshot; reconstruct only when its source changes. */
 static int punchium_context_save(uint8 *state) {
     int extra[9]={skip_boot1,punchium_tmss,punchium_cmd_count,punchium_music_ptr,
-        punchium_wave_ptr,punchium_sfx_ptr,punchium_tile_ptr,punchium_sprite_ptr,1};
+        punchium_wave_ptr,punchium_sfx_ptr,punchium_tile_ptr,punchium_sprite_ptr,2};
     memcpy(state,&punchium_s,sizeof(punchium_s));
     memcpy(state+sizeof(punchium_s),extra,sizeof(extra));
     return sizeof(punchium_s)+sizeof(extra);
@@ -2449,6 +1501,29 @@ static int punchium_context_load(uint8 *state) {
         punchium_decoder_type(punchium_sprite_ptr,punchium_obj_ram,sizeof(punchium_obj_ram));
         object_source=punchium_sprite_ptr;punchium_s.decoder_size=size;
     }
-    music_var_init(); punchium_map();
+    punchium_map();
+    if (extra[8]<2) {
+        if (PAP_WORD(6)!=0x8200) {
+            for (unsigned pos=0x2000;pos<0x8000;pos+=2)
+                PAP_WORD(pos)=*(uint16_t *)(cart.rom+pos)^0xa8a2;
+        }
+        memset(&PAP,0,sizeof PAP);
+        PAP.programs=pap_long(cart.rom,0x10058);
+        PAP.psg=pap_long(cart.rom,0x1005c);
+        PAP.slots=53;
+        pap_volume(0,punchium_s.music_volume&255,0);
+        pap_volume(1,punchium_s.sfx_volume&255,0);
+        if (punchium_s.music_track) punchium_music(128|punchium_s.music_track);
+        PAP.initialized=1;
+    } else {
+        if (PAP.count>15 || PAP.slots>53 || (unsigned)PAP.packet_len>sizeof PAP.packet ||
+            (unsigned)PAP.dac_count>sizeof PAP.dac || (unsigned)PAP.length>sizeof punchium_s.music_ram ||
+            (unsigned)punchium_s.echo_ptr>=8000) {
+            memset(&PAP,0,sizeof PAP);
+            punchium_s.echo_ptr=0;
+            pap_stop();
+        }
+        if (PAP.length) pap_bank_load();
+    }
     return sizeof(punchium_s)+sizeof(extra);
 }

@@ -1,0 +1,53 @@
+--- a/core/vdp_ctrl.c
++++ b/core/vdp_ctrl.c
+@@ -1021,13 +1021,7 @@
+   error("[%d(%d)][%d(%d)] DMA type %d (%d access/line)(%d cycles left)-> %d access (%d remaining) (%x)\n", v_counter, (v_counter + (cycles - mcycles_vdp)/MCYCLES_PER_LINE)%lines_per_frame, cycles, cycles%MCYCLES_PER_LINE,dma_type, rate, dma_cycles, dma_bytes, dma_length, m68k_get_reg(M68K_REG_PC));
+ #endif
+ 
+-  /* Paprium depends on a full transfer in this timeframe. */
+-  if (cart.special & HW_PUNCHIUM)
+-  {
+-    dma_bytes = dma_length;
+-    dma_cycles = MCYCLES_PER_LINE / rate;
+-  }
+-  else if (dma_type < 2 && !(status & 8) && (reg[1] & 0x44) == 0x44 && !kr_firecore_active)
++  if (dma_type < 2 && !(status & 8) && (reg[1] & 0x44) == 0x44 && !kr_firecore_active)
+   {
+     dma_bytes = fifo_dma_active(cycles, timing_type, &dma_cycles);
+   }
+--- a/core/cart_hw/md_cart.c
++++ b/core/cart_hw/md_cart.c
+@@ -3512,14 +3512,10 @@
+   if ((parts & KR_INSPECT_AUDIO) && paprium_active())
+   {
+     const unsigned part = KR_INSPECT_AUDIO;
+-    kr_inspect_put(info, part, "Paprium music", "External track", 0, (uint8)punchium_s.music_track);
+-    kr_inspect_put(info, part, "Paprium music", "Decoded source available", 0, punchium_track.total_samples != 0);
+-    if (punchium_track.total_samples)
+-    {
+-      kr_inspect_put(info, part, "Paprium music", "Position (frames)", 0, (uint32)punchium_s.music_pos);
+-      kr_inspect_put(info, part, "Paprium music", "Track length (frames)", 0, punchium_track.total_samples);
+-      kr_inspect_put(info, part, "Paprium music", "Sample rate (Hz)", 0, punchium_track.sample_rate);
+-    }
++    kr_inspect_put(info, part, "Paprium music", "Track", 0, (uint8)punchium_s.music_track);
++    kr_inspect_put(info, part, "Paprium music", "Order", 0, (uint32)(punchium_s.music_segment + 1));
++    kr_inspect_put(info, part, "Paprium music", "Row", 0, (uint32)punchium_s.music_section);
++    kr_inspect_put(info, part, "Paprium music", "Sample bank", 0, pap_bank.length);
+     kr_inspect_put(info, part, "Paprium music", "Music volume", 2, (uint32)punchium_s.music_volume);
+     kr_inspect_put(info, part, "Paprium music", "SFX volume", 2, (uint32)punchium_s.sfx_volume);
+   }
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -5100,12 +5100,6 @@
+ 
+ #undef  CHUNKSIZE
+ 
+-/* Kega Refusion Paprium music bridge. */
+-RETRO_API void retro_kegarefusion_set_paprium_music(paprium_music_callback callback, void *user)
+-{
+-   paprium_set_music_callback(callback, user);
+-}
+-
+ RETRO_API int retro_kegarefusion_paprium_active(void)
+ {
+    return paprium_active();

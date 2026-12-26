@@ -70,7 +70,7 @@
 
 - GPX `37b8bbd` и `939ce4f` по IRQ Mega-CD уже перенесены и проверены Mega-CD Verificator 1.02. Сентябрьский период таймера `f483f5f` учтён в `genesis-plus-gx-scd-timer-period.patch`. [Прошлая проверка Sega CD](mega-drive-accuracy.md#sega-cd-cdc-и-межпроцессорные-прерывания--20112026)
 - MAME `7aa83c4` и `fb64621` уточняют EEPROM Mega Drive NBA Jam. GPX уже использует SCL=1, SDA in=0 и SDA out=1 для J/UE. У *NBA Jam TE 32X* отдельная схема уже подключена. Различие X24C01 выше к этому декодеру NBA Jam не относится. [Дифф MAME](https://github.com/mamedev/mame/commit/fb646210bbb3283825679a35067659683029e5a3) · [Патч TE 32X](../tools/patches/genesis-plus-gx-32x-acclaim-eeprom.patch)
-- Paprium с внешним звуком и CPU MATE, UMKT +TRACKS, Kaiser Wave, MD+/MegaSD, 32X SSF и CD32X RAM/Road Rash уже включены в стек. Также уже учтены Firecore, Sega PAC, Pico/Copera, M2-профиль оригинального GG Aleste 3, IrataHack, 4 PAK, HiCom, Hwasung и варианты Korean 2000. Для них использовать накопленные проверки. [Источники компонентов](../THIRD_PARTY.md) · [Покрытие SMS](sms-gearsystem-mappers.md)
+- Paprium с музыкой из ROM и CPU MATE, UMKT +TRACKS, Kaiser Wave, MD+/MegaSD, 32X SSF и CD32X RAM/Road Rash уже включены в стек. Также уже учтены Firecore, Sega PAC, Pico/Copera, M2-профиль оригинального GG Aleste 3, IrataHack, 4 PAK, HiCom, Hwasung и варианты Korean 2000. Для них использовать накопленные проверки. [Источники компонентов](../THIRD_PARTY.md) · [Покрытие SMS](sms-gearsystem-mappers.md)
 
 ### Ревизии источников
 

@@ -194,7 +194,7 @@ int main(int argc, char** argv) {
     check(bool(playlist) && playlist->manifest.files.size() == 3, "prepare M3U media only");
     check(playlist->sources.last().contents.contains("disc0.cue"), "rewrite M3U reference");
 
-    // Two-file CUE, two-disc playlist and Paprium soundtrack all round-trip
+    // Two-file CUE, two-disc playlist and standalone Paprium ROM all round-trip
     // through the same manifest, chunk and final-file checks as cartridges.
     put(directory.filePath("media/music.mp3"), QByteArray(90000, 'M'));
     put(directory.filePath("media/disc.cue"),
@@ -245,7 +245,7 @@ int main(int argc, char** argv) {
     put(directory.filePath("media/02 90's Acid Dub Character Select.mp3"), QByteArray(11000, 'B'));
     put(directory.filePath("media/paprium/unrelated.mp3"), QByteArray(1000, 'X'));
     auto paprium = NetFileTransfer::prepare(directory.filePath("media/Paprium.bin"), {}, &error);
-    check(bool(paprium) && paprium->manifest.files.size() == 3, "Paprium ROM and music");
+    check(bool(paprium) && paprium->manifest.files.size() == 1, "Paprium sends only the ROM");
     check(paprium->manifest.entry == "game.bin", "preserve Paprium basename");
     bool theme = false, select = false;
     for (const auto& file : paprium->manifest.files) {
@@ -253,7 +253,9 @@ int main(int argc, char** argv) {
         select |= file.name == "02 90's Acid Dub Character Select.mp3";
         check(file.name != "unrelated.mp3", "exclude unrelated music");
     }
-    check(theme && select, "Paprium MP3 names preserved");
+    check(!theme && !select, "Paprium excludes both adjacent and nested MP3s");
+
+    check(paprium->manifest.totalSize == papriumRom.size(), "Paprium transfer has no audio dependencies");
 
     // Numbered soundtracks follow cartridge hardware, independent of ROM name.
     check(root.mkpath("numbered/nested"), "numbered soundtrack directory");

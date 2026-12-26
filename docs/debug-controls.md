@@ -24,8 +24,8 @@ reveal plane A where hardware substitutes the window. IM2 clipping uses original
 scanline coordinates. The temporary output palette never changes CRAM.
 
 Audio: PSG tones/noise; YM2612 FM and DAC; enabled SMS YM2413 melody/rhythm;
-CD PCM channels and CDDA stereo outputs; 32X PWM stereo outputs; Paprium external
-music. Muting suppresses output contributions without stopping oscillators,
+CD PCM channels and CDDA stereo outputs; 32X PWM stereo outputs; Paprium cartridge
+PCM. Muting suppresses output contributions without stopping oscillators,
 envelopes, PCM address advancement, drive reads or music progression. Chip/native
 state layouts and recording compatibility IDs are unchanged. Audio resampler
 history may differ between listeners with different local masks, as expected;

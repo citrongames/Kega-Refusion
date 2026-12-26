@@ -5,6 +5,7 @@ Original Kega Refusion code is GPL-3.0-or-later with the additional core linking
 - **Sega identification DATs** from the [Libretro Database](https://github.com/libretro/libretro-database), based on No-Intro and Redump. These separate data files are distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). See [credits and sources](docs/signatures/README.txt) and the [license](docs/signatures/CC-BY-SA-4.0.txt).
 - **Genesis Plus GX libretro core**: https://github.com/libretro/Genesis-Plus-GX, pinned commit `f27655b592ef43f317272d79883bcaa10d3ac8ad`. The current `tools/build-core.sh` delegates to `tools/build-core32x.sh`, applying the battery-memory extension and maintained GPX patches, including the `genesis-plus-gx-32x*.patch` hooks and `src/core32x` attachment. The integrated 32X hardware has its own versioned state extension; MD/CD execution remains in GPX. Its non-commercial license and embedded component notices are preserved in `third_party/Genesis-Plus-GX-LICENSE.txt`. This bundled core must not be treated as a permissively licensed commercial component.
 - **AtGames Firecore video** draws on [karmic64’s Genesis Plus GX Cyclone](https://github.com/karmic64/Genesis-Plus-GX-Cyclone/tree/306cfb020cdb) at revision `306cfb020cdb`. Its Genesis Plus GX distribution terms are included in `third_party/Genesis-Plus-GX-LICENSE.txt`.
+- **[WavPack](https://github.com/dbry/WavPack) 5.9.0** (David Bryant). The Paprium cartridge uses a decoder subset from `third_party/wavpack`. The BSD license is reproduced below.
 - **Paprium cartridge HLE**: adapted from [pav1388/Genesis-Plus-GX-PUNCHiUM](https://github.com/pav1388/Genesis-Plus-GX-PUNCHiUM) at commit `3849f3d3432df1d6320574e73695dd379ecef2b3`. Its Paprium source credits Project Little Man and pav13. The donor's Genesis Plus GX non-commercial license and embedded notices are retained in `src/paprium/LICENSE`; source provenance, behavioral references, and experimental limitations are in `src/paprium/PROVENANCE.md`.
 - **libretro API header**: copied from that exact source revision, `libretro/libretro-common/include/libretro.h`; license/copyright notice is preserved in the header.
 - **Qt 6**: dynamically linked Core, Gui, Widgets, Multimedia, Network, OpenGL and OpenGLWidgets. Qt license notices and dependency licenses must accompany distributable Windows packages. See https://www.qt.io/licensing/open-source-lgpl-obligations and licenses supplied with the installed Qt distribution.
@@ -118,3 +119,33 @@ They are trimmed, gain-adjusted and converted to mono 48 kHz PCM for the menu.
 Source file mappings and modifications are recorded in `assets/menu-sounds/`;
 binary packages include `Menu-Sounds-LICENSE.txt` with attribution.
 No Nintendo sound recordings are included.
+
+## WavPack license
+
+```text
+                  Copyright (c) 1998 - 2025 David Bryant
+                          All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+    * Redistributions of source code must retain the above copyright notice,
+      this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright notice,
+      this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the copyright holder nor the names of its
+      contributors may be used to endorse or promote products derived from
+      this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE REGENTS OR CONTRIBUTORS BE LIABLE FOR
+ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```

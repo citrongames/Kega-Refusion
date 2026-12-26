@@ -18,9 +18,8 @@ modified binary distributions, and notice requirements. The Paprium
 source header does not state a separate license. This provenance record
 does not grant any additional rights.
 
-The existing host-side `Mp3Stream` uses minimp3, documented separately
-in the repository's `THIRD_PARTY.md`. Paprium soundtrack files are
-external user-supplied files; neither ROM nor music is included here.
+The core uses the WavPack decoder described in THIRD_PARTY.md to load
+the sample bank from the user's ROM. No cartridge data is distributed.
 
 ## Behavioral references
 
@@ -37,6 +36,11 @@ is not incorporated by this provenance record:
   sprite-table termination, cache behavior, and music cues. That FPGA
   project is GPL-3.0-or-later; its HDL and firmware are not part of this
   software integration.
+- [paprium-pocket v0.3.0](https://github.com/thekoalakoa/paprium-pocket/tree/v0.3.0/firmware)
+  and [paprium-pc](https://github.com/thekoalakoa/paprium-pc) were used as
+  references for port semantics, timing, instrument levels, memory windows
+  and the WMMM tracker format. The queue, cache and mixer here are local
+  implementations for the GPX scheduler and the existing Mega Drive chips.
 
 ## Scope
 
@@ -44,8 +48,14 @@ This is experimental high-level emulation of the Paprium cartridge's
 observable behavior. The cartridge MCU firmware is unavailable, so
 boot-time patches, graphics operations, DMA timing, and audio behavior
 remain approximations. This is not a cycle-accurate model of the
-DATENMEISTER hardware. Music playback uses the user's adjacent MP3
-soundtrack as a substitute for the undumped cartridge synthesizer.
+DATENMEISTER hardware.
+
+The cartridge reads WMMM patterns, instrument programs and PCM samples
+from the ROM. It supplies FM and PSG events to the game's Z80 driver and
+mixes sample voices at 48 kHz. The decoded bank belongs to the loaded ROM.
+Only playback state, pending commands and cache metadata need to be restored.
+The v2 core keeps the old state size. Legacy snapshots lack a tracker cursor
+and cannot resume the exact position of the old external soundtrack.
 
 CPU MATE uses GPX's existing Mega CD Mode 1 hardware when a regional user
 BIOS is present. The ROM uploads its own sub-68000 program and tables into
@@ -56,6 +66,4 @@ states reserve space for the cartridge HLE in addition to GPX's CD state;
 ordinary games retain their existing state size and identity.
 
 Paprium's HLE reset explicitly resets PSG/FM and clears audio resamplers,
-preventing a minigame PSG tone from surviving into the main game. Music is
-streamed at the source MP3 rate (44.1 or 48 kHz stereo), with bounded PCM
-and tile buffers.
+preventing a minigame PSG tone from surviving into the main game.
