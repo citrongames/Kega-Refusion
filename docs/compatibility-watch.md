@@ -203,3 +203,54 @@ Steam открыл продажу ПК-версии 3 декабря, а Mega Ca
 Указанные пользователем **Rockman X3 (Unl) [!]** (`3EE639F0`) и **[f1]** (`ED9D573C`) совпали по SHA-256 с [прежним аудитом](pirate-rom-review.json). Gamtec `188DA9F0` — другая ревизия из MAME. Она уже числилась в версии 0.202, а в текущем обзоре впервые проверена у нас по этому точному CRC. [Каталог MAME 0.202](https://github.com/mamedev/mame/blob/mame0202/hash/megadriv.xml)
 
 Следующие проверки по приоритету — регион Rockman X3 на реальной плате, полный Phantom Gear при доступности точного образа и картриджная ревизия Earthion после выхода.
+
+## 2026-12-26 · игры, картриджи и изменения эмуляторов
+
+Поиск 16–26 декабря, даты релизов в UTC. Сверка с Kega Refusion `7e4ba1a`, Genesis Plus GX `f27655b592ef`, PicoDrive для 32X `07abb0055052`. В папке `ROMs 2026-12-26` на Windows собраны 10 образов от авторов и два комплекта для сборки. Дальнейшие обзоры по запросу пользователя включают поиск, скачивание файлов и сравнение исходников. Запуски проводит пользователь.
+
+### Mega Drive / Genesis
+
+- **Starflight II**, 25 декабря, обновление 26 декабря. В `Starflight-II-Genesis.zip` два BPS для оригинала REV00 (`D550C928`) и REV01 (`1217DBEA`). Результат 6 МиБ, CRC32 `37628503`. Автор указывает расширенный SSF Mega EverDrive и SRAM с батарейкой. В его проверке ares, jgenesis и PicoDrive запускают игру, но теряют сохранения, MAME останавливается после логотипа EA. Genesis Plus GX указан среди работающих. У нас есть переключение банков по 512 КиБ и SRAM. Для проверки важны оба слота в коридоре Starport и повторная загрузка после закрытия эмулятора. [Автор и README](https://starchart-interactive.itch.io/starflight-ii-genesis)
+- **Mega Sonic Kart Grand Prix**, 23 декабря, обновление 25 декабря. Обычная и Flat по 32 МиБ, обе с заголовком `SEGA SSF`. У нас есть `mapper_512k_w`. В обычной версии на `$A130FE` наблюдался банк 61, то есть смещение 30,5 МиБ. Автор описывает подгрузку трасс с microSD для Mega EverDrive Pro. На обычной сборке первая гонка доступна с ROM. Flat (`C0201D81`) и переходы между трассами пока не проверены. [Автор](https://fer-momento.itch.io/mega-sonic-kart)
+- **Mortal Kombat Remastered** вышел 22 декабря, обновлён до 1.0.4 24 декабря. `mkr.bin` 5 МиБ (`A482EDB9`) с заголовком `SEGA SSF`, `mkr_lite.bin` 4 МиБ (`E0AE3B73`) с `SEGA MEGA DRIVE`. Обе версии объявляют SRAM на нечётных адресах `$200001–2000FF`. Поддержка SSF есть. Сравнить сохранение настроек и восстановление банка после отключения SRAM. [Версия 1.0.4](https://retrobr.itch.io/mkr/devlog/1902646/v-104)
+- **Earthion Pulse Edition**. GamesCare показала картридж с подсветкой в такт событиям 22 декабря. Протокол взаимодействия и дамп этой ревизии пока не подтверждены. **THE 8**. На конец декабря планировалась отправка физических копий. Проверяемого нового дампа в просмотренных источниках нет. [Демонстрация GamesCare](https://x.com/GamesCareBRA/status/2135485561762898223) · [THE 8](https://the8-game.com/en/physical-edition)
+
+### 32X и Sega CD
+
+- **Rayman 32X**, полный релиз 13 декабря, версия 1.2 от 22 декабря. Образы 10 и 7 МиБ используют уже реализованный `mapper_32x_ssf_w`. Экспериментальный сокращённый вариант 4 МиБ (`AF07871D`) имеет заголовок `SEGA 32X`. В 10 МиБ есть переключение `RV` через `$A15107`, выбор банка 19 и запись в SRAM на нечётные адреса с `$200001`. Для дальнейшей проверки интересны загрузка слота и режимы MD+ и CD32X с собственным диском. [Образы](https://naibel.itch.io/rayman-32x) · [Изменения 1.2](https://naibel.itch.io/rayman-32x/devlog/1895651/rayman-32x-now-at-version-12-)
+- **Task Force 32X**, 24 декабря, версия 1.0.3 от 25 декабря. В архиве HTML-сборщик для двух собственных образов дискет Apple IIGS. Сохранение после зачистки зоны выполняет 68000 из рабочей RAM, пока SH-2 находятся в SDRAM. Код устанавливает `$A15107=1` и `$A130F1=1`, обращается к нечётным адресам `$200001–203FFF` и восстанавливает регистры. Сценарий для проверки сохранения и загрузки между зонами. [Сборщик](https://dejp1993.itch.io/task-force-32x) · [Код 6140a9ddc2d4](https://github.com/TedSpinks/task-force-32x/blob/6140a9ddc2d435db610d20f5c9850d28e0c9cdbc/engine/m68k/start.s#L149)
+- **Voltbreak** для Sega CD, 19 декабря, версия 1.7 от 26 декабря. Свободный ISO, 348 МБ. Для проверки ввода интересны шесть кнопок, Mode+X и второй игрок. **Dead Sector** beta 1.7, образ 215 МБ, цель для проверки Justifier. Оба образа остались на страницах авторов. [Voltbreak](https://retroreplay.itch.io/voltbreak/devlog/1912780/17) · [Dead Sector](https://bigstump81.itch.io/dead-sector)
+
+### Master System, Game Gear и SG-1000
+
+- **Toy Factory Panic 1.2.1**, 24 декабря. Оба образа по 512 КиБ, Sega mapper уже есть. SMS поддерживает совместную игру и 50/60 Гц, GG рассчитана на одного игрока. [Автор](https://yupikaie.itch.io/toy-factory-panic)
+- **Obake** для SG-1000, платный выпуск в октябре, обновление 19 декабря, демо на SMS Power 20 декабря. Демо 16 КиБ без переключения банков. [Автор](https://andrs-mc.itch.io/obake-sg1000) · [Демо](https://www.smspower.org/Homebrew/Obake-SG)
+- **Phantasy Star**, перевод 2.7 от 20 декабря. Добавлен португальский вариант и обновлён английский текст. Патч для японского оригинала. Из аппаратных особенностей важна совместимость расширенных сохранений в 8 КиБ SRAM. [Автор](https://www.smspower.org/forums/21329-PhantasyStar39thAnniversaryRetranslationUpdate) · [Код](https://github.com/maxim-zhao/psrp/commit/27ff4fc0a6d3f65d841c2d28e961b8866ffb1700)
+
+### Сравнение эмуляторов
+
+- **32X, подтверждённое расхождение с руководством Sega.** При `RV=1` чтение картриджа SH-2 должно ждать, пока 68000 освободит шину. BlastEm добавил приостановку и повтор чтения. У нас `src/core32x/bus.c:303` сохраняет бит, а `src/core32x/machine.c:170` вызывает `host.rom_read16` без ожидания. Проверка на синтетическом образе описана ниже. Для будущего исправления пригодна собственная реализация по руководству Sega внутри текущей шины. У BlastEm GPLv3. Дополнительный буфер ROM не требуется, стоимость синхронизации не измерена. [Sega, стр. 18](https://consolemods.org/wiki/images/e/e9/32X_Hardware_Manual_1994_Sega_text.pdf#page=18) · [BlastEm f4c2deae7a9a](https://www.retrodev.com/repos/blastem/rev/f4c2deae7a9a) · [Лицензия](https://www.retrodev.com/repos/blastem/file/tip/COPYING)
+- **PicoDrive, VDP.** При включении изображения в HBlank теперь заново читается список спрайтов даже без изменения SAT. В Road Rash II на кадре 121, строке 104 логотип EA даёт четыре спрайта вместо шести. В нашем `vdp_ctrl.c` есть приближение по времени включения, результат на этой строке не проверен. [ea492ccde64a](https://github.com/irixxxx/picodrive/commit/ea492ccde64acd11eb0e492001b9274d4d410d90)
+- **PicoDrive, 32X.** Изменена синхронизация двух SH-2 при IRQ, PWM и DMA. У нас есть `sync_peer` на обращениях к регистрам. Открытый вопрос — порядок событий при одновременном доступе обоих процессоров. [d4ca8f341fb2](https://github.com/irixxxx/picodrive/commit/d4ca8f341fb230ce1f778b95f855fd81d9fac910)
+- **Уже учтено.** Genesis Plus GX 20 декабря изменил период обновления шины 68000 с 128 до 126 тактов для OutRunners. В Kega Refusion есть отдельная коррекция фазы при 128 и закрытая проверка USA/JP. В jgenesis исправлен NMI сразу после EI на SMS. У нас `after_ei` ограничивает IRQ, а NMI обрабатывается отдельно. [GPX 42d453f56f55](https://github.com/ekeeke/Genesis-Plus-GX/commit/42d453f56f55d7e89c8867fefa0cd674d06a7260) · [Наш аудит OutRunners](outrunners-timing-audit.md) · [jgenesis 0c8b052428ef](https://github.com/jsgroth/jgenesis/commit/0c8b052428efc1567d902694ca8e70481edf4bf8)
+
+По состоянию на 26 декабря новых подтверждённых мапперов и дампов Firecore, Pico/Copera и MegaLD в просмотренных источниках не выявлено. В двух темах Emu-Land последние найденные сообщения датированы 26 октября и 11 июня. [Новые дампы 2](https://www.emu-land.net/forum/topic/novyye-dampy-2.72444/page-38) · [Дампинг](https://www.emu-land.net/forum/topic/damping-obsuzhdayem-delimsya-romami-svoikh-dampov.89840/page-5) · [SMS Power](https://www.smspower.org/Homebrew/RecentUploads)
+
+Ревизии просмотра — Genesis Plus GX `6f6d34f43e4b`, libretro GPX `5d0164bc3f67`, PicoDrive `ea492ccde64a`, libretro PicoDrive `dbdec263599e`, jgenesis `0c8b052428ef`, Gearsystem `113f02eb7983`, MiSTer SMS `bb77fbd8deca`, ares MD `b5f2943acbe0` и MS `6fd11e291fe3`, MAME `6800daf6809e` для `hash/megadriv.xml`, BlastEm `3d3f23d70170`.
+
+### Выполненные запуски 26 декабря
+
+Отчёты в `build/verification/compatibility-watch/2026-12-26/`. Linux, NTSC 59,92 Гц, ядро SHA-256 `777bff5c8ec42dd2662cfe7f36f3223a14ff587b2bc7c5713c77ea3362c6d8ba`. Для 32X выбран NTSC-U без Sega CD и MD+.
+
+| Образ | CRC32 и SHA-256 | Достигнутая сцена |
+| --- | --- | --- |
+| **Mega Sonic Kart, 32 МиБ** | `75694483` · `1db34c57923c6441838aa6120c8cb7433b7e7e9af48a7bcdb03f0d084111e46b` | 2250 кадров. Первая гонка, круг 1/3, таймер 0:17.31. |
+| **Rayman 32X 1.2, 10 МиБ** | `3DFC3788` · `e069503c58f74b8f8866032bcf9c86647a2900e27cc10ab0f522e4b16e0a29c6` | 3900 кадров. Создан слот, выбрана сложность, началось сюжетное вступление. Запись SRAM с кадра 3351. |
+| **Rayman 32X 1.2, 7 МиБ** | `F9F48DD2` · `bd0a60dc4ddb653299e535a38a9dfbde2e8966807add2a36f392b02c19f20e71` | 1800 кадров. Вступительная анимация. |
+| **Toy Factory Panic 1.2.1, SMS** | `515798D5` · `f081c476cea9b12812493ecbb1f1963fb8a0478070ac6c154a0b23b7a87fd49d` | 1200 кадров. Меню выбора сложности, звук. |
+| **Toy Factory Panic 1.2.1, GG** | `CA5BAED6` · `f2082c16448aa602c1edec2cd0dcd979e724808fdca987a90445a9a388590fec` | 1200 кадров. Меню выбора сложности, звук. |
+| **Obake, демо SG-1000** | `33526E9E` · `6f5e11cf57dc0c243febb7ec698fd7fbf35feb1cfbcd4bff9e184d7fa54b7cfe` | 1200 кадров. Игровой экран со счётом и таймером. |
+
+Синтетическая проверка `rv-read-probe.json` на основе `tests/sega32x_cache_tests.py`. 68000 из RAM записывает `$A15100=1`, задаёт RV через `$A15106`, затем снимает сброс через `$A15100=3`. Ведущий SH-2 из тестового загрузчика публикует маркер `1C0FFEE0` и читает 32 бита по `$22001800` в обход кэша. 68000 копирует `$A15120/$A15124/$A15106` в `$FF1000/$FF1004/$FF1008`. При RV=0 и RV=1 значение `12345678` получено уже в первом кадре. Во втором случае RV оставался равен 1 все четыре кадра. Это подтверждает отсутствие ожидания в данном сценарии. Сбой в конкретной игре пока не установлен.
+
+Приоритеты для пользователя — сохранение в Starflight II, повторное открытие слота Rayman 32X, сравнение версий MK Remastered и логотип EA в Road Rash II. Для будущей проверки ядра важны снятие RV во время чтения, оба SH-2, выборка инструкций и DMA.
