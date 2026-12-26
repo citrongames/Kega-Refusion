@@ -51,6 +51,12 @@ typedef struct {
     uint32_t prev[64], queued[64], extended[15];
     uint16_t loads, slots, tile[54], age[54], phase, stream_latch, stream_lane;
     PapMixer mix;
+    /* v4 extension. Values are relative to the emulated frame, never host time. */
+    uint32_t systick, fraction, stamp;
+    int32_t watchdog, restart, job_delay;
+    uint16_t arm, halted, scale_pending, scale_saved, ready, eligible;
+    uint8_t drawn[64];
+    uint16_t setup_jobs;
 } PapDevice;
 _Static_assert(sizeof(PapDevice) <= 4000 * sizeof(int), "Paprium state overflow");
 #define PAP (punchium_s.device)

@@ -26,6 +26,7 @@ static char error_str[1024];
 
 #include "bridge.h"
 #include <stdint.h>
+#include <stddef.h>
 #include <stdio.h>
 #include <math.h>
 #define FASTCALL
@@ -89,10 +90,25 @@ struct punchium_t
 } punchium_s;
 
 static int object_source = -1;
-static uint32 paprium_random(void) {
-    uint32 x = punchium_s.rng;
-    x ^= x << 13; x ^= x >> 17; x ^= x << 5;
-    return punchium_s.rng = x;
+/* The sound engine samples the cartridge's 24-bit down-counter. Keep
+ * fractional ticks between video frames. One emulated instant can cover
+ * several draws inside a single HLE command. */
+static unsigned pap_clock_hz(void) { return vdp_pal ? 53203424u : 53693175u; }
+
+static uint32_t pap_stamp(unsigned clocks)
+{
+    uint64_t ticks=(uint64_t)clocks*96000000+PAP.fraction;
+    return (PAP.systick+ticks/pap_clock_hz())&0xffffff;
+}
+
+static uint32 paprium_random(void)
+{
+    unsigned val=0xffffff-pap_stamp(m68k.cycles);
+    if ((punchium_s.rng>>8)==val)
+        punchium_s.rng=(val<<8)|((punchium_s.rng+1)&255);
+    else punchium_s.rng=val<<8;
+    val=(val-(punchium_s.rng&255))&0xffffff;
+    return val^(val<<16);
 }
 int paprium_active(void) { return (cart.special & HW_PUNCHIUM) != 0; }
 int paprium_cd_active(void) { return paprium_active() && system_hw==SYSTEM_MCD; }
@@ -476,103 +492,46 @@ static void punchium_decoder_copy(int mode)
 }
 
 #include "sprites.h"
-// Инициализация масштабирования графики (используется для эффектов).
-static void punchium_scaler_init(int arg)
+/* F4 stores the 64 x 64 picture as packed pixels in source order.
+ * The decoder returns words in the 68000 core's native layout. */
+static void punchium_scaler_init(void)
 {
-	int row, col, out;
-	static uint8 temp[0x800];
-
-#if DEBUG_MODE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Scaler_Init %02X - %04X %04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		arg,
-		*(uint16 *)(punchium_s.ram + 0x1E10), *(uint16 *)(punchium_s.ram + 0x1E12));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	int ptr = (*(uint16 *)(punchium_s.ram + 0x1E10) << 16) + *(uint16 *)(punchium_s.ram + 0x1E12);
+    unsigned address=pap_long(punchium_s.ram,0x1e10)&~1u;
     int saved=punchium_s.decoder_size;
-    punchium_decoder_type(ptr,temp,sizeof temp);
-    if (punchium_s.decoder_size!=sizeof temp) memset(temp,0,sizeof temp);
+    punchium_decoder_type(address,punchium_s.scaler_ram,sizeof punchium_s.scaler_ram);
+    int decoded=punchium_s.decoder_size;
     punchium_s.decoder_size=saved;
-
-
-	out = 0;
-
-	for( col = 0; col < 64; col++ ) {
-		for( row = 0; row < 64; row++ ) {
-			if( col & 1 )
-				punchium_s.scaler_ram[out] = temp[row*32 + (col/2)^1] & 0x0F;
-			else
-				punchium_s.scaler_ram[out] = temp[row*32 + (col/2)^1] >> 4;
-
-			out++;
-		}
-	}
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 2 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Scaler_Init %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
+    if (!decoded) PAP.error|=0x100;
+    for (int i=0;i<decoded;i+=2) {
+        uint8_t tmp=punchium_s.scaler_ram[i];
+        punchium_s.scaler_ram[i]=punchium_s.scaler_ram[i+1];
+        punchium_s.scaler_ram[i+1]=tmp;
+    }
 }
 
-// Применение масштабирования к графике (построчная обработка).
-static void punchium_scaler(int arg)
+static uint8_t pap_zoom_byte(unsigned pos)
 {
-	int row, col;
+    if (pos<0x800) return punchium_s.scaler_ram[pos];
+    if (pos<0x1000) return PAP.scale_backup[pos-0x800];
+    return 0;
+}
 
-	int left = *(uint16 *)(punchium_s.ram + 0x1E10);
-	int right = *(uint16 *)(punchium_s.ram + 0x1E12);
-	int scale = *(uint16 *)(punchium_s.ram + 0x1E14);
-	int ptr = *(uint16 *)(punchium_s.ram + 0x1E16);
-	if (!scale || ptr >= 64) return;
-	int step = 64 * 0x10000 / scale;
-	int ptr_frac = 0;
-
-#if DEBUG_SPRITE
-	snprintf(error_str, sizeof(error_str), "[%d] [%04X:%04X] DM Scaler %02X --  %04X %04X %04X %04X\n",
-		v_counter,
-		(m68k.prev_pc>>16)&0xffff, m68k.prev_pc&0xffff,
-		arg, *(uint16 *)(punchium_s.ram + 0x1E10), *(uint16 *)(punchium_s.ram + 0x1E12), *(uint16 *)(punchium_s.ram + 0x1E14), *(uint16 *)(punchium_s.ram + 0x1E16));
-	DEBUG_OUTPUT(error_str);
-#endif
-
-	for( col = 0; col < 128; col++ ) {
-		int base = (col & 4) ? 0x600 : 0x200;
-		int out = ((col / 8) * 64) + ((col & 2) / 2);
-
-		for( row = 0; row < 64; row += 2 ) {
-			if( (col >= left) && (col < right) && ptr < 64 ) {
-				if(col & 1)
-					punchium_s.ram[base + (out^1)] += punchium_s.scaler_ram[row*64 + ptr] & 0x0F;
-				else
-					punchium_s.ram[base + (out^1)] = punchium_s.scaler_ram[row*64 + ptr] << 4;
-			}
-			else if( (col & 1) == 0 )
-				punchium_s.ram[base + (out^1)] = 0;
-
-			out += 2;
-		}
-
-		if( (col >= left) && (col < right) && (ptr < 64) ) {
-			ptr_frac += 0x10000;
-
-			while( ptr_frac >= step ) {
-				ptr++;
-				ptr_frac -= step;
-			}
-		}
-	}
-
-#if DEBUG_MODE
-	if( punchium_cmd_count != 4 ) {
-		snprintf(error_str, sizeof(error_str), ">>  Scaler %d count\n", punchium_cmd_count);
-		DEBUG_OUTPUT(error_str);
-	}
-#endif
+static void punchium_scaler(void)
+{
+    /* F5 gives a 6-bit fractional step, not a destination width. Each
+     * stamp has four columns of byte pairs, split across two 1 KiB banks. */
+    unsigned first=pap_arg(0), last=pap_arg(1), step=pap_arg(2);
+    unsigned base=pap_arg(3)*32, phase=0;
+    memset(punchium_s.ram+0x200,0,0x800);
+    for (unsigned col=first;col+1<last && col<128;col+=2) {
+        unsigned a=base+(phase>>6)*32;
+        phase=(phase+step)&0xffff;
+        unsigned b=base+(phase>>6)*32;
+        phase=(phase+step)&0xffff;
+        unsigned dst=0x200+(col>>3)*64+((col&4)<<8)+((col>>1)&1);
+        for (unsigned i=0;i<32;i++)
+            punchium_s.ram[(dst+2*i)^1]=(pap_zoom_byte(a+i)&0xf0)|(pap_zoom_byte(b+i)&15);
+    }
 }
 
 // Чтение из SRAM (сохранения) в RAM.
@@ -673,6 +632,7 @@ static void punchium_boot(int arg)
     PAP.psg=pap_long(punchium_s.ram,0x1e1c);
 	punchium_decoder_type(punchium_sprite_ptr, punchium_obj_ram, sizeof(punchium_obj_ram));
 	object_source=punchium_sprite_ptr;
+    pap_object_init();
 	punchium_s.decoder_size = 0;
 
 #if DEBUG_MODE
@@ -795,8 +755,8 @@ void punchium_cmd(int data)
             else pap_slots(pap_arg(1));
             break;
         case 0xb6:
-            if (PAP.scale_open) memcpy(punchium_s.ram+0x200,PAP.scale_backup,0x800);
-            PAP.scale_open=0;
+            if (PAP.scale_saved) memcpy(punchium_s.ram+0x200,PAP.scale_backup,0x800);
+            PAP.scale_open=PAP.scale_saved=0;
             break;
 
 		case 0xDA: punchium_decoder(data); break;
@@ -804,11 +764,14 @@ void punchium_cmd(int data)
 		case 0xDF: punchium_sram_read(data); break;
 		case 0xE0: punchium_sram_write(data); break;
         case 0xf4:
-            if (!PAP.scale_open) memcpy(PAP.scale_backup,punchium_s.ram+0x200,0x800);
-            PAP.scale_open=1;
-            punchium_scaler_init(data);
+            if (!PAP.scale_saved) memcpy(PAP.scale_backup,punchium_s.ram+0x200,0x800);
+            PAP.scale_saved=PAP.scale_open=1;
+            punchium_scaler_init();
             break;
-		case 0xF5: punchium_scaler(data); break;
+		case 0xF5:
+            if (PAP.scale_open) punchium_scaler();
+            PAP.scale_pending=0;
+            break;
 
         default: break;
 	}
@@ -905,12 +868,14 @@ static int punchium_addr_test(uint32 address, int mode)
 }
 
 // Обработчики чтения из RAM (с эмуляцией регистров).
+static void punchium_init(void);
 #include "mailbox.h"
 static inline unsigned int FASTCALL punchium_r8(uint32 address)
 {
     if (address>=0x1fe4 && address<0x1fee)
         return (pap_status(address&~1u)>>((address&1) ? 0 : 8))&255;
     if (address>=0xc000) {
+        if (PAP.deadline) pap_service(m68k.cycles);
         unsigned lane=1+(address&1);
         if (PAP.stream_lane && PAP.stream_lane!=lane) PAP.stream_lane=0;
         else if (pap_streaming(address)) {
@@ -940,6 +905,7 @@ static inline unsigned int FASTCALL punchium_r16(uint32 address)
 {
     if (address>=0x1fe4 && address<0x1fee) return pap_status(address);
     if (address>=0xc000) {
+        if (PAP.deadline) pap_service(m68k.cycles);
         PAP.stream_lane=0;
         if (pap_streaming(address)) return pap_read_stream();
     }
@@ -1035,7 +1001,7 @@ static void punchium_map()
 }
 
 // Первичная инициализация: настройка памяти, загрузка указателей на ресурсы (музыка, SFX, спрайты), патчинг ROM.
-static void punchium_init()
+static void punchium_init(void)
 {
     skip_boot1=1; punchium_tmss=1; punchium_cmd_count=0;
     pap_tables_init();
@@ -1058,6 +1024,7 @@ static void punchium_init()
     PAP.psg=pap_long(cart.rom,0x1005c);
     PAP.pan[0]=PAP.pan[1]=PAP.pan_target[0]=PAP.pan_target[1]=128;
     PAP.slots=53;
+    PAP.eligible=53;
     punchium_wave_ptr=pap_long(cart.rom,ptr+0x774);
     punchium_sfx_ptr=pap_long(cart.rom,ptr+0x778);
     punchium_sprite_ptr=pap_long(cart.rom,0x10014);
@@ -1065,6 +1032,7 @@ static void punchium_init()
 
 	punchium_decoder_type(punchium_sprite_ptr, punchium_obj_ram, sizeof(punchium_obj_ram));
 	object_source=punchium_sprite_ptr;
+    pap_object_init();
 	punchium_s.decoder_size = 0;
 
     /* The game and the mini-game see different instrument windows.
@@ -1079,7 +1047,7 @@ static void punchium_init()
     PAP_WORD(0x1ff0)=PAP_WORD(0x1ff2)=0x8000;
 
 
-	punchium_s.rng=0x6d2b79f5U;
+	PAP.arm=1;
 	PAP.mix.cursor=160;
 
 
@@ -1105,7 +1073,7 @@ static void punchium_reset()
  * them in every rewind snapshot; reconstruct only when its source changes. */
 static int punchium_context_save(uint8 *state) {
     int extra[9]={skip_boot1,punchium_tmss,punchium_cmd_count,punchium_music_ptr,
-        punchium_wave_ptr,punchium_sfx_ptr,punchium_tile_ptr,punchium_sprite_ptr,3};
+        punchium_wave_ptr,punchium_sfx_ptr,punchium_tile_ptr,punchium_sprite_ptr,4};
     memcpy(state,&punchium_s,sizeof(punchium_s));
     memcpy(state+sizeof(punchium_s),extra,sizeof(extra));
     return sizeof(punchium_s)+sizeof(extra);
@@ -1120,9 +1088,27 @@ static int punchium_context_load(uint8 *state) {
     if (object_source!=punchium_sprite_ptr) {
         const int size=punchium_s.decoder_size;
         punchium_decoder_type(punchium_sprite_ptr,punchium_obj_ram,sizeof(punchium_obj_ram));
-        object_source=punchium_sprite_ptr;punchium_s.decoder_size=size;
+        object_source=punchium_sprite_ptr;
+        pap_object_init();
+        punchium_s.decoder_size=size;
     }
     punchium_map();
+    if (extra[8]<4) {
+        memset(&PAP.systick,0,sizeof PAP - offsetof(PapDevice,systick));
+        PAP.scale_saved=PAP.scale_open;
+        PAP.eligible=PAP.slots;
+        PAP.arm=1;
+        for (unsigned i=0;i<64;i++) PAP.drawn[i]=PAP.prev[i]!=0;
+        /* v3 stored unpacked transposed pixels. Restore the packed source. */
+        if (PAP.scale_open) {
+            uint8_t raw[2048];
+            for (int row=0;row<64;row++)
+                for (int x=0;x<32;x++)
+                    raw[row*32+x]=(punchium_s.scaler_ram[x*128+row]<<4) |
+                                   punchium_s.scaler_ram[x*128+64+row];
+            memcpy(punchium_s.scaler_ram,raw,sizeof raw);
+        }
+    }
     if (extra[8]<3) {
         /* Previous states encoded effects as raw ROM cursors and had only
          * a mono delay tap. Do not reinterpret those bytes as new voices. */
@@ -1142,13 +1128,17 @@ static int punchium_context_load(uint8 *state) {
         memset(&PAP,0,sizeof PAP);
         PAP.programs=pap_long(cart.rom,0x10058);
         PAP.psg=pap_long(cart.rom,0x1005c);
-        PAP.slots=53;
+        PAP.slots=PAP.eligible=53;
+        PAP.arm=1;
         pap_volume(0,punchium_s.music_volume&255,0);
         pap_volume(1,punchium_s.sfx_volume&255,0);
         if (punchium_s.music_track) punchium_music(128|punchium_s.music_track);
         PAP.initialized=1;
     } else {
-        if (PAP.count>15 || PAP.slots>53 || (unsigned)PAP.packet_len>sizeof PAP.packet ||
+        if (pap_full(0) || PAP.setup_jobs>PAP.count || PAP.arm>40 ||
+            PAP.watchdog<0 || PAP.watchdog>=pap_delay(102103750) ||
+            (unsigned)PAP.restart>pap_delay(300000000) || (unsigned)PAP.job_delay>100000000 ||
+            (unsigned)PAP.deadline>100000000 || PAP.slots>53 || PAP.eligible>53 || (unsigned)PAP.packet_len>sizeof PAP.packet ||
             (unsigned)PAP.dac_count>sizeof PAP.dac || (unsigned)PAP.length>sizeof punchium_s.music_ram ||
             PAP.mix.cursor>160 || PAP.mix.resume>=26 || PAP.mix.last_msg>=sizeof PAP.packet) {
             memset(&PAP,0,sizeof PAP);

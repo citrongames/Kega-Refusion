@@ -83,7 +83,7 @@ void punchium_audio(int cycles)
     int gain=(kega_debug_audio_mask & (UINT64_C(1)<<37)) ? 0 : kega_debug_audio_gain[37];
     for (int i=0;i<samples;i++) {
         int l=0,r=0;
-        if (!(punchium_s.audio_flags&1)) {
+        if (!PAP.halted && !(punchium_s.audio_flags&1)) {
             if (PAP.mix.cursor>=160) {
                 pap_mix_block(PAP.mix.buffer,0);
                 PAP.mix.cursor=0;

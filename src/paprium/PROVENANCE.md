@@ -78,3 +78,43 @@ ordinary games retain their existing state size and identity.
 
 Paprium's HLE reset explicitly resets PSG/FM and clears audio resamplers,
 preventing a minigame PSG tone from surviving into the main game.
+
+## DATENMEISTER timing and graphics
+
+Both ports use the same cartridge command queue. The 24-bit timer, boot
+polls, decoder deadlines and watchdog use emulated Mega Drive clocks.
+The CPU unpack cost is estimated from the [timing census](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/firmware/docs/CENSUS.md).
+A hardware unpack can acknowledge immediately. A song load uses the
+unpacked module length. These are command-level estimates. The PAL boot
+window has not been measured independently on a physical cartridge.
+
+The [sprite engine notes](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/firmware/core/sprite/README.md)
+and [scaler notes](https://github.com/thekoalakoa/paprium-pocket/blob/v0.3.0/firmware/core/zoom/README.md)
+informed the tile replacement order, animation holds, sprite links and
+packed zoom samples. The Mega Drive VDP still consumes the DMA descriptors.
+Snapshot v4 uses the cartridge's existing reservation for timer state,
+slot eligibility, queued work and drawing flags. The core converts v3
+scaler data on load. A v3 snapshot cannot recover elapsed timer phase
+that the previous core never recorded.
+
+Run `python3 -B tests/paprium_tests.py build/linux/core/genesis_plus_gx_libretro.so`
+to exercise both command ports with an original 68000 fixture. It checks
+time measurements, busy and reset transitions, save and restore, cache
+pressure, sprite overflow and packed zoom without a commercial ROM.
+
+### Local checks against the preceding core
+
+With a local copy of Paprium, a 10,500-frame input run and a 180-frame
+save replay covered the minigame, reset and first fights. Separate scene
+tests selected stages in work RAM and adjusted health in the test
+process. They covered Aquaworld through completion, The Vault including
+the rooftop fight from a v3 core snapshot, Sanophix Labs and The Solarium.
+In The Solarium the game submitted 81 sprites. Restoring a snapshot from
+20 frames before that event reproduced 200 frames of video and audio.
+This was a focused check of the cartridge paths, not a full playthrough.
+No stage or health changes are part of the emulator.
+
+Video and audio matched the preceding core (54aa25f) for 1,500 frames
+per game in OutRunners (Japan, 59.92 Hz, car select), Sonic the Hedgehog
+(USA/Europe, 59.92 Hz, Green Hill) and Mega Bomberman (Europe, 49.70 Hz,
+title screen).

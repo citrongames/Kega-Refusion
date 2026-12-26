@@ -5,6 +5,8 @@
 static struct {
     uint8_t wave[4096], psg[2048], *samples;
     uint32_t length, address, wave_src, psg_src;
+    uint32_t module_address[64];
+    uint16_t module_size[64];
 } pap_bank;
 
 static uint32_t pap_long(const uint8_t *base, unsigned pos)
@@ -344,6 +346,25 @@ static void pap_stop(void)
     punchium_s.music_section = 0;
     memset(punchium_s.music,0,sizeof punchium_s.music);
     punchium_s.music_track=0;
+}
+
+/* Measure the unpacked module length on first use without replacing
+ * the playing song before the 8C job completes. Derived, not saved. */
+static unsigned pap_module_size(unsigned track)
+{
+    unsigned base=punchium_music_ptr;
+    if (!track || track>62 || base>=cart.romsize || cart.romsize-base<4*(track+1)) return 0;
+    unsigned src=pap_long(cart.rom,base+track*4);
+    if (!src || src>=cart.romsize-base) return 0;
+    if (pap_bank.module_address[track]!=base+src) {
+        uint8_t buffer[sizeof punchium_s.music_ram];
+        int saved=punchium_s.decoder_size;
+        punchium_decoder_type(base+src,buffer,sizeof buffer);
+        pap_bank.module_size[track]=punchium_s.decoder_size;
+        pap_bank.module_address[track]=base+src;
+        punchium_s.decoder_size=saved;
+    }
+    return pap_bank.module_size[track];
 }
 
 static void punchium_music(int data)

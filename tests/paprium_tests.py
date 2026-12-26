@@ -35,7 +35,170 @@ def add_audio_data(rom):
     rom[0x40100:0x40100 + len(stream)] = stream
 
 
-def audio_checks(core, ram):
+def add_graphics_data(rom):
+    def pack(offset, data):
+        block = bytearray([0x80])
+        for pos in range(0, len(data), 63):
+            part = data[pos:pos + 63]
+            block.extend([len(part)])
+            block.extend(part)
+        block.append(0)
+        rom[offset:offset + len(block)] = block
+
+    # Stored in the word order expected by the local 68000 core.
+    objects = bytearray(256)
+    struct.pack_into("<III", objects, 0, 2, 12, 16)
+    struct.pack_into("<IIII", objects, 12, 0xffffffff, 32, 40, 0xffffffff)
+    struct.pack_into("<IIII", objects, 32, 0x02000040, 32, 0x01000060, 40)
+    objects[65] = 2
+    objects[97] = 1
+    for pos, tile in [(66, 1), (74, 2), (98, 3)]:
+        struct.pack_into("<4BHH", objects, pos, 0, 8, 8, 0x9f, tile, 0)
+    objects[101] = 0x8f  # Block 3 should replace the related block 2.
+    objects[::2], objects[1::2] = objects[1::2], objects[::2]
+    pack(0x50000, objects)
+    for i in range(1, 4):
+        struct.pack_into(">I", rom, 0x60000 + i * 4, i * 1024)
+        pack(0x60000 + i * 1024, bytes([i]) * 512)
+    pack(0x70000, bytes((row * 17 + x) & 255 for row in range(64) for x in range(32)))
+
+
+def graphics_checks(core, base, word, post):
+    def write(addr, val):
+        ctypes.c_uint16.from_address(base + addr).value = val
+
+    # Two distinct destinations and independent pixels from packed rows.
+    write(0x200, 0xbeef)
+    post(0xf500, 0, 128, 32, 0)
+    assert word(0x200) == 0xbeef
+    post(0xf400, 7, 0)
+    post(0xf500, 0, 128, 32, 0)
+    assert word(0x200) == 0x0011 and word(0x600) == 0x2233
+    assert word(0x202) == 0x0112
+    post(0xf500, 4, 12, 64, 1)
+    assert word(0x200) == 0 and word(0x600) == 0x1234 and word(0x240) == 0x5678
+    post(0xb600)
+    assert word(0x200) == 0xbeef
+
+    def begin(count, budget):
+        for i, val in enumerate([0, budget, 0x110, 0, count, 1]):
+            write(0x1f10 + i * 2, val)
+        post(0xae00)
+
+    def obj(anim):
+        for i, val in enumerate([anim, 0, 0x8001, 0, 0, 1, 160, 168]):
+            write(0xf80 + i * 2, val)
+
+    post(0xb000)
+    post(0xec00, 0, 2)
+    obj(0)
+    # A two-block pose needs two pre-loads. A miss cannot advance the
+    # animation just because the only remaining slot is protected.
+    begin(0, 0x110)
+    post(0xad00)
+    assert word(0x1f1a) == 0 and word(0x1f18) == 0
+    assert word(0x1f10) == 0x110 and word(0x140a) == 0x9660
+    post(0xaf00)
+    assert word(0x1f16) == 3 and word(0x1f10) == 0x110 + 20 + 72
+    begin(0, 0x110)
+    post(0xad00)
+    assert word(0x1f18) == 0 and word(0x1f10) == 0x110
+    post(0xaf00)
+    begin(0, 0x110)
+    post(0xad00)
+    assert word(0x1f18) == 2 and word(0x1f10) == 0
+    assert word(0xb04) == 16 and word(0xb0c) == 32
+    post(0xaf00)
+    # No free slot and no DMA budget. A restart can repeat the previous
+    # image, but the new one has not yet been drawn.
+    obj(1)
+    write(0xf84, 1)
+    begin(0, 0)
+    post(0xad00)
+    assert word(0x1f18) == 2 and word(0x1f1a) == 0
+    post(0xaf00)
+    begin(0, 0x110)
+    post(0xad00)
+    assert word(0x1f18) == 1 and word(0x1f1a) == 1
+    assert word(0xb04) == 32
+    post(0xaf00)
+    post(0xb000)
+    post(0xec00, 0, 1)
+    obj(0)
+    for expected in [0x110, 0]:
+        begin(0, 0x110)
+        post(0xad00)
+        assert word(0x1f18) == 0 and word(0x1f1a) == 0
+        assert word(0x1f10) == expected
+        post(0xaf00)
+
+    # AF02 uses two lists. Each hardware link starts at zero after the
+    # first 14 entries are removed. Check both alternations and the stash.
+    ends = []
+    for _ in range(2):
+        begin(101, 0)
+        for i in range(101):
+            write(0xb00 + i * 8, i)
+            write(0xb02 + i * 8, 0x500 + i + 1)
+        post(0xaf02)
+        assert word(0x1f1c) == 1 and word(0x1f16) == 2
+        assert word(0x1f20) == 14 and word(0x1f22) == 0x501
+        assert word(0x1402) == 0x9308 and word(0x1412) == 0x9338
+        assert word(0xb02 + 93 * 8) == 0x500
+        ends.append(word(0xb00 + 93 * 8))
+    assert sorted(ends) == [93, 100]
+    begin(88, 0)
+    post(0xaf01)
+    assert word(0x1f1c) == 0 and word(0x1f16) == 1
+    assert not word(0xb02 + 79 * 8) & 127
+
+
+def timer_checks(core, ram, post):
+    def status(offset=16):
+        return ctypes.c_uint16.from_address(ram + offset).value
+
+    post(0x8300)
+    post(0x8301)
+    assert not status() & 0x200
+    post(0x8303)  # Only two frames elapsed since the stamp.
+    assert status() & 0x200
+    post(0x8300)
+    core.frame()
+    post(0x8302)
+    assert not status() & 0x200
+    post(0x8300)
+    for _ in range(10):
+        core.frame()
+    post(0x830b)  # Eleven NTSC frames wrap the 24-bit timer.
+    assert status() & 0x200
+    post(0x810e)
+    post(0x9494)
+    for _ in range(220):
+        core.frame()
+    assert status(24) != 0x4200
+    pending = core.save()
+    for _ in range(25):
+        core.frame()
+    assert status(24) == 0x4200
+    assert core.restore(core.save())
+    core.frame()
+    assert status(24) == 0x4200
+    assert core.restore(pending)
+    post(0x9494)
+    for _ in range(30):
+        core.frame()
+    assert status(24) != 0x4200
+    post(0x8110)
+    post(0x9494)
+    for _ in range(244):
+        core.frame()
+    assert status(24) == 0
+    for _ in range(20):
+        core.frame()
+    assert status(24) == 4
+
+
+def command_checks(core, ram):
     # $FF0100 is the test ROM's request word. All commands go through
     # the 68000, including the frame tick.
     base = core.base + core.syms["punchium_s"]
@@ -88,6 +251,10 @@ def audio_checks(core, ram):
         assert len(set(ctypes.string_at(base + 0x1880, count))) == 1
 
 
+    graphics_checks(core, base, word, post)
+    timer_checks(core, ram, post)
+
+
 def cartridge():
     rom = bytearray(0x800000)
     struct.pack_into(">II", rom, 0, 0xffff00, 0x10100)
@@ -96,6 +263,7 @@ def cartridge():
     rom[0x1f0] = ord("U")
     rom[0x20000:0x20007] = bytes.fromhex("80 04 11 22 33 44 00")
     add_audio_data(rom)
+    add_graphics_data(rom)
     program = bytearray()
 
     def put(address, value):
@@ -122,6 +290,9 @@ def cartridge():
     put(0x1e12, 2)
     put(0x1e14, 0)
     put(0x1fea, 0xda02)
+    observe(0x1fe6, 20)
+    # BTST #6,$1FE6 / BNE.S until the decoder releases the busy bit.
+    program.extend(struct.pack(">HHIH", 0x0839, 6, 0x1fe6, 0x66f6))
     observe(0x1fe4, 8)
     observe(0xc000, 10)
     observe(0xc002, 12)
@@ -132,6 +303,8 @@ def cartridge():
         put(address, 0)
     put(0x1e10, 4)  # WMMM table at $40000
     put(0x1e20, 3)  # SFX bank at $30000
+    put(0x1e24, 5)
+    put(0x1e28, 6)
     put(0x1fea, 0xc600)
     put(0x1e10, 0xbeef)
     put(0x1e12, 0x800)
@@ -144,18 +317,22 @@ def cartridge():
 
     def branch_back(opcode):
         displacement = top - len(program) - 2
-        assert -128 <= displacement < 0
-        program.extend(struct.pack(">Bb", opcode, displacement))
+        assert -32768 <= displacement < 0
+        program.extend(struct.pack(">BBh", opcode, 0, displacement))
 
     observe(0x1fe6, 16)
     observe(0x1200, 18)
+    observe(0x1fe4, 24)
     program.extend(struct.pack(">HI", 0x4a79, 0xff0100))  # TST.W request
-    branch_back(0x67)  # BEQ.S
+    branch_back(0x67)  # BEQ.W
     for offset in range(0, 10, 2):
         program.extend(struct.pack(">HII", 0x33f9, 0xff0102 + offset, 0x1e10 + offset))
+    # Post the frame tick through port A, as the game does.
+    program.extend(struct.pack(">HHI", 0x0c79, 0x9494, 0xff0100))
+    program.extend(struct.pack(">HHIIH", 0x660c, 0x33f9, 0xff0100, 0x1fec, 0x600a))
     program.extend(struct.pack(">HII", 0x33f9, 0xff0100, 0x1fea))
     put(0xff0100, 0)
-    branch_back(0x60)  # BRA.S
+    branch_back(0x60)  # BRA.W
     rom[0x10100:0x10100 + len(program)] = program
     return bytes(rom)
 
@@ -183,7 +360,8 @@ def run(path):
             for _ in range(55):
                 core.frame()
             assert results() == expected + (0x8000, 0x5678), results()
-        audio_checks(core, ram)
+        assert ctypes.c_uint16.from_address(ram + 20).value == 0xc000
+        command_checks(core, ram)
     finally:
         core.close()
 
