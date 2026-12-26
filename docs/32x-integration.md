@@ -74,7 +74,9 @@ The writable 68000 HINT vector at $70–$73 starts at zero with either a supplie
 
 FM ownership already applied to VDP/palette registers and now also gates framebuffer writes from the MD/Z80 and both SH2s, including overwrite aliases and DMA through the SH2 write path. Unauthorized writes do not mutate memory or flush the renderer. The check uses the existing synchronization; no per-store peer synchronization, wait loop, allocation or extra buffer is added. SH2 framebuffer stores now calculate their timestamp only when a watched-bank render callback needs it; the conversion is read-only and the callback still runs before the mutation. The register descriptions and independent ares implementation support the functional gate; the manual's bus-timing sections also describe waiting, so exact blocked-access timing still needs a physical trace. Undefined reads are unchanged.
 
-Only attached 32X/CD32X receives the `32x-irq-v2` deterministic compatibility suffix. Native-state layouts and readers are unchanged; older recordings retain the advisory mismatch policy. See [accuracy evidence](mega-drive-accuracy.md) for the complete measured scope.
+When the 68000 sets RV ($A15107 bit 0), SH2 cartridge transfers wait for release. Both CPUs can still execute from SDRAM and resident cache lines. The bus publishes RV on control writes, power and state restore. While RV is set, the interpreter checks fetch and data addresses before committing an instruction, including delay slots. This keeps direct DRC accesses and folded literals from bypassing the wait. DMA retains its remaining count and resumes on release. Debugger peeks stay independent of CPU execution. See [Sega 32X Hardware Manual, ROM access](https://consolemods.org/wiki/images/e/e9/32X_Hardware_Manual_1994_Sega_text.pdf#page=18) and `test_cart_wait` in `tests/core32x_machine_tests.c`.
+
+Only attached 32X/CD32X receives the `32x-irq-v2-rv-v1` deterministic compatibility suffix. Native-state layouts and readers are unchanged; older recordings retain the advisory mismatch policy. See [accuracy evidence](mega-drive-accuracy.md) for the complete measured scope.
 
 ## Remaining limits
 

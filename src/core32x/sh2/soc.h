@@ -68,6 +68,7 @@ void kega_sh2_soc_write32(KegaSh2Soc *, uint32_t, uint32_t);
 void kega_sh2_soc_advance(KegaSh2Soc *, uint64_t target);
 uint64_t kega_sh2_soc_next_deadline(const KegaSh2Soc *, uint64_t now);
 uint64_t kega_sh2_soc_now(const KegaSh2Soc *);
+void kega_sh2_soc_cart_changed(KegaSh2Soc *);
 void kega_sh2_soc_dreq(KegaSh2Soc *, unsigned channel);
 /* Event-driven request: uses this event time, never an unrelated CPU lead. */
 void kega_sh2_soc_dreq_at(KegaSh2Soc *, unsigned channel, uint64_t now);

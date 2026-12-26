@@ -51,6 +51,12 @@ static void bus_changed(void *p,unsigned c,unsigned flags,uint32_t a,uint64_t t)
 {
     Kega32xMachine *m=p;
     unsigned i;
+    if (a == 6 && (flags & KEGA32X_MAP_CHANGED)) {
+        for (i=0;i<2;i++) {
+            kega_sh2_set_cart_reserved(m->cpu[i], m->bus.s.regs[3] & 1);
+            kega_sh2_soc_cart_changed(m->soc[i]);
+        }
+    }
     if (flags&KEGA32X_RESET_RELEASED) {
         for (i=0;i<2;i++) {
             kega_sh2_reset(m->cpu[i]);
@@ -397,6 +403,7 @@ void kega32x_machine_power_reset(Kega32xMachine *m,int pal,int no_cart)
     kega32x_bus_power(&m->bus,&m->memory,&bh,pal,no_cart);
     kega32x_pwm_power(&m->pwm,&ph,0);
     for(i=0;i<2;i++) {
+        kega_sh2_set_cart_reserved(m->cpu[i], false);
         memset(kega_sh2_native(m->cpu[i])->data_array,0,0x1000);
         kega_sh2_reset(m->cpu[i]);
         kega_sh2_soc_reset(m->soc[i],0);
@@ -526,6 +533,7 @@ int kega32x_machine_set_state(Kega32xMachine *m,const Kega32xMachineState *state
     m->memory=state->memory;m->bus.s=s->bus;m->now=s->now;
     for(i=0;i<2;i++)m->epoch_sh2[i]=s->epoch_sh2[i];
     for(i=0;i<2;i++) {
+        kega_sh2_set_cart_reserved(m->cpu[i], s->bus.regs[3] & 1);
         /* SoC restore may refresh the internal IRQ input. Restore CPU last to
            retain its exact pending/test-IRQ architecture at this boundary. */
         okay=kega_sh2_soc_set_state(m->soc[i],&s->soc[i]);assert(okay);

@@ -1,4 +1,5 @@
 #include "core32x/machine.h"
+#include "core32x/state.h"
 #include "core32x/gpx/bootrom.h"
 #ifdef KEGA_SH2_DRC
 #include "core32x/sh2/drc.h"
@@ -253,9 +254,112 @@ static int test_bus_access_timing(bool drc)
     return 0;
 }
 
+/* Run the same bus contention cases with or without a translator. The
+ * 68000 only toggles RV between slices, exactly like the board bridge. */
+static int test_cart_wait(bool drc)
+{
+    uint8_t cart[0x400]={0}, mb[2048]={0}, sb[1024]={0};
+    put32(cart,0x100,0x12345678);
+    put32(cart,0x110,0x12345679);
+    put32(cart,0x118,0x22000200); /* External IRL12 */
+    put16(cart,0x200,0x7701); /* ADD #1,R7 */
+    put16(cart,0x202,0xaffe);put16(cart,0x204,9);
+    Kega32xMachineHost host={.userdata=cart,.rom_read16=cart_word};
+    Kega32xMachine *m=kega32x_machine_create(&host,mb,sizeof(mb),sb,sizeof(sb),0,0);
+    CHECK(m);
+    Kega32xBus *b=kega32x_machine_bus(m);
+    kega32x_bus_write16(b,KEGA32X_M68K,0,3,0);
+#ifdef KEGA_SH2_DRC
+    if(drc) CHECK(kega_sh2_drc_enable(kega32x_machine_cpu(m,0),kega32x_machine_cpu(m,1)));
+    else kega_sh2_drc_disable();
+#else
+    CHECK(!drc);
+#endif
+    /* SDRAM code keeps running up to a load in the branch delay slot. */
+    const uint16_t code[]={0x7301,0xa002,0x6016,0x7401,0x7401,0x7501,0xaffe,9};
+    for (unsigned i=0;i<sizeof(code)/sizeof(code[0]);i++)
+        kega32x_machine_write(m,0,0x06000000+i*2,code[i],2);
+    KegaSh2State s;
+    for (unsigned i=0;i<2;i++) {
+        KegaSh2 *cpu=kega32x_machine_cpu(m,i);
+        CHECK(kega_sh2_get_state(cpu,&s));
+        s.pc=0x06000000;s.r[1]=0x22000100;
+        CHECK(kega_sh2_set_state(cpu,&s));
+    }
+    kega32x_bus_write8(b,KEGA32X_M68K,7,1,0);
+    /* DMA has no cache. No bus read or transfer completion until release. */
+    kega32x_machine_write(m,0,0xffffff80,0x02000110,4);
+    kega32x_machine_write(m,0,0xffffff84,0x06000200,4);
+    kega32x_machine_write(m,0,0xffffff88,1,4);
+    kega32x_machine_write(m,0,0xffffff8c,0xa01,4);
+    kega32x_machine_write(m,0,0xffffffb0,1,4);
+    kega32x_machine_run_until(m,1000);
+    Kega32xMachineState *saved=malloc(sizeof(*saved));
+    CHECK(saved && kega32x_machine_get_state(m,saved));
+    for (int pass=0;pass<2;pass++) {
+        if (pass) CHECK(kega32x_machine_set_state(m,saved));
+        kega32x_machine_run_until(m,2000);
+        CHECK(kega32x_machine_read(m,0,0x06000200,4)==0);
+        for (unsigned i=0;i<2;i++) {
+            CHECK(kega_sh2_get_state(kega32x_machine_cpu(m,i),&s));
+            CHECK(s.delay==0x06000004 && s.pc==0x0600000a);
+            CHECK(!s.r[0] && s.r[1]==0x22000100 && s.r[3]==1 && !s.r[5]);
+        }
+        kega32x_bus_write16(b,KEGA32X_M68K,6,0,2000);
+        kega32x_machine_run_until(m,3000);
+        CHECK(kega32x_machine_read(m,0,0x06000200,4)==0x12345679);
+        for (unsigned i=0;i<2;i++) {
+            CHECK(kega_sh2_get_state(kega32x_machine_cpu(m,i),&s));
+            CHECK(s.r[0]==0x12345678 && s.r[1]==0x22000104);
+            CHECK(s.r[3]==1 && !s.r[4] && s.r[5]==1);
+        }
+    }
+    free(saved);
+    /* A resident cartridge line still serves reads. A cache miss or
+     * uncached fetch must wait until the bus is released. */
+    KegaSh2 *cpu=kega32x_machine_cpu(m,0);
+    CHECK(kega_sh2_get_state(cpu,&s));
+    s.pc=0x06000000;s.r[1]=0x02000100;s.peri_regs[0x90/4]=0x100;
+    CHECK(kega_sh2_set_state(cpu,&s));
+    CHECK(kega_sh2_run(cpu,64));
+    CHECK(kega_sh2_get_state(cpu,&s) && s.r[0]==0x12345678);
+    put32(cart,0x100,0x8899aabb);
+    kega32x_bus_write8(b,KEGA32X_M68K,7,1,3200);
+    s.pc=0x06000000;s.r[1]=0x02000100;s.r[0]=0;
+    CHECK(kega_sh2_set_state(cpu,&s) && kega_sh2_run(cpu,64));
+    CHECK(kega_sh2_get_state(cpu,&s) && s.r[0]==0x12345678);
+    s.pc=0x06000000;s.r[1]=0x02000110;s.r[0]=0;
+    CHECK(kega_sh2_set_state(cpu,&s) && kega_sh2_run(cpu,64));
+    CHECK(kega_sh2_get_state(cpu,&s) && !s.r[0] && s.r[1]==0x02000110);
+    kega32x_bus_write8(b,KEGA32X_M68K,7,0,3500);
+    CHECK(kega_sh2_run(cpu,64) && kega_sh2_get_state(cpu,&s) && s.r[0]==0x12345679);
+    s.pc=0x22000200;
+    CHECK(kega_sh2_set_state(cpu,&s));
+    kega32x_bus_write8(b,KEGA32X_M68K,7,1,3800);
+    CHECK(kega_sh2_run(cpu,64) && kega_sh2_get_state(cpu,&s) && !s.r[7]);
+    kega32x_bus_write8(b,KEGA32X_M68K,7,0,4000);
+    CHECK(kega_sh2_run(cpu,64) && kega_sh2_get_state(cpu,&s) && s.r[7]==1);
+    /* A vector in cartridge space must wait before pushing PC or SR. */
+    s.pc=0x0600000c;s.vbr=0x22000000;s.sr=0;s.r[15]=0x06000400;
+    CHECK(kega_sh2_set_state(cpu,&s) && kega_sh2_set_irq(cpu,12));
+    kega32x_bus_write8(b,KEGA32X_M68K,7,1,4200);
+    CHECK(kega_sh2_run(cpu,64) && kega_sh2_get_state(cpu,&s));
+    CHECK(s.r[15]==0x06000400 && s.pc==0x0600000c && s.r[7]==1);
+    kega32x_bus_write8(b,KEGA32X_M68K,7,0,4400);
+    CHECK(kega_sh2_run(cpu,64) && kega_sh2_get_state(cpu,&s));
+    CHECK(s.r[15]==0x060003f8 && kega_sh2_run(cpu,64) && kega_sh2_get_state(cpu,&s));
+    CHECK(s.r[15]==0x060003f8 && s.r[7]==2);
+    kega32x_machine_destroy(m);
+    return 0;
+}
+
 int main(void)
 {
     CHECK(cart_boot_checksum() == 0);
+    CHECK(test_cart_wait(false) == 0);
+#ifdef KEGA_SH2_DRC
+    CHECK(test_cart_wait(true) == 0);
+#endif
     CHECK(test_framebuffer_ownership(false)==0);
     CHECK(test_bus_access_timing(false)==0);
 #ifdef KEGA_SH2_DRC

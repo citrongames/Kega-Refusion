@@ -218,6 +218,10 @@ static unsigned dma_units(const KegaSh2Soc *c, unsigned ch) {
 }
 static bool dma_request(const KegaSh2Soc *c, unsigned ch) {
     unsigned control = get32(c, 0x18c + ch * 16);
+    /* DMA always goes to the external bus, even for cached addresses. */
+    if (__builtin_expect(kega_sh2_cart_reserved(c->cpu), 0) &&
+        (kega_sh2_cart_address(get32(c, 0x180 + 16 * ch)) ||
+         kega_sh2_cart_address(get32(c, 0x184 + 16 * ch)))) return false;
     if (control & DMA_AR) return true;
     if (get8(c, 0x71 + ch) & 3) return false; /* SCI DMA not connected. */
     if (fifo_dma(c, ch))
@@ -537,6 +541,13 @@ void kega_sh2_soc_advance(KegaSh2Soc *c, uint64_t target) {
     if (work == 4) for (unsigned ch = 0; ch < 2; ++ch)
         if (c->s.dma_due[ch] <= target) c->s.dma_due[ch] = add_time(target, dma_units(c, ch) * 2);
     c->advancing = false; notify(c);
+}
+/* Suspend the deadline, retaining counts and request tokens. Republish
+ * on release even if timer-only execution would skip the next poll. */
+void kega_sh2_soc_cart_changed(KegaSh2Soc *c) {
+    if (!c || !(c->s.dma_active[0] || c->s.dma_active[1])) return;
+    dma_refresh(c, false, 0);
+    notify(c);
 }
 void kega_sh2_soc_dreq_at(KegaSh2Soc *c, unsigned channel, uint64_t now) {
     if (!c || channel > 1) return;

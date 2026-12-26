@@ -23,7 +23,7 @@ struct KegaSh2 {
     KegaSh2Host host;
     void *allocation;
     uint64_t cycles;
-    bool running, stop, idle_fastpath;
+    bool running, stop, idle_fastpath, cart_reserved, force_interpreter;
     KegaSh2InternalIrqAck internal_ack;
     void *internal_ack_user;
     KegaSh2DebugCallback debug;
@@ -65,7 +65,7 @@ static uint16_t plain_word(const void *base, uint32_t offset) {
  * word of a longword is aligned to two bytes on this bus. */
 static inline const uint16_t *rom_page(SH2 *s, uint32_t a) {
     const uint16_t *const *pages = owner(s)->host.rom_pages;
-    return pages && (a & 0xc6000000u) == 0x02000000u ? pages[(a >> 16) & 63] : NULL;
+    return pages && kega_sh2_cart_address(a) ? pages[(a >> 16) & 63] : NULL;
 }
 void kega_sh2_cover_storage(KegaSh2 *c, unsigned kind, uint32_t address,
                             const uint8_t *bytes, unsigned width)
@@ -480,10 +480,97 @@ void kega_sh2_irq_stack_wait(SH2 *s) {
     if (extra) kega_sh2_add_wait_cycles(owner(s),extra);
 }
 
+/* Sega 32X hardware manual, ROM access competition. RV stops external
+ * cartridge transfers, not the clock, SDRAM or resident SH7604 lines.
+ * This bit lives in the existing CPU state word so a suspended delay slot
+ * (including its branch destination) survives rewind and save/load. */
+enum { CART_WAIT = 1u << 8 };
+
+bool kega_sh2_cart_reserved(const KegaSh2 *c)
+{
+    return c->cart_reserved;
+}
+
+/* Mode changes are rare. Keep the normal DRC dispatch independent of
+ * register reads and instrumentation callbacks. */
+static void update_dispatch(KegaSh2 *cpu)
+{
+    cpu->force_interpreter = cpu->cart_reserved || cpu->debug ||
+                             cpu->trace_mask || cpu->coverage_mask;
+}
+
+void kega_sh2_set_cart_reserved(KegaSh2 *cpu, bool reserved)
+{
+    cpu->cart_reserved = reserved;
+    update_dispatch(cpu);
+}
+
+/* Keep the RV-only cache probes out of the hot opcode loop. */
+static __attribute__((cold, noinline)) bool cart_miss(SH2 *s, uint32_t a)
+{
+    if (!kega_sh2_cart_address(a)) return false;
+    return a >= 0x20000000u || !(cache_ccr(s) & 1) || cache_lookup(owner(s), a) < 0;
+}
+
+/* Probe operands only in an RV slice. Stop before any register, stack,
+ * MMIO or cache-fill side effects. In particular MAC and RTE read twice.
+ * pc is the value the interpreter will use after dispatching the opcode. */
+static __attribute__((cold, noinline)) bool cart_operand_wait(SH2 *s, uint16_t op, uint32_t pc)
+{
+    unsigned n = (op >> 8) & 15, m = (op >> 4) & 15, sub = op & 15;
+    uint32_t rn = s->r[n], rm = s->r[m], disp = op & 255;
+    switch (op >> 12) {
+    case 0:
+        if (sub == 15) return cart_miss(s, rn) || cart_miss(s, rm + (n == m ? 4 : 0));
+        if (sub >= 12) return cart_miss(s, rm + s->r[0]);
+        if (sub >= 4 && sub <= 6) return kega_sh2_cart_address(rn + s->r[0]);
+        if ((op & 63) == 0x2b) return cart_miss(s, s->r[15]) || cart_miss(s, s->r[15] + 4);
+        break;
+    case 1: return kega_sh2_cart_address(rn + sub * 4);
+    case 2:
+        if (sub <= 2) return kega_sh2_cart_address(rn);
+        if (sub >= 4 && sub <= 6) return kega_sh2_cart_address(rn - (1u << (sub - 4)));
+        break;
+    case 4:
+        if (sub == 15) return cart_miss(s, rn) || cart_miss(s, rm + (n == m ? 2 : 0));
+        if ((op & 63) == 0x1b) return kega_sh2_cart_address(rn); /* TAS */
+        if ((op & 0x30) == 0x30) break;
+        if (sub == 6 || sub == 7) return cart_miss(s, rn);
+        if (sub == 2 || sub == 3) return kega_sh2_cart_address(rn - 4);
+        break;
+    case 5: return cart_miss(s, rm + sub * 4);
+    case 6: return sub < 7 && sub != 3 && cart_miss(s, rm);
+    case 8:
+        if (n <= 1) return kega_sh2_cart_address(rm + (sub << n));
+        if (n == 4 || n == 5) return cart_miss(s, rm + (sub << (n - 4)));
+        break;
+    case 9: return cart_miss(s, pc + 2 + disp * 2);
+    case 12:
+        if (n <= 2) return kega_sh2_cart_address(s->gbr + (disp << n));
+        if (n == 3) return cart_miss(s, s->vbr + disp * 4); /* TRAPA */
+        if (n <= 6) return cart_miss(s, s->gbr + (disp << (n - 4)));
+        if (n == 12) return cart_miss(s, s->gbr + s->r[0]);
+        if (n >= 13) return kega_sh2_cart_address(s->gbr + s->r[0]);
+        break;
+    case 13: return cart_miss(s, ((pc + 2) & ~3u) + disp * 4);
+    }
+    return false;
+}
+
 static void take_irq(SH2 *s) {
     int level = s->pending_level;
     s->test_irq = 0;
     if (level > (int)((s->sr >> 4) & 15)) {
+        /* An IRQ cannot commit stack/acknowledge before a blocked vector. */
+        if (kega_sh2_cart_reserved(owner(s))) {
+            unsigned v = s->pending_irl >= s->pending_int_irq
+                       ? 64u + (unsigned)level / 2 : (unsigned)s->pending_int_vector;
+            if (cart_miss(s, s->vbr + (v & 255) * 4)) {
+                s->test_irq = 1;
+                s->icount = 0;
+                return;
+            }
+        }
         unsigned vector = (unsigned)s->irq_callback(s, level);
         KegaSh2 *c = owner(s);
         if (c->trace_mask & KEGA_SH2_TRACE_IRQ)
@@ -501,15 +588,19 @@ static void take_irq(SH2 *s) {
 /* Dispatch follows PicoDrive sh2pico.c, preserving atomic delay-slot execution. */
 int sh2_execute_interpreter(SH2 *s, int cycles) {
     KegaSh2 *c = owner(s);
+    const bool rv = __builtin_expect(c->cart_reserved, 0);
+    bool retry = (s->state & CART_WAIT) != 0;
+    if (rv && retry) return s->icount = 0;
     s->icount = cycles;
-    if (!s->delay) take_irq(s);
+    if (!s->delay && !retry) take_irq(s);
     while ((s->icount > 0 && !c->stop) || s->delay) {
         uint16_t opcode;
+        if (rv && cart_miss(s, s->delay ? s->delay : s->pc)) goto wait;
         if(__builtin_expect((c->debug_mask & 1u)!=0,0)) {
             c->debug(c->debug_user,1,s->delay?s->delay:s->pc,0,0);
             /* SR edits defer IRQ service until the suspended hook returns.
                The callback may have disabled its own event mask meanwhile. */
-            if(s->test_irq && !s->delay) {
+            if(s->test_irq && !s->delay && !retry) {
                 bool accepted=s->pending_level>(int)((s->sr>>4)&15);
                 take_irq(s);
                 if(accepted)continue;
@@ -520,6 +611,8 @@ int sh2_execute_interpreter(SH2 *s, int cycles) {
             if (c->coverage_mask & KEGA_SH2_COV_EXEC)
                 cover_access(c,s,KEGA_SH2_COV_EXEC,s->delay,2);
             opcode = fetch16(s, s->delay);
+            if (rv && (cart_operand_wait(s, opcode, s->pc) ||
+                       ((opcode >> 13) == 5 && cart_miss(s, s->vbr + 6 * 4)))) goto wait;
             if (c->trace_mask & KEGA_SH2_TRACE_EXEC)
                 c->trace(c->trace_user, c, KEGA_SH2_TRACE_EXEC, s->ppc, opcode, 0);
             if ((opcode >> 13) == 5) { /* BRA/BSR in a delay slot. */
@@ -535,10 +628,15 @@ int sh2_execute_interpreter(SH2 *s, int cycles) {
             if (c->coverage_mask & KEGA_SH2_COV_EXEC)
                 cover_access(c,s,KEGA_SH2_COV_EXEC,s->pc,2);
             opcode = fetch16(s, s->pc);
+            if (rv && cart_operand_wait(s, opcode, s->pc + 2)) goto wait;
             if (c->trace_mask & KEGA_SH2_TRACE_EXEC)
                 c->trace(c->trace_user, c, KEGA_SH2_TRACE_EXEC, s->ppc, opcode, 0);
         }
-        if(c->idle_fastpath && !c->debug && !(c->trace_mask & KEGA_SH2_TRACE_EXEC) && !c->coverage_mask && !s->delay && s->icount>0 && !c->stop &&
+        if (retry) {
+            s->state &= ~CART_WAIT;
+            retry = false;
+        }
+        if(!rv && c->idle_fastpath && !c->debug && !(c->trace_mask & KEGA_SH2_TRACE_EXEC) && !c->coverage_mask && !s->delay && s->icount>0 && !c->stop &&
            opcode==0xaffe && s->pc<=UINT32_MAX-3u && c->host.can_idle_fetch &&
            c->host.can_idle_fetch(c->host.user,c,s->pc,4) &&
            s->pending_level<=(int)((s->sr>>4)&15) && fetch16(s,s->pc+2)==0x0009) {
@@ -572,6 +670,10 @@ int sh2_execute_interpreter(SH2 *s, int cycles) {
         --s->icount;
         if (s->test_irq && !s->delay) take_irq(s);
     }
+    return s->icount;
+wait:
+    s->state |= CART_WAIT;
+    if (s->icount > 0) s->icount = 0;
     return s->icount;
 }
 
@@ -635,7 +737,14 @@ uint32_t kega_sh2_run(KegaSh2 *cpu, uint32_t budget) {
     cpu->running = true; cpu->stop = false;
     cpu->core.state |= SH2_STATE_RUN;
     cpu->core.cycles_timeslice = budget;
-    remaining = (cpu->debug || cpu->trace_mask || cpu->coverage_mask) ? sh2_execute_interpreter(&cpu->core, (int)budget) : cpu->core.run(&cpu->core, (int)budget);
+    /* RV is changed only by the 68000 between slices. A translated block
+     * may contain direct ROM loads or folded literals. Use the interpreter
+     * while reserved, without modifying or discarding translated code. */
+    if (__builtin_expect(cpu->force_interpreter || (cpu->core.state & CART_WAIT), 0)) {
+        remaining = sh2_execute_interpreter(&cpu->core, (int)budget);
+    } else {
+        remaining = cpu->core.run(&cpu->core, (int)budget);
+    }
     done = (uint32_t)((int64_t)cpu->core.cycles_timeslice - remaining);
     cpu->cycles += done;
     cpu->running = false;
@@ -820,6 +929,7 @@ int kega_sh2_service_irq(SH2 *s,int remaining) {
 void kega_sh2_set_debug(KegaSh2 *cpu,KegaSh2DebugCallback callback,void *user,unsigned mask) {
     if(!cpu)return;
     cpu->debug=callback;cpu->debug_user=user;cpu->debug_mask=callback ? mask & 7u : 0;
+    update_dispatch(cpu);
 }
 
 void kega_sh2_set_trace(KegaSh2 *cpu, KegaSh2TraceCallback callback, void *user, unsigned mask)
@@ -828,6 +938,7 @@ void kega_sh2_set_trace(KegaSh2 *cpu, KegaSh2TraceCallback callback, void *user,
     cpu->trace = callback;
     cpu->trace_user = user;
     cpu->trace_mask = callback ? mask & (KEGA_SH2_TRACE_EXEC | KEGA_SH2_TRACE_IRQ) : 0;
+    update_dispatch(cpu);
 }
 
 void kega_sh2_set_coverage(KegaSh2 *cpu, KegaSh2CoverageCallback callback, void *user,
@@ -837,4 +948,5 @@ void kega_sh2_set_coverage(KegaSh2 *cpu, KegaSh2CoverageCallback callback, void 
     cpu->coverage = callback;
     cpu->coverage_user = user;
     cpu->coverage_mask = callback ? (mask & (KEGA_SH2_COV_EXEC | KEGA_SH2_COV_READ)) : 0;
+    update_dispatch(cpu);
 }

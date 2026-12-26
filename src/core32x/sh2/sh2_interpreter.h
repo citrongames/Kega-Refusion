@@ -57,8 +57,14 @@ typedef struct KegaSh2Host {
     /* Resolve the actual board bus branch for coverage when the interpreter
      * cannot use its own direct RAM or cartridge pointer. */
     void (*coverage_origin)(void *, KegaSh2 *, unsigned, uint32_t, unsigned);
-
 } KegaSh2Host;
+
+static inline bool kega_sh2_cart_address(uint32_t address)
+{
+    return (address & 0xc6000000u) == 0x02000000u;
+}
+bool kega_sh2_cart_reserved(const KegaSh2 *);
+void kega_sh2_set_cart_reserved(KegaSh2 *, bool);
 
 #define KEGA_SH2_STATE_VERSION 2u
 /* Pointer-free CPU state, independent of the donor's native pointer layout.
