@@ -65,7 +65,18 @@ const Region* knownRegion(const QByteArray& bytes) {
     return nullptr;
 }
 
-const Region* identify(const QByteArray& bytes, QString& reason) {
+// Preference order for automatic selection only. Read the model from the
+// boot header, since any revision can be imported under a standard filename.
+enum class Model { Model1, Model2, CDX, Other };
+
+Model bootModel(QByteArrayView title) {
+    if (title == "MEGA-CD BOOT ROM" || title == "SEGA-CD BOOT ROM") return Model::Model1;
+    if (title == "CD2 BOOT ROM") return Model::Model2;
+    if (title == "CDX BOOT ROM") return Model::CDX;
+    return Model::Other;
+}
+
+const Region* identify(const QByteArray& bytes, QString& reason, Model& model) {
     if (bytes.size() != biosSize) {
         reason = Localization::text(QStringLiteral("ожидается образ BIOS размером 131072 байта"));
         return nullptr;
@@ -74,14 +85,14 @@ const Region* identify(const QByteArray& bytes, QString& reason) {
         reason = Localization::text(QStringLiteral("это BIOS MegaLD PAC-S, а не Sega CD"));
         return nullptr;
     }
+    const auto title = QByteArrayView(bytes).sliced(0x120, 16).trimmed();
+    model = bootModel(title);
     if (const Region* known = knownRegion(bytes)) return known;
 
     // The platform, product, boot-ROM identifier and territory occupy fixed
     // positions in unmodified Mega-CD/Sega-CD BIOS images.
-    const QByteArray title = bytes.mid(0x120, 16).trimmed();
-    const QByteArray secondTitle = bytes.mid(0x150, 16).trimmed();
-    const bool cdBootRom = title == "MEGA-CD BOOT ROM" || title == "SEGA-CD BOOT ROM" ||
-                           title == "CD2 BOOT ROM" || title == "CDX BOOT ROM" ||
+    const auto secondTitle = QByteArrayView(bytes).sliced(0x150, 16).trimmed();
+    const bool cdBootRom = model != Model::Other ||
                            title == "WONDER-MEGA BOOT" || title == "WONDERMEGA2 BOOT";
     const bool titleMatches = title == secondTitle ||
         (title == "WONDERMEGA2 BOOT" && secondTitle == "X EYE       BOOT");
@@ -141,6 +152,7 @@ struct Recognition {
     const Region* region;
     QString reason;
     QString revision;
+    Model model;
 };
 
 // These checks run during user actions and loading, outside frame-time paths.
@@ -149,7 +161,7 @@ QMutex recognitionMutex;
 QHash<QString, Recognition> recognitionCache;
 constexpr int recognitionCacheLimit = 256;
 
-const Region* recognizeFile(const QFileInfo& info, QString& reason, QString* revision = nullptr) {
+const Region* recognizeFile(const QFileInfo& info, QString& reason, QString* revision = nullptr, Model* model = nullptr) {
     if (!info.isFile() || !info.isReadable() || info.size() != biosSize) {
         reason = Localization::text(QStringLiteral("ожидается доступный образ BIOS размером 131072 байта"));
         return nullptr;
@@ -164,21 +176,38 @@ const Region* recognizeFile(const QFileInfo& info, QString& reason, QString* rev
             cached->created == info.birthTime()) {
             reason = cached->reason;
             if(revision)*revision=cached->revision;
+            if (model) *model = cached->model;
             return cached->region;
         }
     }
     QByteArray bytes;
     if (!readImage(path, bytes, reason)) return nullptr;
-    const Region* region = identify(bytes, reason);
+    Model detected = Model::Other;
+    const Region* region = identify(bytes, reason, detected);
     const QString label=QString::fromLatin1(bytes.mid(0x180,14)).trimmed();
+    if (model) *model = detected;
     if(revision)*revision=label;
     {
         QMutexLocker lock(&recognitionMutex);
         if (recognitionCache.size() >= recognitionCacheLimit) recognitionCache.clear();
         recognitionCache.insert(path, {info.size(), info.lastModified(), info.metadataChangeTime(),
-                                       info.birthTime(), region, reason, label});
+                                       info.birthTime(), region, reason, label, detected});
     }
     return region;
+}
+
+template<typename Visitor>
+void visitImages(const QString& directory, Visitor visit) {
+    QDirIterator entries(directory, QDir::Files | QDir::Readable, QDirIterator::Subdirectories);
+    while (entries.hasNext()) {
+        entries.next();
+        const auto info = entries.fileInfo();
+        if (info.size() != biosSize) continue;
+        QString reason, revision;
+        Model model;
+        if (const auto* region = recognizeFile(info, reason, &revision, &model))
+            visit(info, region->id, revision, model);
+    }
 }
 } // namespace
 
@@ -202,12 +231,18 @@ QString SegaCdBios::resolveInDirectory(const QString& biosDirectory, int region,
     }
     const QString canonical = biosPath(biosDirectory, *expected);
     QString canonicalError;
+    QString bestPath;
+    Model bestModel = Model::Other;
     const QFileInfo canonicalInfo(canonical);
     if (canonicalInfo.exists()) {
         QString reason;
-        const Region* actual = recognizeFile(canonicalInfo, reason);
-        if (actual == expected) return canonical;
-        if (!actual) {
+        Model model;
+        const Region* actual = recognizeFile(canonicalInfo, reason, nullptr, &model);
+        if (actual == expected) {
+            if (model == Model::Model1) return canonical;
+            bestPath = canonical;
+            bestModel = model;
+        } else if (!actual) {
             canonicalError = Localization::text(QStringLiteral("BIOS %1 недействителен: %2.")).arg(canonical, reason);
         } else {
             canonicalError = Localization::text(QStringLiteral("BIOS %1 относится к региону «%2», ожидается «%3»."))
@@ -215,8 +250,15 @@ QString SegaCdBios::resolveInDirectory(const QString& biosDirectory, int region,
                      Localization::text(QString::fromUtf8(expected->label)));
         }
     }
-    for (const auto& image : images(biosDirectory))
-        if (image.region==region) return image.path;
+    visitImages(biosDirectory, [&](const QFileInfo& info, int id, const QString&, Model model) {
+        if (id != region || model > bestModel) return;
+        const QString path = info.absoluteFilePath();
+        // Within one model prefer the standard name, then the previous path order.
+        if (model == bestModel && !bestPath.isEmpty() && (bestPath == canonical || bestPath <= path)) return;
+        bestPath = path;
+        bestModel = model;
+    });
+    if (!bestPath.isEmpty()) return bestPath;
     error = canonicalError.isEmpty()
         ? Localization::text(QStringLiteral("Для региона «%1» не найден BIOS: %2."))
               .arg(Localization::text(QString::fromUtf8(expected->label)), canonical)
@@ -285,12 +327,9 @@ QStringList SegaCdBios::importDirectory(const QString& sourceDirectory, const QS
 
 QVector<SegaCdBios::Image> SegaCdBios::images(const QString& biosDirectory) {
     QVector<Image> result;
-    QDirIterator entries(biosDirectory,QDir::Files|QDir::Readable|QDir::NoDotAndDotDot,QDirIterator::Subdirectories);
-    while(entries.hasNext()) {
-        entries.next();const auto info=entries.fileInfo();if(info.size()!=biosSize)continue;
-        QString reason,revision;const auto* region=recognizeFile(info,reason,&revision);if(!region)continue;
-        result.push_back({info.absoluteFilePath(),info.fileName()+QStringLiteral(" · ")+revision,region->id});
-    }
+    visitImages(biosDirectory, [&](const QFileInfo& info, int region, const QString& revision, Model) {
+        result.push_back({info.absoluteFilePath(), info.fileName()+QStringLiteral(" · ")+revision, region});
+    });
     std::sort(result.begin(),result.end(),[](const Image& a,const Image& b){return a.path<b.path;});
     return result;
 }

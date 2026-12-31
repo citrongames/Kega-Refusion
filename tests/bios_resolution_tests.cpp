@@ -146,6 +146,41 @@ void cdResolution() {
     require(!QFile::exists(QDir(importedBios).filePath("bios_CD_U.bin")),
             "CD import created a redundant canonical image");
 }
+void cdAutomaticPriority() {
+    for (int region = 1; region <= 3; ++region) {
+        QTemporaryDir root;
+        require(root.isValid() && QDir().mkpath(root.filePath("bios/nested")), "CD priority fixture");
+        const char code = " JUE"[region];
+        const QString canonical = root.filePath(QStringLiteral("bios/bios_CD_%1.bin").arg(QChar(code)));
+        const QString model1 = root.filePath("bios/nested/z.bin");
+        const QString model2 = root.filePath("bios/b.bin");
+        const QString cdx = root.filePath("bios/a.bin");
+        auto image = [code](const char* title) {
+            auto bytes = cdImage();
+            bytes[0x1f0] = code;
+            std::memcpy(bytes.data()+0x120, title, 16);
+            std::memcpy(bytes.data()+0x150, title, 16);
+            return bytes;
+        };
+        QString error;
+        auto automatic = [&] { return SegaCdBios::resolve(root.path(), region, error); };
+        write(canonical, image("WONDER-MEGA BOOT"));
+        require(automatic() == canonical, "alternate hardware fallback");
+        write(cdx, image("CDX BOOT ROM    "));
+        require(automatic() == cdx, "CDX must outrank alternate hardware even under canonical name");
+        write(model2, image("CD2 BOOT ROM    "));
+        require(automatic() == model2, "Model 2 must outrank CDX");
+        write(model1, image(region == 2 ? "SEGA-CD BOOT ROM" : "MEGA-CD BOOT ROM"));
+        require(automatic() == model1, "Model 1 must outrank Model 2 regardless of path");
+        require(SegaCdBios::select(root.path(), region, QFileInfo(canonical).fileName(), error)
+                && automatic() == canonical, "manual selection must override model order");
+        require(SegaCdBios::select(root.path(), region, {}, error)
+                && automatic() == model1, "resetting selection did not restore preferred model");
+        update(canonical, image("CD2 BOOT ROM    "));
+        require(automatic() == model1, "canonical Model 2 overrode Model 1");
+        require(QFile::remove(model1) && automatic() == canonical, "canonical tie-break within Model 2");
+    }
+}
 void cdRevisions() {
     QTemporaryDir source, data, moved;
     require(source.isValid() && data.isValid() && moved.isValid(), "revision fixture directories");
@@ -253,6 +288,7 @@ int main(int argc,char** argv) {
     try {
         portableFolders();
         cdResolution();
+        cdAutomaticPriority();
         cdRevisions();
         configuredCdDirectory();
         if (argc>1) x32Resolution(QString::fromLocal8Bit(argv[1]));
