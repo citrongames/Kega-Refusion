@@ -23,7 +23,10 @@ KegaDrcMemory kega_drc_memory;
 KegaSh2DrcStats kega_drc_stats;
 static KegaSh2DrcBudgetStats budget_stats;
 SH2 *kega_drc_cpus[2];
-int kega_drc_failed, kega_drc_rom_constants, kega_drc_guarded;
+int kega_drc_failed, kega_drc_guarded;
+/* Union of 64 KiB cartridge pages read by the translator for both SH-2s.
+ * Retain bits on eviction (conservative), clear only on a full flush. */
+static uint64_t translated_rom_pages;
 jmp_buf kega_drc_guard;
 u8 *kega_drc_emit_end;
 #ifdef __aarch64__
@@ -153,6 +156,13 @@ u16 kega_drc_fetch16(SH2 *s, u32 a) {
     if (!kega_drc_code_valid(a,s)) { cancel_translation(); return 0; }
     return kega_sh2_host_fetch(s,a);
 }
+/* Record the entire decoded span, including delay slots across page
+ * boundaries and cache-through aliases. Data loads resolve at runtime. */
+static void track_rom_span(u32 start, u32 end) {
+    if ((start & 0xc7c00000u) != 0x02000000u || start>=end) return;
+    for (u32 p=start>>16;p<=((end-1)>>16);++p)
+        translated_rom_pages |= UINT64_C(1) << (p & 63);
+}
 /* Recoverable source/emitter assertions must never abort the emulator. */
 #undef assert
 #define assert(condition) do { if (!(condition)) kega_drc_fail(); } while (0)
@@ -193,6 +203,7 @@ bool kega_sh2_drc_enable(KegaSh2 *master, KegaSh2 *slave) {
     if(m->is_slave || !s->is_slave || m->delay || s->delay) return false;
     kega_drc_cpus[0]=m; kega_drc_cpus[1]=s; kega_drc_failed=0;
     memset(&kega_drc_memory,0,sizeof(kega_drc_memory));
+    translated_rom_pages=0;
     kega_sh2_drc_reset_stats();
     if (!protect_cache(true)) goto fail;
     ready=true;
@@ -229,6 +240,9 @@ void kega_sh2_drc_reset_stats(void) {
     memset(&budget_stats,0,sizeof(budget_stats));
 }
 void kega_sh2_drc_get_budget_stats(KegaSh2DrcBudgetStats *stats) { if(stats) *stats=budget_stats; }
+void kega_sh2_drc_rom_remapped(uint64_t changed_pages) {
+    if (translated_rom_pages & changed_pages) kega_sh2_drc_flush();
+}
 void kega_sh2_drc_flush(void) {
     if(!ready) return;
     if(depth) {
@@ -265,14 +279,18 @@ void kega_sh2_drc_invalidate(KegaSh2 *cpu, u32 a, size_t length) {
 }
 int kega_drc_execute(SH2 *s, int budget) {
     unsigned i=!!s->is_slave;
-    unsigned bin=budget>256 ? 9 : budget<=1 ? 0 : 32u-(unsigned)__builtin_clz((unsigned)budget-1u);
-    if(!budget_stats.calls[i] || (unsigned)budget<budget_stats.min_budget[i]) budget_stats.min_budget[i]=(unsigned)budget;
-    if((unsigned)budget>budget_stats.max_budget[i]) budget_stats.max_budget[i]=(unsigned)budget;
+    /* Positive budgets. Bit length of 2*n-1 gives ceil(log2(n)) + 1,
+     * including single-cycle slices, without a zero input to clz. */
+    const unsigned bin=31u-(unsigned)__builtin_clz(2u*(unsigned)budget-1u);
+    if(__builtin_expect(!budget_stats.calls[i] || (unsigned)budget<budget_stats.min_budget[i],0))
+        budget_stats.min_budget[i]=(unsigned)budget;
+    if(__builtin_expect((unsigned)budget>budget_stats.max_budget[i],0))
+        budget_stats.max_budget[i]=(unsigned)budget;
     ++budget_stats.calls[i]; budget_stats.requested_cycles[i]+=(unsigned)budget;
-    ++budget_stats.histogram[i][bin];
+    ++budget_stats.histogram[i][bin<9 ? bin : 9];
     /* Nested execution may reuse hot blocks, but must never translate/recycle
      * code underneath its suspended caller. Hot blocks also handle short slices. */
-    if((depth && flush_pending) || kega_drc_failed || !ready || s->delay || budget>262144) {
+    if(__builtin_expect((depth && flush_pending) || kega_drc_failed || !ready || s->delay || budget>262144,0)) {
         bool nested=depth!=0;
         int left=sh2_execute_interpreter(s,budget);
         uint64_t done=(uint64_t)((int64_t)s->cycles_timeslice-left);
@@ -288,8 +306,8 @@ int kega_drc_execute(SH2 *s, int budget) {
     /* A translated BRA-self/NOP does not change architectural registers.
        The normal JIT handles IRQ entry, delay slots and cold/stale tags. */
     unsigned slot=(s->pc >> 1) & (ARRAY_SIZE(s->branch_cache)-1);
-    if(s->branch_cache[slot].pc==s->pc && s->branch_cache[slot].idle_loop==1 &&
-       !s->test_irq && s->pending_level<=(int)((s->sr >> 4) & 15)) {
+    void *target=sh2_drc_cached_target(s,slot);
+    if(target && s->branch_cache[slot].idle_loop==1) {
         /* A hot idle loop still fetches through the architectural cache. */
         kega_sh2_cache_fetch(s,s->pc,1u<<((s->pc&15)/2));
         kega_sh2_cache_fetch(s,s->pc+2,1u<<(((s->pc+2)&15)/2));
@@ -303,14 +321,14 @@ int kega_drc_execute(SH2 *s, int budget) {
     bool parent_fallback=translation_fallback;
     translation_fallback=false;
     executing=s; ++depth;
-    int left=sh2_execute_drc(s,budget);
+    int left=sh2_execute_drc_from(s,budget,target);
     bool fallback=translation_fallback;
     --depth; executing=parent;translation_fallback=parent_fallback;
-    if(!depth && flush_pending) { flush_pending=false; if(!kega_drc_failed) sh2_drc_flush_all(); }
+    if(__builtin_expect(!depth && flush_pending,0)) { flush_pending=false; if(!kega_drc_failed) sh2_drc_flush_all(); }
     /* Translation failures return through the normal generated register flush.
      * Spend the remaining budget, rather than claiming unexecuted cycles. */
     ++kega_drc_stats.jit_calls[i];
-    if((fallback || kega_drc_failed) && left>0) {
+    if(__builtin_expect((fallback || kega_drc_failed) && left>0,0)) {
         kega_drc_stats.jit_cycles[i]+=(uint64_t)((int64_t)s->cycles_timeslice-left);
         int remaining=sh2_execute_interpreter(s,left);
         if(depth) {

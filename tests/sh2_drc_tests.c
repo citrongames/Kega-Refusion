@@ -683,12 +683,59 @@ static void cache_mode_literal_reuse(void) {
     free(a);free(b);free(peer);
 }
 
+/* Run a loop straddling two cartridge pages. Remapping a data page
+ * must keep the block, changing its second page must retranslate it. */
+static void rom_bank_invalidation(void) {
+    for(unsigned slave=0;slave<2;slave++) {
+        Fixture *m=malloc(sizeof(*m)),*s=malloc(sizeof(*s));
+        assert(m&&s);setup(m,false);setup(s,true);
+        Fixture *f=slave?s:m;
+        const uint32_t pc=slave?0x223efffeu:0x023efffeu;
+        put(f,pc,0x0009);   /* NOP */
+        put(f,pc+2,0xe107); /* MOV #7,R1 */
+        put(f,pc+4,0xaffc); /* BRA pc */
+        put(f,pc+6,0x0009);
+        KegaSh2State st;assert(kega_sh2_get_state(f->cpu,&st));
+        st.pc=pc;assert(kega_sh2_set_state(f->cpu,&st));
+        assert(kega_sh2_drc_enable(m->cpu,s->cpu));
+        kega_sh2_run(f->cpu,128);
+        assert(kega_sh2_get_state(f->cpu,&st) && st.r[1]==7);
+        KegaSh2DrcStats a,b;
+        kega_sh2_drc_get_stats(&a);assert(a.cache_misses>0);
+        kega_sh2_drc_rom_remapped(UINT64_C(0xff)<<8);
+        kega_sh2_run(f->cpu,128);
+        kega_sh2_drc_get_stats(&b);assert(b.cache_misses==a.cache_misses);
+        put(f,pc+2,0xe12a); /* MOV #42,R1 */
+        kega_sh2_drc_rom_remapped(UINT64_C(1)<<63);
+        kega_sh2_run(f->cpu,128);
+        assert(kega_sh2_get_state(f->cpu,&st) && st.r[1]==42);
+        kega_sh2_drc_get_stats(&b);assert(b.cache_misses>a.cache_misses);
+        kega_sh2_drc_disable();
+        kega_sh2_destroy(m->cpu);kega_sh2_destroy(s->cpu);free(m);free(s);
+    }
+}
+static void budget_bins(void) {
+    Fixture *m=malloc(sizeof(*m)),*s=malloc(sizeof(*s));
+    assert(m&&s);setup(m,false);setup(s,true);
+    put(m,0x100,0xaffe);put(m,0x102,0x0009);
+    assert(kega_sh2_drc_enable(m->cpu,s->cpu));
+    for(unsigned n=1;n<=512;++n) kega_sh2_run(m->cpu,n);
+    KegaSh2DrcBudgetStats b;kega_sh2_drc_get_budget_stats(&b);
+    assert(b.calls[0]==512 && b.min_budget[0]==1 && b.max_budget[0]==512);
+    assert(b.histogram[0][0]==1 && b.calls[1]==0);
+    for(unsigned i=1;i<=9;i++) assert(b.histogram[0][i]==(1u<<(i-1)));
+    kega_sh2_drc_disable();
+    kega_sh2_destroy(m->cpu);kega_sh2_destroy(s->cpu);free(m);free(s);
+}
+
 int main(void) {
+    budget_bins();
+    rom_bank_invalidation();
     cache_mode_literal_reuse();cache_mode_transitions();cached_literal_write_loop();cached_future_instruction_write();
     stores_and_immediates();cached_resume_points();cache_alias_tas();private_cached_code();cache_replacement();hot_nested_peer();
     hardware_cache();cached_self_modification();
     rom_page_reads();
-    assert(kega_sh2_drc_cache_capacity()==4u*1024*1024);
+    assert(kega_sh2_drc_cache_capacity()==8u*1024*1024);
     for(unsigned mode=0;mode<8;++mode) parity(mode);
     smc_and_nested();
     cache_pressure();

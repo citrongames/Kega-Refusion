@@ -24,7 +24,7 @@ typedef struct {
 } KegaDrcMemory;
 extern KegaDrcMemory kega_drc_memory;
 extern SH2 *kega_drc_cpus[2];
-extern int kega_drc_failed, kega_drc_rom_constants, kega_drc_guarded;
+extern int kega_drc_failed, kega_drc_guarded;
 extern jmp_buf kega_drc_guard;
 extern u8 *kega_drc_emit_end;
 extern KegaSh2DrcStats kega_drc_stats;

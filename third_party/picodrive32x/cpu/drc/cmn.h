@@ -2,7 +2,7 @@
 #ifndef KEGA_PICODRIVE_DRC_CMN_H
 #define KEGA_PICODRIVE_DRC_CMN_H
 
-#define DRC_TCACHE_SIZE         (4*1024*1024)
+#define DRC_TCACHE_SIZE         (8*1024*1024)
 
 extern u8 *tcache;
 

@@ -3405,6 +3405,8 @@ static void *sh2_translate_impl(SH2 *sh2, int tcache_id)
   if (base_literals == end_literals) // map empty lit section to end of code
     base_literals = end_literals = end_pc;
 
+  track_rom_span(base_pc,end_pc);
+  track_rom_span(base_literals,end_literals);
   kega_sh2_cache_code_range(sh2,base_pc,end_pc);
 
   // if there is already a translated but inactive block, reuse it
@@ -5420,7 +5422,6 @@ end_op:
     insns_compiled, host_insn_count, (float)host_insn_count / insns_compiled);
   if ((sh2->pc & 0xc6000000) == 0x02000000) { // ROM
     dbg(2, "  hash collisions %d/%d", hash_collisions, block_ring[tcache_id].used);
-    kega_drc_rom_constants |= 1;
   }
 /*
  kega_drc_diagnostic("~~~\n");
@@ -5921,7 +5922,17 @@ void sh2_drc_wcheck_da(u32 a, unsigned len, SH2 *sh2)
   sh2_smc_rm_blocks(a, len, 1 + sh2->is_slave, 0);
 }
 
-int sh2_execute_drc(SH2 *sh2c, int cycles)
+/* Validate the entry before packing the cycle budget into SR. No host
+ * callback may run between this check and dispatch to the cached block. */
+static inline void *sh2_drc_cached_target(SH2 *s, unsigned slot)
+{
+  if (s->branch_cache[slot].pc != s->pc || s->test_irq ||
+      s->pending_level > (int)((s->sr >> I_SHIFT) & 15))
+    return NULL;
+  return s->branch_cache[slot].code;
+}
+
+static inline __attribute__((always_inline)) int sh2_execute_drc_from(SH2 *sh2c, int cycles, void *target)
 {
   int ret_cycles;
 
@@ -5936,14 +5947,6 @@ int sh2_execute_drc(SH2 *sh2c, int cycles)
 
   sh2c->state |= SH2_IN_DRC;
 #ifdef DRC_CACHED_ENTRY
-  // Reuse the branch cache checked for idle loops by kega_drc_execute.
-  // Never jump past an IRQ. No host callback or translation occurs between
-  // sampling the tag and entering the block, including on nested execution.
-  unsigned slot = (sh2c->pc >> 1) & (ARRAY_SIZE(sh2c->branch_cache) - 1);
-  void *target = NULL;
-  if (sh2c->branch_cache[slot].pc == sh2c->pc && !sh2c->test_irq &&
-      sh2c->pending_level <= (int)((sh2c->sr >> I_SHIFT) & 15))
-    target = sh2c->branch_cache[slot].code;
   host_call(sh2_drc_entry, (SH2 *, void *))(sh2c, target);
 #else
   host_call(sh2_drc_entry, (SH2 *))(sh2c);
@@ -5962,6 +5965,12 @@ int sh2_execute_drc(SH2 *sh2c, int cycles)
 
   sh2c->sr &= 0x3f3;
   return ret_cycles+1;
+}
+
+int sh2_execute_drc(SH2 *sh2c, int cycles)
+{
+  unsigned slot = (sh2c->pc >> 1) & (ARRAY_SIZE(sh2c->branch_cache) - 1);
+  return sh2_execute_drc_from(sh2c, cycles, sh2_drc_cached_target(sh2c, slot));
 }
 
 static void block_stats(void)
@@ -6134,7 +6143,7 @@ void sh2_drc_flush_all(void)
   dr_flush_tcache(0);
   dr_flush_tcache(1);
   dr_flush_tcache(2);
-  kega_drc_rom_constants &= ~1;
+  translated_rom_pages = 0;
 }
 
 void sh2_drc_mem_setup(SH2 *sh2)

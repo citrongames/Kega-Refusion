@@ -183,7 +183,7 @@ int kegarefusion_32x_set_filter(unsigned preset)
 }
 static void map_apply(void);
 static void maps_restore(void);
-static void maps_capture(void);
+static uint64_t maps_capture(void);
 static uint64_t current_time(void) { return ctx->frame_base+m68k.cycles; }
 static unsigned io_offset(unsigned a)
 {
@@ -280,16 +280,22 @@ static void update_rom_page(unsigned i)
     ctx->rom_pages[i] = ctx->has_cart_rom && !map->read16 ?
         (const uint16_t *)(const void *)map->base : NULL;
 }
-static void maps_capture(void)
+static uint64_t maps_capture(void)
 {
+    uint64_t changed=0;
     ctx->has_cart_rom=system_hw!=SYSTEM_MCD || scd.cartridge.boot!=0;
     memcpy(ctx->original,m68k.memory_map,sizeof(ctx->original));
     memcpy(ctx->original_zbank,zbank_memory_map,sizeof(ctx->original_zbank));
-    for(unsigned i=0;i<64;i++)update_rom_page(i);
+    for(unsigned i=0;i<64;i++) {
+        const uint16_t *old=ctx->rom_pages[i];
+        update_rom_page(i);
+        if(old!=ctx->rom_pages[i])changed|=UINT64_C(1)<<i;
+    }
     ram_pages_update();
     /* Keep the G bootstrap/HINT vectors; the rest follows the selected bank. */
     if(ctx->has_cart_rom && ctx->original[0].base)
         memcpy(ctx->boot_page+256,ctx->original[0].base+256,sizeof(ctx->boot_page)-256);
+    return changed;
 }
 static unsigned zmap_read8(unsigned a)
 {
@@ -310,9 +316,19 @@ static void legacy_io_write(unsigned a,unsigned v,unsigned size,int z80)
     if(z80)zmap_write8(a,v);
     else if(size==1)map_write8(&ctx->original[0xa1],a,v);
     else map_write16(&ctx->original[0xa1],a,v);
-    maps_capture();map_apply();
+    const uint64_t changed=maps_capture();
+    map_apply();
 #ifdef KEGA_SH2_DRC
-    kega_sh2_drc_flush();
+    /* Only relax invalidation for a plain SSF bank switch. Verify the
+       actual mapping delta, including any page other than the target.
+       SRAM, TMSS, RAM carts and unrecognised writes retain the full flush. */
+    if(ctx->has_cart_rom && !ctx->ram_cart && a>=0xa130f2 && a<=0xa130ff &&
+       changed==(UINT64_C(0xff)<<((a&14u)*4)))
+        kega_sh2_drc_rom_remapped(changed);
+    else
+        kega_sh2_drc_flush();
+#else
+    (void)changed;
 #endif
 }
 /* GPX may switch non-overlaid cart pages between ROM and serial data

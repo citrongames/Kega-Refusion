@@ -17,6 +17,9 @@ bool kega_sh2_drc_active(const KegaSh2 *cpu);
 /* Flush after ROM/bank changes or external state restore. A flush requested
  * from a host callback ends the active instruction and is deferred safely. */
 void kega_sh2_drc_flush(void);
+/* Pure mapping changes only. Bit n is page n of the 4 MiB cartridge
+ * window (64 KiB per page). Unknown side effects still require a flush. */
+void kega_sh2_drc_rom_remapped(uint64_t changed_pages);
 /* SH2 writes invalidate automatically. The machine must call this BEFORE
  * DMA/68K/debugger writes to SDRAM or this CPU's data array. Aliases accepted.
  * Non-RAM writes are ignored; ROM/BIOS replacement needs flush instead. */
