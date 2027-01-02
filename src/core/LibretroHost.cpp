@@ -1686,7 +1686,7 @@ ControllerAdapter LibretroHost::controllerAdapter() const {
     if (!loaded_) return adapter_;
     if (hasJCart() && adapterPlayerCount(adapter_) + 2 > MaxControllerPlayers) return ControllerAdapter::None;
     const unsigned hardware=api_->system_hw?api_->system_hw():0;
-    return (isMasterTap(adapter_) ? smsControllerHardware(hardware) : mdControllerHardware(hardware))
+    return adapterSupportedOn(adapter_, mdControllerHardware(hardware), smsControllerHardware(hardware))
         ? adapter_ : ControllerAdapter::None;
 }
 unsigned LibretroHost::controllerPlayerCount() const {
@@ -2858,8 +2858,7 @@ bool LibretroHost::prepareMovie(const QJsonObject& configuration, QString& error
         const bool md=mdControllerHardware(hardware),sms=smsControllerHardware(hardware);
         const bool actualJcart=!linked && api_->jcart && api_->jcart();
         const bool recordedJcart=jcartValue.toBool();
-        const bool adapterSupported=adapterValue==0 ||
-            (isMasterTap(ControllerAdapter(adapterValue)) ? sms : md);
+        const bool adapterSupported=adapterSupportedOn(ControllerAdapter(adapterValue),md,sms);
         const bool chain=adapterValue==0 && md && connected[1] && connected[2] &&
             kinds[1]==ControllerType::Justifier && kinds[2]==ControllerType::Justifier;
         const int base=adapterValue ? int(adapterPlayerCount(ControllerAdapter(adapterValue))) :

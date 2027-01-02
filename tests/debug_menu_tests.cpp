@@ -1469,6 +1469,10 @@ void testControlsLayout(MainWindow& window) {
               QStringLiteral("adapter did not expand port tabs"));
         choose(adapter, int(ControllerAdapter::None), QStringLiteral("no adapter"));
         choose(profile, 1, QStringLiteral("Master System"));
+        check(adapter->findData(int(ControllerAdapter::FourWayPlay)) < 0,
+              QStringLiteral("4 Way Play offered on Master System"));
+        choose(adapter, int(ControllerAdapter::TeamPlayerPort1), QStringLiteral("SMS Team Player port 1"));
+        choose(adapter, int(ControllerAdapter::None), QStringLiteral("no SMS adapter"));
         tabs->setCurrentIndex(0);
         QApplication::processEvents();
         choose(type, int(ControllerType::Paddle), QStringLiteral("SMS Paddle"));
@@ -1979,6 +1983,8 @@ void testCouchHardwareAndKeyboard(){
         require(types->actions().size()==(profile==ConsoleProfile::MasterSystem?5:2),"system device choices wrong");
         if(profile==ConsoleProfile::MasterSystem){
             for(int t:{int(ControllerType::LightPhaser),int(ControllerType::Paddle),int(ControllerType::SportsPad)}){choose(types,t);require(int(input.controllerType(0))==t,"SMS device not applied");}
+            choose(adapters,int(ControllerAdapter::TeamPlayerBoth));
+            require(input.adapter()==ControllerAdapter::TeamPlayerBoth && input.isConnected(7),"SMS Team Player selection failed");
             choose(adapters,int(ControllerAdapter::MasterTapBoth));openPlayer(7);choose(types,0);require(input.isConnected(7),"SMS eighth player missing");
         }
     }

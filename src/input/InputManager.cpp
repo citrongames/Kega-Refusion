@@ -108,10 +108,8 @@ QString settingsPrefix(ConsoleProfile profile, int player) {
 bool gameplayTarget(int target) { return target >= 0 && target < 16; }
 bool validPlayer(int player) { return player >= 0 && player < playerCount; }
 ControllerAdapter allowedAdapter(ConsoleProfile profile, ControllerAdapter adapter) {
-    if (!validControllerAdapter(int(adapter))) return ControllerAdapter::None;
-    if (profile == ConsoleProfile::MegaDrive && int(adapter) >= 1 && int(adapter) <= 4) return adapter;
-    if (profile == ConsoleProfile::MasterSystem && isMasterTap(adapter)) return adapter;
-    return ControllerAdapter::None;
+    return adapterSupportedOn(adapter, profile == ConsoleProfile::MegaDrive, profile == ConsoleProfile::MasterSystem)
+        ? adapter : ControllerAdapter::None;
 }
 QString adapterSetting(ConsoleProfile profile) {
     return QStringLiteral("input/%1/adapter").arg(profileId(profile));

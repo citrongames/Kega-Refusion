@@ -1,3 +1,4 @@
+#include "SmsMultitapFixture.h"
 #include "net/NetplayController.h"
 #include "net/NetplayTimeline.h"
 #include "core/EmulationSession.h"
@@ -439,12 +440,15 @@ static int qualityScenario(QApplication& app,const QStringList& args) {
 // One short real-core GGPO session: the host P1 jack is disconnected, while
 // the client local P1 drives logical P3 and the host local P1 drives P4.
 static int multitapScenario(QApplication& app,const QStringList& args) {
-    if(args.size()==3 && args[2]=="--multitap") {
+    const bool sms=args.last()=="--sms-team";
+    const QString hostRom=sms?"/host.sms":"/host.md",clientRom=sms?"/client.sms":"/client.md";
+    if(args.size()==3 && (sms || args[2]=="--multitap")) {
         QTemporaryDir scratch;if(!scratch.isValid())return 1;
-        write(scratch.filePath("host.md"),rom());write(scratch.filePath("client.md"),rom());
+        const auto game=sms?smsMultitapFixture(true):rom();
+        write(scratch.path()+hostRom,game);write(scratch.path()+clientRom,game);
         const QString executable=QCoreApplication::applicationFilePath();
         QProcess host,client;
-        host.start(executable,{"--multitap-host",args[1],scratch.path(),"--multitap"});
+        host.start(executable,{"--multitap-host",args[1],scratch.path(),args.last()});
         if(!host.waitForStarted(5000)){std::fprintf(stderr,"multitap host launch failed\n");return 1;}
         QByteArray startup;QElapsedTimer ready;ready.start();
         while(!startup.contains("READY") && ready.elapsed()<10000 && host.state()!=QProcess::NotRunning) {
@@ -455,7 +459,7 @@ static int multitapScenario(QApplication& app,const QStringList& args) {
             std::fprintf(stderr,"multitap host not ready: %s\n",host.readAllStandardError().constData());
             if(host.state()!=QProcess::NotRunning){host.kill();host.waitForFinished();}return 1;
         }
-        client.start(executable,{"--multitap-client",args[1],scratch.path(),"--multitap"});
+        client.start(executable,{"--multitap-client",args[1],scratch.path(),args.last()});
         if(!client.waitForStarted(5000)){host.kill();host.waitForFinished();return 1;}
         const bool hostDone=host.waitForFinished(24000),clientDone=client.waitForFinished(5000);
         const auto hostError=host.readAllStandardError(),clientError=client.readAllStandardError();
@@ -465,7 +469,7 @@ static int multitapScenario(QApplication& app,const QStringList& args) {
            host.exitCode()!=0||client.exitCode()!=0) {
             std::fprintf(stderr,"multitap session failed\nHOST: %s\nCLIENT: %s\n",hostError.constData(),clientError.constData());return 1;
         }
-        std::puts("multitap: disconnected host P1, remote P3/local P4, role demotion and chained Justifier GGPO packets passed");
+        std::puts(sms?"SMS Team Player: remote P3/local P4 and role demotion passed":"multitap: disconnected host P1, remote P3/local P4, role demotion and chained Justifier GGPO packets passed");
         return 0;
     }
     if(args.size()!=5 || (args[1]!="--multitap-host" && args[1]!="--multitap-client"))return 2;
@@ -544,6 +548,7 @@ static int multitapScenario(QApplication& app,const QStringList& args) {
             } else if(phase==2 && session.controllerAdapter()==0 &&
                       NetplayScenario::localRole(controller)==0 && NetplayScenario::role(controller,peerId)==0 &&
                       QFile::exists(root+"/multitap-demoted")) {
+                if(sms){write(root+"/sms-done",QByteArray("ok"));app.exit(0);return;}
                 session.setControllerKind(1,ControllerType::Justifier);
                 session.setControllerKind(2,ControllerType::Justifier);
                 session.setControllerConnected(1,true);
@@ -573,6 +578,7 @@ static int multitapScenario(QApplication& app,const QStringList& args) {
                session.controllerPlayerCount()==3 && gunFrames>=12) {
                 write(root+"/multitap-gun",QByteArray("ok"));gunReported=true;
             }
+            if(sms && demotedReported && QFile::exists(root+"/sms-done"))app.exit(0);
             if(gunReported && QFile::exists(root+"/multitap-gun-done"))app.exit(0);
         }
     });
@@ -586,10 +592,10 @@ static int multitapScenario(QApplication& app,const QStringList& args) {
     if(hosting) {
         session.setControllerAdapter(ControllerAdapter::TeamPlayerPort1);
         session.setControllerConnected(0,false);
-        session.loadGame(root+"/host.md");
+        session.loadGame(root+hostRom);
     } else {
         NetplayScenario::join(controller,QString::fromUtf8(read(root+"/invite")));
-        session.loadGame(root+"/client.md");
+        session.loadGame(root+clientRom);
     }
     const int result=app.exec();controller.leaveSession();session.shutdown();return result;
 }
@@ -958,7 +964,7 @@ void verifyMultitapFrames() {
 int main(int argc,char** argv){
     QApplication app(argc,argv);app.setQuitOnLastWindowClosed(false);
     auto args=app.arguments();NetplayScenario::useGamepad=args.removeAll("--gamepad")>0;
-    if(args.contains("--multitap"))return multitapScenario(app,args);
+    if(args.contains("--multitap") || args.contains("--sms-team"))return multitapScenario(app,args);
     if(args.contains("--quality"))return qualityScenario(app,args);
     if(args.contains("--moderation"))return moderationScenario(app,args);
     if(args.size()==2 && args[1]=="--waiting-only") {

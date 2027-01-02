@@ -696,7 +696,8 @@ if(BUILD_TESTING)
         add_test(NAME gamepad_netplay_session COMMAND netplay_session_tests "${KEGA_TEST_CORE}" --gamepad)
         add_test(NAME gamepad_netplay_link COMMAND netplay_session_tests "${KEGA_TEST_CORE}" --gamepad --link)
         add_test(NAME gamepad_netplay_moderation COMMAND netplay_session_tests "${KEGA_TEST_CORE}" --gamepad --moderation)
-        set_tests_properties(gamepad_netplay_session gamepad_netplay_link gamepad_netplay_moderation
+        add_test(NAME sms_team_netplay COMMAND netplay_session_tests "${KEGA_TEST_CORE}" --sms-team)
+        set_tests_properties(gamepad_netplay_session gamepad_netplay_link gamepad_netplay_moderation sms_team_netplay
             PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 65)
         add_test(NAME debug_exceptions COMMAND debug_exception_tests "${KEGA_TEST_CORE}")
         add_test(NAME debug_execution COMMAND debug_execution_tests "${KEGA_TEST_CORE}")

@@ -1,3 +1,4 @@
+#include "SmsMultitapFixture.h"
 #include "core/LibretroHost.h"
 #include <QCoreApplication>
 #include <QFile>
@@ -27,18 +28,11 @@ QByteArray md(bool way){
  }
  w(0x4ef9);a(loop);return b;
 }
-QByteArray sms(){
- QByteArray b(32768,0);int pc=0;auto v=[&](unsigned n){b[pc++]=char(n);};
- auto out=[&](unsigned value){v(0x3e);v(value);v(0xd3);v(0x3f);};
- auto read=[&](unsigned port,unsigned addr){v(0xdb);v(port);v(0x32);v(addr);v(addr>>8);};
- v(0xf3);v(0x31);v(0xf0);v(0xdf);int loop=pc;out(0xa5);
- for(unsigned i=0;i<4;++i){read(0xdc,0xc000+i*2);read(0xdd,0xc001+i*2);out(0x05);out(0xa5);}
- v(0xc3);v(loop);v(loop>>8);b.replace(0x7ff0,8,"TMR SEGA");b[0x7fff]=char(0x4c);return b;
-}
+
 }
 int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
  check(argc==2,"core path required");QTemporaryDir data;QString error;auto core=QString::fromLocal8Bit(argv[1]);
- const auto team=data.filePath("team.md"),way=data.filePath("way.md"),tap=data.filePath("master.sms");save(team,md(false));save(way,md(true));save(tap,sms());
+ const auto team=data.filePath("team.md"),way=data.filePath("way.md"),tap=data.filePath("master.sms");save(team,md(false));save(way,md(true));save(tap,smsMultitapFixture(false));
  LibretroHost host(core,data.path());QLibrary inspect(core);using Memory=void*(*)(unsigned);
  check(host.load(team,error),qPrintable(error));auto memory=reinterpret_cast<Memory>(inspect.resolve("retro_get_memory_data"));check(memory,"RAM export");
  auto frames=[&]{for(int i=0;i<3;++i)host.runFrame();};
@@ -98,5 +92,32 @@ int main(int argc,char** argv){QCoreApplication app(argc,argv);try{
  check((byte(0,false)&0x10) && !(byte(1,false)&4),"Light Phaser port2 trigger isolated");
  host.setControllerConnected(0,false);frames();
  check(!(byte(1,false)&4),"Light Phaser port2 with empty port1");
- std::puts("PASS: real core Team Player P1-P8, empty slot, mixed pads, state restore; 4 Way Play P1-P4; Master Tap P1-P8; two SMS Light Phaser triggers");return 0;
+ const auto smsTeam=data.filePath("team.sms");save(smsTeam,smsMultitapFixture(true));
+ check(host.load(smsTeam,error),qPrintable(error));
+ for(unsigned i=0;i<8;++i){host.setControllerConnected(i,true);host.setControllerKind(i,ControllerType::Pad);}
+ for(auto adapter:{ControllerAdapter::TeamPlayerPort1,ControllerAdapter::TeamPlayerPort2,ControllerAdapter::TeamPlayerBoth}){
+  check(host.setControllerAdapter(adapter,error),"SMS Team Player setup");
+  check(host.controllerAdapter()==adapter,"SMS Team Player rejected");
+  const auto config=host.movieConfiguration();
+  check(host.prepareMovie(config,error),qPrintable(error));
+  check(host.restoreMovieConfiguration(error),qPrintable(error));
+  for(unsigned i=0;i<8;++i)host.setButtons(i,(1u<<direction[i%4])|(i<4?1u:1u<<8));
+  frames();
+  const auto saved=host.serialize();check(host.unserialize(saved),"SMS Team Player restore");frames();
+  for(unsigned port=0;port<2;++port){
+   if(adapter!=ControllerAdapter::TeamPlayerBoth && int(adapter)!=int(port+1))continue;
+   auto nibble=[&](unsigned n){
+    unsigned dc=byte(n*2,false),dd=byte(n*2+1,false);
+    return port?((dc>>6)|((dd&3)<<2)):(dc&15);
+   };
+   check(nibble(0)==3 && nibble(1)==15,"SMS Team Player handshake");
+   for(unsigned i=0;i<4;++i){
+    const unsigned player=i+(adapter==ControllerAdapter::TeamPlayerBoth?port*4:port);
+    check(nibble(4+i)==0,"SMS Team Player pad ID");
+    check(nibble(8+i*2)==(15u^(1u<<(player%4))),"SMS Team Player direction");
+    check((nibble(9+i*2)&3)==(player<4?2u:1u),"SMS Team Player buttons");
+   }
+  }
+ }
+ std::puts("PASS: real core MD/SMS Team Player P1-P8, empty slot, mixed pads, state restore; 4 Way Play P1-P4; Master Tap P1-P8; two SMS Light Phaser triggers");return 0;
 }catch(const std::exception& e){std::fprintf(stderr,"FAIL: %s\n",e.what());return 1;}}

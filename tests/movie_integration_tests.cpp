@@ -1,3 +1,4 @@
+#include "SmsMultitapFixture.h"
 #include "core/LibretroHost.h"
 #include "core/MovieSession.h"
 #include "core/TasInputEditor.h"
@@ -509,12 +510,12 @@ void smsRegionRecording(const QString& core) {
     require(readFile(path)==rom,"SMS region fixture source changed");
 }
 
-void multitapRecording(const QString& core) {
+void multitapRecording(const QString& core, bool sms) {
     QTemporaryDir temp; require(temp.isValid(), "multitap movie directory failed");
-    const QString romPath=temp.filePath("multitap.md");
+    const QString romPath=temp.filePath(sms?"multitap.sms":"multitap.md");
     const QString moviePath=temp.filePath("multitap.krm");
     const QString dataPath=temp.filePath("data");
-    writeFile(romPath,makeInputRom());
+    writeFile(romPath,sms?smsMultitapFixture(true):makeInputRom());
     QString error;
     LibretroHost host(core,dataPath);
     require(host.load(romPath,error),qPrintable(error));
@@ -1138,7 +1139,8 @@ int main(int argc, char** argv) {
             tasSeeking(QString::fromLocal8Bit(argv[1]),false);
             tasSeeking(QString::fromLocal8Bit(argv[1]),true);
             tasSeeking(QString::fromLocal8Bit(argv[1]),false,true);
-            multitapRecording(QString::fromLocal8Bit(argv[1]));
+            multitapRecording(QString::fromLocal8Bit(argv[1]),false);
+            multitapRecording(QString::fromLocal8Bit(argv[1]),true);
             temporaryMovieStates(QString::fromLocal8Bit(argv[1]));
             movieScriptStateFiles(QString::fromLocal8Bit(argv[1]));
             std::puts("Movie integration: deterministic replay, slots, rewind, resume, battery guard, fork, multitap and temporary saves passed");

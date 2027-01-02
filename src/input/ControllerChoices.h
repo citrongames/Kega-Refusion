@@ -9,9 +9,11 @@ using Choice=QPair<QString,int>;
 inline QVector<Choice> adapters(ConsoleProfile profile,bool jcart) {
     auto t=[](const char* s){return Localization::text(QString::fromUtf8(s));};
     QVector<Choice> result={{t("Нет адаптера"),0}};
-    if(profile==ConsoleProfile::MegaDrive){
+    if(profile==ConsoleProfile::MegaDrive || profile==ConsoleProfile::MasterSystem){
         result.append({t("Team Player · порт 1"),1});result.append({t("Team Player · порт 2"),2});
-        if(!jcart)result.append({t("Team Player · оба порта"),3});
+        if(!jcart || profile==ConsoleProfile::MasterSystem)result.append({t("Team Player · оба порта"),3});
+    }
+    if(profile==ConsoleProfile::MegaDrive){
         result.append({QStringLiteral("4 Way Play"),4});
     }else if(profile==ConsoleProfile::MasterSystem){
         result.append({t("Master Tap · порт 1"),5});result.append({t("Master Tap · порт 2"),6});result.append({t("Master Tap · оба порта"),7});

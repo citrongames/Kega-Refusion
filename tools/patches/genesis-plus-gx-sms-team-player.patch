@@ -1,0 +1,53 @@
+--- a/libretro/libretro.c
++++ b/libretro/libretro.c
+@@ -3545,6 +3545,15 @@
+    input_reset();
+ }
+ 
++/* Both systems can drive Team Player via TH/TR. Master Tap is SMS-only
++ * and EA 4 Way Play requires the Mega Drive port registers. */
++static int kr_adapter_supported(unsigned mode, int md, int sms)
++{
++   if (mode >= 1 && mode <= 3) return md || sms;
++   if (mode == 4) return md;
++   return mode >= 5 && mode <= 7 && sms;
++}
++
+ /* Configure the complete adapter topology atomically. Pad slots are logical,
+  * ordered across port A then port B; inactive slots keep their physical position.
+  * No protocol/state is reset unless the frontend changes the topology. */
+@@ -3555,7 +3564,7 @@
+    int md = ((system_hw & SYSTEM_PBC) == SYSTEM_MD);
+    int sms = (system_hw == SYSTEM_SMS || system_hw == SYSTEM_SMS2 ||
+               system_hw == SYSTEM_MARKIII || system_hw == SYSTEM_PBC);
+-   if (mode < 1 || mode > 7 || (master ? !sms : !md)) return false;
++   if (!kr_adapter_supported(mode, md, sms)) return false;
+    if (mode == 4) { input.system[0] = input.system[1] = SYSTEM_WAYPLAY; count = 4; }
+    else
+    {
+@@ -3566,7 +3575,7 @@
+    }
+    for (i = 0; i < MAX_INPUTS; ++i)
+       config.input[i].padtype = i >= count || !(connected & (1u << i)) ? NO_DEVICE :
+-         master ? DEVICE_PAD2B : (six & (1u << i)) ? DEVICE_PAD6B : DEVICE_PAD3B;
++         sms ? DEVICE_PAD2B : (six & (1u << i)) ? DEVICE_PAD6B : DEVICE_PAD3B;
+    old_system[0] = input.system[0]; old_system[1] = input.system[1];
+    io_init(); input_reset();
+    return true;
+@@ -3601,7 +3610,7 @@
+       int master = mode >= 5;
+       unsigned place = master ? mode-4 : mode;
+       unsigned count = mode == 4 ? 4 : place == 3 ? 8 : 5;
+-      if ((master ? !sms : !md) || count + (jc ? 2 : 0) > MAX_INPUTS) return false;
++      if (!kr_adapter_supported(mode, md, sms) || count + (jc ? 2 : 0) > MAX_INPUTS) return false;
+    }
+    else for (port=0;port<2;++port)
+    {
+@@ -3614,7 +3623,6 @@
+    {
+       int master = mode >= 5;
+       unsigned place = master ? mode-4 : mode;
+-      if (master ? !sms : !md) return false;
+       base = mode == 4 ? 4 : place == 3 ? 8 : 5;
+       if (base + (jc ? 2 : 0) > MAX_INPUTS) return false;
+       if (mode == 4)

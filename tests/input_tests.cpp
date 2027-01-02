@@ -1227,6 +1227,12 @@ void testControllerAdapters() {
     require(manager.adapter() == ControllerAdapter::MasterTapBoth &&
             manager.isConnected(7) && manager.controllerType(2) == ControllerType::Pad,
             "Master Tap did not expose eight pads");
+    manager.setAdapter(ConsoleProfile::MasterSystem, ControllerAdapter::FourWayPlay);
+    require(manager.adapter() == ControllerAdapter::None, "SMS accepted 4 Way Play");
+    manager.setAdapter(ConsoleProfile::MasterSystem, ControllerAdapter::TeamPlayerBoth);
+    require(manager.adapter() == ControllerAdapter::TeamPlayerBoth && manager.isConnected(7),
+            "SMS Team Player did not expose eight pads");
+    manager.setAdapter(ConsoleProfile::MasterSystem, ControllerAdapter::MasterTapBoth);
     manager.setAdapter(ConsoleProfile::GameGear, ControllerAdapter::TeamPlayerBoth);
     require(manager.adapter(ConsoleProfile::GameGear) == ControllerAdapter::None,
             "unsupported Game Gear adapter was accepted");

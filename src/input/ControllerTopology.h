@@ -12,6 +12,16 @@ constexpr bool validControllerAdapter(int value) { return value >= 0 && value <=
 constexpr bool isMasterTap(ControllerAdapter adapter) {
     return int(adapter) >= 5 && int(adapter) <= 7;
 }
+constexpr bool adapterSupportedOn(ControllerAdapter adapter, bool md, bool sms) {
+    switch (adapter) {
+    case ControllerAdapter::None: return true;
+    case ControllerAdapter::TeamPlayerPort1:
+    case ControllerAdapter::TeamPlayerPort2:
+    case ControllerAdapter::TeamPlayerBoth: return md || sms;
+    case ControllerAdapter::FourWayPlay: return md;
+    default: return isMasterTap(adapter) && sms;
+    }
+}
 constexpr unsigned adapterPlayerCount(ControllerAdapter adapter) {
     switch (adapter) {
     case ControllerAdapter::TeamPlayerBoth: case ControllerAdapter::MasterTapBoth: return 8;

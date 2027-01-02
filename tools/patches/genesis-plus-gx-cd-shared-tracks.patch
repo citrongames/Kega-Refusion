@@ -1,0 +1,316 @@
+--- a/core/cd_hw/cdd.c
++++ b/core/cd_hw/cdd.c
+@@ -212,6 +212,21 @@
+   ov_cdStreamTell
+ };
+ 
++/* Consecutive tracks from one FILE share a stream and exactly one
++ * decoder. Never copy OggVorbis_File: it owns buffers and callbacks. */
++static int vorbis_owner(int index)
++{
++  cdStream *fd = cdd.toc.tracks[index].fd;
++  while (fd && index > 0 && cdd.toc.tracks[index - 1].fd == fd)
++    --index;
++  return index;
++}
++
++static OggVorbis_File *track_vorbis(int index)
++{
++  return &cdd.toc.tracks[vorbis_owner(index)].vf;
++}
++
+ #ifdef DISABLE_MANY_OGG_OPEN_FILES
+ static void ogg_free(int i)
+ {
+@@ -226,6 +241,17 @@
+ 
+   /* reset file reading position */
+   cdStreamSeek(cdd.toc.tracks[i].fd, 0, SEEK_SET);
++}
++
++static void ogg_select(int index)
++{
++  int previous = vorbis_owner(cdd.index);
++  int next = vorbis_owner(index);
++  track_t *track = &cdd.toc.tracks[next];
++  if (previous != next && cdd.toc.tracks[previous].vf.datasource)
++    ogg_free(previous);
++  if (track->vf.seekable && !track->vf.datasource)
++    ov_open_callbacks(track->fd, &track->vf, 0, 0, cb);
+ }
+ #endif
+ 
+@@ -293,10 +319,10 @@
+     else
+ #endif
+ #if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
+-    if (cdd.toc.tracks[cdd.index].vf.seekable)
++    if (track_vorbis(cdd.index)->seekable)
+     {
+       /* VORBIS file sample offset */
+-      offset = ov_pcm_tell(&cdd.toc.tracks[cdd.index].vf);
++      offset = ov_pcm_tell(track_vorbis(cdd.index));
+     }
+     else
+ #endif 
+@@ -360,21 +386,7 @@
+     {
+ #if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
+ #ifdef DISABLE_MANY_OGG_OPEN_FILES
+-      /* check if track index has changed */
+-      if (index != cdd.index)
+-      {
+-        /* close previous track VORBIS file structure to save memory */
+-        if (cdd.toc.tracks[cdd.index].vf.datasource)
+-        {
+-          ogg_free(cdd.index);
+-        }
+-
+-        /* open current track VORBIS file */
+-        if (cdd.toc.tracks[index].vf.seekable)
+-        {
+-          ov_open_callbacks(cdd.toc.tracks[index].fd,&cdd.toc.tracks[index].vf,0,0,cb);
+-        }
+-      }
++      ogg_select(index);
+ #endif
+ #endif
+       /* seek to current file read offset */
+@@ -387,10 +399,10 @@
+       else
+ #endif
+ #if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
+-      if (cdd.toc.tracks[index].vf.seekable)
++      if (track_vorbis(index)->seekable)
+       {
+         /* VORBIS file sample offset */
+-        ov_pcm_seek(&cdd.toc.tracks[index].vf, offset);
++        ov_pcm_seek(track_vorbis(index), offset);
+       }
+       else
+ #endif 
+@@ -826,6 +838,7 @@
+   if (fd)
+   {
+     int mm, ss, bb, pregap = 0;
++    int file_base = 0, file_header = 0, track_gap = 0;
+     int index = 0;
+ 
+     /* DATA track already loaded ? */
+@@ -893,7 +906,9 @@
+           break;
+         }
+ 
+-        /* reset current file PREGAP length */
++        /* INDEX times are relative to the FILE, even after a data track. */
++        file_base = cdd.toc.end;
++        file_header = 0;
+         pregap = 0;
+ 
+         /* reset current track file read offset */
+@@ -935,7 +950,7 @@
+             }
+ 
+             /* adjust current track file read offset with WAVE header length */
+-            cdd.toc.tracks[cdd.toc.last].offset -= dataOffset;
++            file_header = dataOffset;
+           }
+ #if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
+           else if (!ov_open_callbacks(cdd.toc.tracks[cdd.toc.last].fd,&cdd.toc.tracks[cdd.toc.last].vf,0,0,cb))
+@@ -1009,6 +1024,7 @@
+           }
+         }
+ 
++        track_gap = 0;
+         /* save current track index */
+         index = cdd.toc.last;
+       }
+@@ -1039,7 +1055,13 @@
+       else if (sscanf(lptr, "PREGAP %02d:%02d:%02d", &mm, &ss, &bb) == 3)
+       {
+         /* increment current file PREGAP length */
+-        pregap += bb + ss*75 + mm*60*75;
++        int gap = bb + ss*75 + mm*60*75;
++        pregap += gap;
++        track_gap += gap;
++        /* The first gap was included when measuring the file. Only a
++         * further synthetic pause extends its existing disc duration. */
++        if (!cdd.toc.tracks[cdd.toc.last].fd && cdd.toc.last)
++          cdd.toc.end += gap;
+       }
+ 
+       /* decode INDEX commands */
+@@ -1050,44 +1072,45 @@
+         if (cdd.toc.last && !cdd.toc.tracks[cdd.toc.last - 1].end)
+         {
+           /* set previous track end time (current file absolute time + PREGAP length) */
+-          cdd.toc.tracks[cdd.toc.last - 1].end = bb + ss*75 + mm*60*75 + pregap;
++          cdd.toc.tracks[cdd.toc.last - 1].end = file_base + bb + ss*75 + mm*60*75 + pregap - track_gap;
+         }
+       }
+       else if ((sscanf(lptr, "INDEX 01 %02d:%02d:%02d", &mm, &ss, &bb) == 3) ||
+                (sscanf(lptr, "INDEX 1 %02d:%02d:%02d", &mm, &ss, &bb) == 3))
+       {
+-        /* adjust current track file read offset with current file PREGAP length (only used for AUDIO track) */
+-        cdd.toc.tracks[cdd.toc.last].offset += pregap * 2352;
++        track_t *track = &cdd.toc.tracks[cdd.toc.last];
++        int origin = file_base + pregap;
++        int position = bb + ss*75 + mm*60*75;
++        /* PCM seeks use bytes relative to the payload. Vorbis seeks use
++         * stereo sample frames relative to the first sample in this file. */
++        track->offset = origin * 2352 - file_header;
+ 
+         /* check if a single file is used for consecutive tracks */
+         if (!cdd.toc.tracks[cdd.toc.last].fd && cdd.toc.last)
+         {
+-          /* use common file descriptor */
+-          cdd.toc.tracks[cdd.toc.last].fd = cdd.toc.tracks[cdd.toc.last - 1].fd;
+-
+-          /* current track start time (based on current file absolute time + PREGAP length) */
+-          cdd.toc.tracks[cdd.toc.last].start = bb + ss*75 + mm*60*75 + pregap;
++          track->fd = cdd.toc.tracks[cdd.toc.last - 1].fd;
++          track->start = origin + position;
++          track->end = cdd.toc.end;
++#if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
++          if (track_vorbis(cdd.toc.last)->seekable)
++            track->offset = origin * 588;
++#endif
+ 
+           /* check if previous track end time needs to be set */
+           if (!cdd.toc.tracks[cdd.toc.last - 1].end)
+           {
+-            /* set previous track end time (based on current track start time, ignoring any "PREGAP"-type pause if no INDEX00) */
+-            cdd.toc.tracks[cdd.toc.last - 1].end = cdd.toc.tracks[cdd.toc.last].start;
++            /* PREGAP inserts silence before this track, not data in the previous one. */
++            cdd.toc.tracks[cdd.toc.last - 1].end = track->start - track_gap;
+           }
+         }
+         else
+         {
+-          /* current file start time (based on previous track end time + PREGAP length) */
+-          cdd.toc.tracks[cdd.toc.last].start = cdd.toc.end + pregap;
+-
+-          /* adjust current track file read offset with previous track end time (only used for AUDIO track) */
+-          cdd.toc.tracks[cdd.toc.last].offset += cdd.toc.end * 2352;
+-
++          track->start = origin;
+ #if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
+           if (cdd.toc.tracks[cdd.toc.last].vf.datasource)
+           { 
+             /* convert read offset to PCM sample offset */
+-            cdd.toc.tracks[cdd.toc.last].offset = cdd.toc.tracks[cdd.toc.last].offset / 4;
++            track->offset = origin * 588;
+ 
+             /* current track end time */
+             cdd.toc.tracks[cdd.toc.last].end = cdd.toc.tracks[cdd.toc.last].start + ov_pcm_total(&cdd.toc.tracks[cdd.toc.last].vf,-1)/588;
+@@ -1120,13 +1143,13 @@
+             else
+             {
+               /* AUDIO track length */
+-              cdd.toc.tracks[cdd.toc.last].end = cdd.toc.tracks[cdd.toc.last].start + (cdStreamTell(cdd.toc.tracks[cdd.toc.last].fd) / 2352);
++              cdd.toc.tracks[cdd.toc.last].end = origin + ((cdStreamTell(track->fd) - file_header) / 2352);
+             }
+             cdStreamSeek(cdd.toc.tracks[cdd.toc.last].fd, 0, SEEK_SET);
+           }
+ 
+           /* adjust track start time (based on current file start time + index absolute time) */
+-          cdd.toc.tracks[cdd.toc.last].start += (bb + ss*75 + mm*60*75);
++          track->start += position;
+ 
+           /* update TOC end */
+           cdd.toc.end = cdd.toc.tracks[cdd.toc.last].end;
+@@ -1138,16 +1161,6 @@
+         /* max. 99 tracks */
+         if (cdd.toc.last == 99) break;
+       }
+-    }
+-
+-    /* check if last track end time needs to be set */
+-    if (cdd.toc.last && !cdd.toc.tracks[cdd.toc.last - 1].end)
+-    {
+-      /* adjust TOC end with current file PREGAP length */
+-      cdd.toc.end += pregap;
+-
+-      /* last track end time */
+-      cdd.toc.tracks[cdd.toc.last - 1].end = cdd.toc.end;
+     }
+ 
+     /* close any incomplete track file */
+@@ -1501,13 +1514,7 @@
+ #endif
+       if (cdd.toc.tracks[i].fd)
+       {
+-        /* check if single file is used for consecutive tracks */
+-        if ((i > 0) && (cdd.toc.tracks[i].fd == cdd.toc.tracks[i-1].fd))
+-        {
+-          /* skip track */
+-          i++;
+-        }
+-        else
++        if (!i || cdd.toc.tracks[i].fd != cdd.toc.tracks[i-1].fd)
+         {
+           /* close file */
+           cdStreamClose(cdd.toc.tracks[i].fd);
+@@ -1618,21 +1625,7 @@
+ {
+ #if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
+ #ifdef DISABLE_MANY_OGG_OPEN_FILES
+-  /* check if track index has changed */
+-  if (index != cdd.index)
+-  {
+-    /* close previous track VORBIS file structure to save memory */
+-    if (cdd.toc.tracks[cdd.index].vf.datasource)
+-    {
+-      ogg_free(cdd.index);
+-    }
+-
+-    /* open current track VORBIS file */
+-    if (cdd.toc.tracks[index].vf.seekable)
+-    {
+-      ov_open_callbacks(cdd.toc.tracks[index].fd,&cdd.toc.tracks[index].vf,0,0,cb);
+-    }
+-  }
++  ogg_select(index);
+ #endif
+ #endif
+ 
+@@ -1646,10 +1639,10 @@
+   else
+ #endif
+ #if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
+-  if (cdd.toc.tracks[index].vf.seekable)
++  if (track_vorbis(index)->seekable)
+   {
+     /* VORBIS AUDIO track */
+-    ov_pcm_seek(&cdd.toc.tracks[index].vf, (lba * 588) - cdd.toc.tracks[index].offset);
++    ov_pcm_seek(track_vorbis(index), (lba * 588) - cdd.toc.tracks[index].offset);
+   }
+   else
+ #endif 
+@@ -1806,20 +1799,22 @@
+     else
+ #endif
+ #if defined(USE_LIBTREMOR) || defined(USE_LIBVORBIS)
+-    if (cdd.toc.tracks[cdd.index].vf.datasource)
+-    {
++    if (track_vorbis(cdd.index)->datasource)
++    {
++      OggVorbis_File *vf = track_vorbis(cdd.index);
+       int len, done = 0;
+       int16 *ptr = (int16 *) (cdc.ram);
+       samples = samples * 4;
+       while (done < samples)
+       {
+ #ifdef USE_LIBVORBIS
+-        len = ov_read(&cdd.toc.tracks[cdd.index].vf, (char *)(cdc.ram + done), samples - done, 0, 2, 1, 0);
++        len = ov_read(vf, (char *)(cdc.ram + done), samples - done, 0, 2, 1, 0);
+ #else
+-        len = ov_read(&cdd.toc.tracks[cdd.index].vf, (char *)(cdc.ram + done), samples - done, 0);
++        len = ov_read(vf, (char *)(cdc.ram + done), samples - done, 0);
+ #endif
+         if (len <= 0) 
+         {
++          memset(cdc.ram + done, 0, samples - done);
+           done = samples;
+           break;
+         }

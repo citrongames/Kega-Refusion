@@ -1,3 +1,4 @@
+#include "SmsMultitapFixture.h"
 #include "core/LibretroHost.h"
 #include "core/RewindBuffer.h"
 #include "net/NetRollbackSession.h"
@@ -198,6 +199,10 @@ QJsonObject verify(LibretroHost& host,NetRollbackSession& net,const QByteArray& 
 int worker(const QString& core,const QString& rom,const QString& data,int id,bool shared,bool link) {
     LibretroHost host(core,data);QString error;
     checked(host.load(rom,error),error);host.setControllerConnected(1,true);
+    if(rom.endsWith(".sms")) {
+        checked(host.setControllerAdapter(ControllerAdapter::TeamPlayerPort1,error),error);
+        for(unsigned i=0;i<4;++i)host.setControllerConnected(i,true);
+    }
     if(link)checked(host.setLinkCableEnabled(true,error),error);
     const auto initial=host.captureMovieState(false);
     NetRollbackSession net;QJsonArray outgoing;
@@ -265,9 +270,9 @@ QJsonObject readReply(QProcess& process) {
     check(error.error==QJsonParseError::NoError && doc.isObject(),"invalid worker reply");return doc.object();
 }
 struct Packet {int to,from,due;QByteArray data;};
-void run(const QString& executable,const QString& core,bool shared,bool link) {
+void run(const QString& executable,const QString& core,bool shared,bool link,bool sms=false) {
     QTemporaryDir temp;check(temp.isValid(),"temporary directory failed");
-    const auto rom=temp.filePath("probe.md");QFile file(rom);const auto contents=fixture();
+    const auto rom=temp.filePath(sms?"probe.sms":"probe.md");QFile file(rom);const auto contents=sms?smsMultitapFixture(true):fixture();
     check(file.open(QIODevice::WriteOnly)&&file.write(contents)==contents.size(),"ROM fixture write failed");file.close();
     std::array<QProcess,2> workers;
     struct Cleanup {std::array<QProcess,2>& workers;~Cleanup(){for(auto& worker:workers)if(worker.state()!=QProcess::NotRunning){worker.closeWriteChannel();if(!worker.waitForFinished(2000)){worker.kill();worker.waitForFinished();}}}} cleanup{workers};
@@ -299,7 +304,7 @@ void run(const QString& executable,const QString& core,bool shared,bool link) {
     }
     check(workers[0].write("{\"verify\":true}\n")>0,"verify command failed");
     const auto result=readReply(workers[0]);check(result.value("verified").toInt()>120,"verification failed");
-    std::printf("netplay rewind %s/%s: %s\n",shared?"shared":"split",link?"link":"single",QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
+    std::printf("netplay rewind %s/%s: %s\n",shared?"shared":"split",sms?"sms-team":link?"link":"single",QJsonDocument(result).toJson(QJsonDocument::Compact).constData());
 }
 }
 int main(int argc,char** argv) {
@@ -312,6 +317,7 @@ int main(int argc,char** argv) {
         if(argc==2) {
             run(QCoreApplication::applicationFilePath(),core,false,false);
             run(QCoreApplication::applicationFilePath(),core,true,false);
+            run(QCoreApplication::applicationFilePath(),core,false,false,true);
         }
         run(QCoreApplication::applicationFilePath(),core,false,true);
         std::puts("netplay_rewind_tests PASS");return 0;
