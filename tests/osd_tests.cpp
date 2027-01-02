@@ -15,6 +15,7 @@
 #include <QImageWriter>
 #include <QMouseEvent>
 #include <QOpenGLWidget>
+#include <QOpenGLFunctions>
 #include <QVector>
 #include <QTemporaryDir>
 #include <QTimer>
@@ -302,6 +303,22 @@ void testOverlayPacing(int menuHeight) {
     view.setReadinessWaiting(false);
     view.setOsdEnabled(false);
     present();
+    // Repaint only the native parent after a direct swap. A widget grab
+    // forces paintGL and would hide a stale texture in the compositor.
+    frame.fill(QColor(192, 74, 36));
+    view.setFrame(frame, 4.0 / 3.0);
+    expectSwap("direct test frame did not arrive");
+    view.update();
+    expectSwap("parent repaint did not composite the game");
+    gl->makeCurrent();
+    auto* functions = gl->context()->functions();
+    functions->glBindFramebuffer(GL_FRAMEBUFFER, gl->defaultFramebufferObject());
+    unsigned char pixel[4]{};
+    const QSize size = gl->size() * gl->devicePixelRatioF();
+    functions->glReadPixels(size.width()/2, size.height()/2, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixel);
+    gl->doneCurrent();
+    require(pixel[0] > 170 && pixel[1] < 100 && pixel[2] < 60,
+            "native parent repaint restored an old game frame");
     view.setOsdEnabled(true);
     present();
     view.setRunTimer(60, 1000000);

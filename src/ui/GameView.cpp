@@ -169,6 +169,7 @@ public:
         connect(this, &QOpenGLWidget::aboutToCompose, this, compose);
         connect(this, &QOpenGLWidget::aboutToResize, this, compose);
 #endif
+        connect(this, &QOpenGLWidget::aboutToCompose, this, &ShaderView::refreshBackingFrame);
         setFocusPolicy(Qt::NoFocus);
         setAttribute(Qt::WA_TransparentForMouseEvents);
         setMouseTracking(true);
@@ -222,7 +223,9 @@ public:
             return false;
 #ifndef Q_OS_WIN
         if (!mapTo(window(), QPoint()).isNull()) return false;
-#else
+#endif
+        backingFrameStale_ = true;
+#ifdef Q_OS_WIN
         if (swap_.busy()) {
             deferred_ = true;
             return true;
@@ -265,9 +268,7 @@ public:
         }
 #endif
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
-        QOpenGLPaintDevice target(pixels);
-        target.setDevicePixelRatio(dpr);
-        renderGame(&target, 0, pixels);
+        renderSurface(0, pixels);
 #ifdef Q_OS_WIN
         QElapsedTimer swapWait;
 #endif
@@ -403,6 +404,7 @@ protected:
         pipeline_ = std::move(next);
     }
     void paintGL() override {
+        backingFrameStale_ = false;
 #ifdef Q_OS_ANDROID
         // The menu owns an opaque background. Skip the game shader and its
         // temporal history during menu animations, except for explicit grabs.
@@ -422,6 +424,11 @@ protected:
         renderGame(this, defaultFramebufferObject(), QSize(qRound(width() * dpr), qRound(height() * dpr)));
     }
 private:
+    void renderSurface(GLuint framebuffer, const QSize& pixels) {
+        QOpenGLPaintDevice target(pixels);
+        target.setDevicePixelRatio(devicePixelRatioF());
+        renderGame(&target, framebuffer, pixels);
+    }
     void renderGame(QPaintDevice* target, GLuint framebuffer, const QSize& surface) {
         const qreal dpr = devicePixelRatioF();
         const QRect presented = presentationRect();
@@ -456,6 +463,24 @@ private:
                 owner_->gpuFailed(error);
         });
     }
+    // A native window repaint can composite the widget texture without
+    // calling paintGL(). Direct swaps only updated the window back buffer.
+    // Refresh Qt's copy on demand, never on the normal direct frame path.
+    void refreshBackingFrame() {
+        if (!backingFrameStale_ || !isValid() || !pipeline_ || failurePending_ ||
+            owner_->frame_.isNull() || !defaultFramebufferObject()) return;
+        auto* previous = QOpenGLContext::currentContext();
+        auto* surface = previous ? previous->surface() : nullptr;
+        makeCurrent();
+        if (QOpenGLContext::currentContext() != context()) return;
+        renderSurface(defaultFramebufferObject(), size() * devicePixelRatioF());
+        glFlush();
+        backingFrameStale_ = false;
+        if (previous && surface && (previous != context() || previous->surface() != surface))
+            previous->makeCurrent(surface);
+    }
+
+    bool backingFrameStale_ = false;
 #ifdef Q_OS_WIN
     static constexpr int blockingLimit = 3;
     int blockedSwaps_ = 0;
